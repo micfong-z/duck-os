@@ -111,7 +111,7 @@ async def run():
         drain(busy, 1.0)
         before = crop(*TERMINAL)
 
-        check("fire rm -rf /", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=30000) == "ok")
+        check("fire rm -rf /", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=35000) == "ok")
         time.sleep(3)
         during = crop(*TERMINAL)
         seen = drain_until(idle, b"jk we got you", 12)
@@ -135,7 +135,10 @@ async def run():
         check("crash: the real pointer is hidden", pointer_lit() == 0, f"{pointer_lit()} lit pixels at the hand")
         seen = drain(idle, 0.2)
         check("crash: the terminals are still on the scare", LEAVE_ALT not in seen)
-        check("reboot: the panic clears by itself", wait_for(lambda: find_window("oos-picture") == "", 6))
+        shown = time.monotonic()
+        check("reboot: the panic clears by itself", wait_for(lambda: find_window("oos-picture") == "", 11))
+        lasted = time.monotonic() - shown
+        check("crash: it lasts several seconds", lasted >= 6.5, f"{lasted + 0.3:.1f} s on screen")
         seen += drain(idle, 0.5)
         check("reboot: idle terminal gets its own screen back", LEAVE_ALT in seen)
         check("reboot: desktop terminal looks exactly as before", crop(*TERMINAL) == before)
@@ -147,7 +150,7 @@ async def run():
         # Stopped in the middle of the crash: everything must come back at once.
         await op.call(t="op.reset_round")
         drain(idle, 0.3)
-        check("fire again", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=30000) == "ok")
+        check("fire again", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=35000) == "ok")
         check("crash again", wait_for(lambda: find_window("oos-picture") != "", 28))
         await op.clear()
         time.sleep(0.5)

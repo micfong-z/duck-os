@@ -154,22 +154,22 @@ def crash_screen(width: int, height: int):
 class FakeRm(Effect):
     """The fake rm -rf scare: the volunteer's terminal shows `sudo rm -rf /` running, file after
     real file "removed", then "jk we got you" and a fresh prompt, a few seconds of calm, and then
-    the whole machine "crashes" into a kernel panic screen for a few seconds anyway. Then the screen
+    the whole machine "crashes" into a kernel panic screen for several seconds anyway. Then the screen
     and the terminals come back as they were, as if after a reboot, and
     the effect sits idle until it ends: during a round a penalty troll stays on, and a crash screen
     that never left would make the desktop unusable. Also fired as a penalty by the resync challenge."""
     id, name = "terminal.fake_rm", "rm -rf /"
     description = "The terminal deletes everything, says it was joking, then the machine crashes anyway. (Nothing is deleted.)"
     category, group, tier = "terminal", "terminal-screen", 3
-    default_duration_ms = 25_000
-    max_duration_ms = 30_000
+    default_duration_ms = 30_000
+    max_duration_ms = 35_000
     cooldown_ms = 60_000
 
     LINES_PER_S = 45
     SCARE_S = 4.0           # "removed" lines
     PAUSE_S = 3.0           # the error line sits there before the joke
     PEACE_S = 7.0           # "jk we got you" and a calm prompt
-    CRASH_S = 4.0           # the kernel panic screen
+    CRASH_S = 8.0           # the kernel panic screen
 
     def __init__(self, overlay: Overlay = OVERLAY):
         self.overlay = overlay
