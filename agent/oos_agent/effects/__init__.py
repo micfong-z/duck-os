@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from ..inputpipe import InputState
 from .display import WindowDrift
-from .input import KeyLag, KeyShift, MouseLag, MouseMirror
+from .input import (BackspaceBetrayal, DrunkCursor, KeyLag, KeyShift, LayoutDrift, MouseLag,
+                    MouseMirror, StaleClick)
 from .system import AppStutter
 
 
@@ -16,7 +17,8 @@ def build(state: InputState, screen) -> list:
     """Every effect the agent offers. Keep one line per family so two people adding effects
     in different families do not touch the same line."""
     return [
-        *[KeyLag(state), KeyShift(state), MouseLag(state), MouseMirror(state)],   # input.py
+        *[KeyLag(state), KeyShift(state), MouseLag(state), MouseMirror(state), StaleClick(state),
+          DrunkCursor(state), LayoutDrift(state), BackspaceBetrayal(state)],     # input.py
         *[WindowDrift(screen)],                                                   # display.py
         *[AppStutter()],                                                          # system.py
     ]

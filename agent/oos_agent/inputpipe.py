@@ -3,38 +3,91 @@
 Two sources feed it: the RFB proxy (container desktop, where input arrives over
 VNC) and the evdev grab pipeline (a real VM, where input arrives from kernel
 devices). Effects only ever change the fields here, so one effect works on both.
+
+What a source must do:
+  * for every key: observe_raw_key() with the true key, then send map_key()'s result;
+  * for every pointer event: send map_pointer()'s result;
+  * about every 10 ms: call pointer_tick() and send the pointer event it returns, if any.
+    Effects with motion of their own (the drunk cursor) produce events between the
+    real ones, and the tick is how they get out;
+  * register a flush(cls) in flushers, which sends everything still queued for that class.
 """
 from __future__ import annotations
 
+import collections
+import math
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 
 XK_SHIFT_L, XK_SHIFT_R, XK_ESCAPE = 0xFFE1, 0xFFE2, 0xFF1B
+XK_BACKSPACE, XK_DELETE = 0xFF08, 0xFFFF
 PANIC_CHORD = frozenset({XK_SHIFT_L, XK_SHIFT_R, XK_ESCAPE})
 
 MAX_DELAY_MS = 2000
+PTR_HISTORY_S = 2.0
+
+BKSP_OFF, BKSP_ECHO, BKSP_FORWARD = 0, 1, 2
+
+
+class Spring:
+    """An under-damped spring between the hand (target) and the cursor (pos), in pixels.
+    Linear, so it behaves the same at any screen size."""
+
+    def __init__(self, x: float, y: float, now: float, k: float = 60.0, c: float = 4.0):
+        self.k, self.c = k, c
+        self.x, self.y = x, y
+        self.tx, self.ty = x, y
+        self.vx = self.vy = 0.0
+        self.t = now
+
+    def step(self, now: float) -> None:
+        # A tick starved for longer than 50 ms must not make the integrator jump.
+        dt, self.t = min(max(now - self.t, 0.0), 0.05), now
+        self.vx += (self.k * (self.tx - self.x) - self.c * self.vx) * dt
+        self.vy += (self.k * (self.ty - self.y) - self.c * self.vy) * dt
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        if math.hypot(self.vx, self.vy) < 15 and math.hypot(self.tx - self.x, self.ty - self.y) < 1.5:
+            self.x, self.y, self.vx, self.vy = self.tx, self.ty, 0.0, 0.0     # settled
+
+    def pos(self) -> Tuple[int, int]:
+        return round(self.x), round(self.y)
 
 
 @dataclass
 class InputState:
     key_delay_ms: int = 0
     key_shift: int = 0          # Caesar shift on letters: type a, get b
+    key_remap: dict = field(default_factory=dict)   # keysym -> keysym (layout drift)
+    bksp_mode: int = BKSP_OFF   # Backspace betrayal: echo the last character, or delete forward
     ptr_delay_ms: int = 0
     ptr_mirror: bool = False
     swap_buttons: bool = False
+    ptr_stale_ms: int = 0       # a click lands where the pointer was this long ago
+    ptr_drunk: bool = False     # the pointer follows the hand on a spring
+    ptr_drunk_damping: float = 4.0
     on_panic: Optional[Callable[[], None]] = None
     _raw_down: set = field(default_factory=set)
     _mapped: dict = field(default_factory=dict)
     _last_release: dict = field(default_factory=dict)
+    _last_char: int = 0
+    _ptr_hist: collections.deque = field(default_factory=collections.deque)   # (t, x, y), true positions
+    _ptr_mask: int = 0
+    _ptr_out: Optional[Tuple[int, int]] = None      # the last position handed to a source
+    _spring: Optional[Spring] = None
     flushers: list = field(default_factory=list)   # each input source registers flush(cls)
 
     def reset(self) -> None:
         self.key_delay_ms = 0
         self.key_shift = 0
+        self.key_remap = {}
+        self.bksp_mode = BKSP_OFF
         self.ptr_delay_ms = 0
         self.ptr_mirror = False
         self.swap_buttons = False
+        self.ptr_stale_ms = 0
+        self.ptr_drunk = False                      # the next pointer_tick puts the pointer back on the hand
         self.flush("key")
         self.flush("ptr")
 
@@ -58,15 +111,25 @@ class InputState:
 
     def map_key(self, keysym: int, down: bool) -> int:
         """A key keeps the mapping it had when it went down, so toggling an
-        effect while a key is held can never leave a key stuck."""
+        effect while a key is held can never leave a key stuck. That includes
+        auto-repeat: a repeated press of a held key keeps its first mapping."""
         if not down:
             return self._mapped.pop(keysym, keysym)
-        out = keysym
+        if keysym in self._mapped:
+            return self._mapped[keysym]
+        out = self.key_remap.get(keysym, keysym)
         if self.key_shift:
-            if 0x61 <= keysym <= 0x7A:
-                out = 0x61 + (keysym - 0x61 + self.key_shift) % 26
-            elif 0x41 <= keysym <= 0x5A:
-                out = 0x41 + (keysym - 0x41 + self.key_shift) % 26
+            if 0x61 <= out <= 0x7A:
+                out = 0x61 + (out - 0x61 + self.key_shift) % 26
+            elif 0x41 <= out <= 0x5A:
+                out = 0x41 + (out - 0x41 + self.key_shift) % 26
+        if keysym == XK_BACKSPACE:
+            if self.bksp_mode == BKSP_ECHO and self._last_char:
+                out = self._last_char
+            elif self.bksp_mode == BKSP_FORWARD:
+                out = XK_DELETE
+        if 0x20 <= out <= 0x7E:
+            self._last_char = out
         self._mapped[keysym] = out
         return out
 
@@ -77,7 +140,53 @@ class InputState:
         if self.swap_buttons:
             left, right = mask & 1, (mask >> 2) & 1
             mask = (mask & ~0b101) | (right) | (left << 2)
-        return mask, max(0, min(width - 1, x)), max(0, min(height - 1, y))
+        x, y = max(0, min(width - 1, x)), max(0, min(height - 1, y))
+        now = time.monotonic()
+        self._remember(now, x, y)
+        if self.ptr_drunk:
+            if self._spring is None:
+                sx, sy = self._ptr_out or (x, y)
+                self._spring = Spring(sx, sy, now, c=self.ptr_drunk_damping)
+            self._spring.tx, self._spring.ty = x, y
+            x, y = self._spring.pos()
+        elif self.ptr_stale_ms and mask != self._ptr_mask:
+            # Motion stays live; a press or release lands where the pointer was a moment ago.
+            x, y = self._position_at(now - self.ptr_stale_ms / 1000)
+        self._ptr_mask = mask
+        self._ptr_out = (x, y)
+        return mask, x, y
+
+    def pointer_tick(self, now: Optional[float] = None):
+        """Motion the hand did not make. Returns (mask, x, y) to send, or None."""
+        spring = self._spring
+        if spring is None:
+            return None
+        if not self.ptr_drunk:
+            # The effect has ended: put the pointer back on the hand, once.
+            self._spring = None
+            self._ptr_out = (round(spring.tx), round(spring.ty))
+            return (self._ptr_mask, *self._ptr_out)
+        before = spring.pos()
+        spring.step(time.monotonic() if now is None else now)
+        if spring.pos() == before:
+            return None
+        self._ptr_out = spring.pos()
+        return (self._ptr_mask, *self._ptr_out)
+
+    def _remember(self, now: float, x: int, y: int) -> None:
+        hist = self._ptr_hist
+        hist.append((now, x, y))
+        while len(hist) > 1 and hist[0][0] < now - PTR_HISTORY_S:
+            hist.popleft()
+
+    def _position_at(self, when: float) -> Tuple[int, int]:
+        """Where the hand had the pointer at `when` (the oldest known position if earlier)."""
+        best = self._ptr_hist[0]
+        for entry in self._ptr_hist:
+            if entry[0] > when:
+                break
+            best = entry
+        return best[1], best[2]
 
     # -- timing -----------------------------------------------------------
     def release_time(self, cls: str, delay_ms: int) -> float:

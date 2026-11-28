@@ -28,6 +28,7 @@ log = logging.getLogger("oos.rfb")
 # Cursor, XCursor, cursor-with-alpha, VMware cursor, VMware cursor position,
 # QEMU extended key event (so keys always arrive as plain keysym KeyEvents).
 STRIP_ENCODINGS = {-239, -240, -314, 0x574D5664, 0x574D5666, -258}
+TICK_S = 0.01
 
 
 class RfbProxy:
@@ -39,13 +40,27 @@ class RfbProxy:
         self.upstream_port = upstream_port
         self.clients = 0
         self._pending: dict = {}
+        self._ptr_writer = None         # the upstream of the connection the hand last moved on
         state.flushers.append(self.flush)
 
     async def serve(self) -> None:
         server = await asyncio.start_server(self._handle, "0.0.0.0", self.listen_port)
         log.info("rfb proxy on :%d -> :%d", self.listen_port, self.upstream_port)
-        async with server:
-            await server.serve_forever()
+        ticker = asyncio.create_task(self._tick())
+        try:
+            async with server:
+                await server.serve_forever()
+        finally:
+            ticker.cancel()
+
+    async def _tick(self) -> None:
+        """Send pointer motion that effects make between real events (InputState.pointer_tick)."""
+        while True:
+            await asyncio.sleep(TICK_S)
+            ev = self.state.pointer_tick()
+            w = self._ptr_writer
+            if ev and w is not None and not w.is_closing():
+                self._emit(w, "ptr", struct.pack(">BBHH", 5, *ev), self.state.ptr_delay_ms)
 
     async def _handle(self, creader, cwriter) -> None:
         try:
@@ -122,6 +137,7 @@ class RfbProxy:
                     mask, x, y = struct.unpack(">BHH", await rd(5))
                     width, height = self.geometry()
                     mask, x, y = self.state.map_pointer(mask, x, y, width, height)
+                    self._ptr_writer = w
                     self._emit(w, "ptr", struct.pack(">BBHH", 5, mask, x, y),
                                self.state.ptr_delay_ms)
                 elif t == 2:                            # SetEncodings
