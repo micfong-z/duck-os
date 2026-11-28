@@ -27,6 +27,7 @@ websockify --web /usr/share/novnc 6080 127.0.0.1:5902 >/tmp/websockify.log 2>&1 
 # The agent is supervised: if it dies or is reset it comes back with every effect off.
 while true; do
   as_demo env OOS_AGENT_TOKEN="${OOS_AGENT_TOKEN:-}" OOS_SERVER="${OOS_SERVER:-ws://control:8080/agent}" \
+    OOS_ALLOW_TEST_MODE="${OOS_ALLOW_TEST_MODE:-0}" \
     PYTHONPATH=/opt/oos/agent python3 -m oos_agent --rfb-listen 5902
   echo "agent exited ($?), restarting"
   sleep 0.5

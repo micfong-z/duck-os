@@ -24,6 +24,9 @@ services:
     environment:
       OOS_AGENT_TOKEN: ${OOS_AGENT_TOKEN:?run tools/mvp up}
       OOS_SERVER: ws://control:8080/agent
+      # TEMPORARY (test mode): lets the operator's "Test mode" button lift time limits.
+      # Leave this out anywhere an audience is involved.
+      OOS_ALLOW_TEST_MODE: "1"
     ports:
       # The desktop has no password, so it is only ever published on this machine.
       - "127.0.0.1:6080:6080"

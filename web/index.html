@@ -15,6 +15,7 @@
   .wallet b { font-size:1.6rem; color:var(--gold); }
   #status { margin:.75rem 1rem 0; padding:.6rem .8rem; border-radius:.6rem; background:var(--card); color:var(--dim); font-size:.9rem; }
   #status.bad { color:#fff; background:#7a2233; }
+  #status.test { color:#221a00; background:var(--gold); font-weight:600; }
   main { padding:.75rem 1rem; display:grid; gap:.75rem; }
   .fx { background:var(--card); border:1px solid var(--line); border-radius:.9rem; padding:.8rem; display:grid; grid-template-columns:1fr auto; gap:.25rem .75rem; align-items:center; }
   .fx h2 { margin:0; font-size:1.05rem; }
@@ -61,23 +62,25 @@ function render() {
   $("nick").textContent = you.nick; $("credits").textContent = credits;
   const status = $("status");
   const blocked = !room.agent_online ? "The desktop is offline. Hold on." : room.held ? "Everything is stopped. Back in a moment." : room.paused ? "The operator has paused the audience." : "";
-  status.textContent = blocked || `${snap.active.length} of ${room.max_concurrent} effects running. Spend credits to knock the desktop out of sync.`;
-  status.className = blocked ? "bad" : "";
+  const free = !!room.test_mode;                 // TEMPORARY (test mode)
+  status.textContent = blocked || (free ? "TEST MODE: everything is free" + (room.no_expiry ? " and stays on until stopped. " : ". ") : "") +
+    `${snap.active.length} of ${room.max_concurrent} effects running.` + (free ? "" : " Spend credits to knock the desktop out of sync.");
+  status.className = blocked ? "bad" : free ? "test" : "";
   const full = snap.active.length >= room.max_concurrent;
   $("menu").replaceChildren(...snap.menu.map(m => {
     const cool = Math.max(0, m.cooldown_ms - age), run = snap.active.find(a => a.effect === m.effect);
     const left = run ? Math.max(0, run.remaining_ms - age) : 0;
     const card = document.createElement("section"); card.className = "fx" + (run ? " on" : "");
-    const label = run ? `ON ${Math.ceil(left / 1000)}s` : cool > 0 ? `${Math.ceil(cool / 1000)}s` : `${m.price}`;
+    const label = run ? (run.remaining_ms > 300000 ? "ON" : `ON ${Math.ceil(left / 1000)}s`) : cool > 0 ? `${Math.ceil(cool / 1000)}s` : free ? "free" : `${m.price}`;
     card.innerHTML = `<h2></h2><p></p><div class="meta"><span class="t${m.tier}">tier ${m.tier}</span> · ${m.category} · ${Math.round(m.duration_ms / 1000)} s</div><button></button>`;
     card.querySelector("h2").textContent = m.name; card.querySelector("p").textContent = m.description;
     const button = card.querySelector("button"); button.textContent = label;
-    button.disabled = !!blocked || !!run || cool > 0 || full || credits < m.price;
+    button.disabled = !!blocked || !!run || cool > 0 || full || (!free && credits < m.price);
     button.onclick = () => send({ t:"buy", effect:m.effect });
     return card;
   }));
-  const fix = $("fix"); fix.textContent = `Re-sync the oldest effect (${room.fix_price})`;
-  fix.disabled = !!blocked || !snap.active.length || credits < room.fix_price;
+  const fix = $("fix"); fix.textContent = `Re-sync the oldest effect (${free ? "free" : room.fix_price})`;
+  fix.disabled = !!blocked || !snap.active.length || (!free && credits < room.fix_price);
   $("feed").replaceChildren(...snap.feed.slice().reverse().map(f => Object.assign(document.createElement("li"), { textContent:f.text })));
 }
 

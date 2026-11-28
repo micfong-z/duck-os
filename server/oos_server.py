@@ -37,6 +37,8 @@ MIN_ON_S = 3.0                 # an effect cannot be fixed before it has been vi
 AGENT_TIMEOUT_S = 10.0
 MAX_SESSIONS = 600
 MAX_CONCURRENT_DEFAULT = 3
+TEST_TTL_MS = 3_600_000        # TEMPORARY (test mode): what the server asks for; the agent caps it
+NO_EXPIRY_MS = 300_000         # anything with more than this left is shown as "until stopped"
 
 ADJECTIVES = ("Wobbly Calm Laggy Sleepy Jumpy Dizzy Brave Quiet Fuzzy Rapid Mellow Sneaky "
               "Jolly Drifty Bouncy Patient Giddy Loopy Nimble Soggy").split()
@@ -73,6 +75,8 @@ class Room:
         self.paused = False
         self.held = False
         self.max_concurrent = MAX_CONCURRENT_DEFAULT
+        self.test_mode = False          # TEMPORARY (test mode): free purchases
+        self.agent_test_mode = False    # TEMPORARY (test mode): the agent has lifted its time limits
         self.n = 0
         self.dirty = asyncio.Event()
         self.lock = asyncio.Lock()
@@ -128,6 +132,7 @@ class Room:
         now = time.monotonic()
         self.active = [{**a, "seen": now} for a in state.get("active", []) if isinstance(a, dict)]
         self.epoch = max(self.epoch, int(state.get("min_epoch", 0)))
+        self.agent_test_mode = bool(state.get("test_mode"))   # TEMPORARY (test mode)
         held = bool(state.get("held"))
         if held and not self.held:
             self.say("PANIC: everything stopped and held")
@@ -175,11 +180,14 @@ class Room:
         group = effect.get("exclusive_group")
         if any(self.manifest.get(a["effect"], {}).get("exclusive_group") == group for a in self.active):
             return "exclusive_conflict"
-        price = PRICES.get(effect.get("tier"), max(PRICES.values()))
+        # TEMPORARY (test mode): nothing costs credits, and effects are asked to stay on.
+        price = 0 if self.test_mode else PRICES.get(effect.get("tier"), max(PRICES.values()))
         if sess is not None:
             if self.credits(sess) < price:
                 return "insufficient_credits"
             sess["credits"] -= price
+        if self.test_mode and self.agent_test_mode:
+            ttl_ms = TEST_TTL_MS
         self.n += 1
         activation = f"a_{self.n}"
         ack = await self.command({"t": "enable", "epoch": self.epoch, "activation": activation,
@@ -194,7 +202,9 @@ class Room:
         if not any(a["activation"] == activation for a in self.active):
             self.active.append({"activation": activation, "effect": effect_id,
                                 "remaining_ms": ack.get("remaining_ms", 0), "seen": time.monotonic()})
-        self.say(f"{by} unleashed {effect['name'].upper()} ({ack.get('remaining_ms', 0) // 1000} s)")
+        remaining = ack.get("remaining_ms", 0)
+        how_long = "until stopped" if remaining > NO_EXPIRY_MS else f"{remaining // 1000} s"
+        self.say(f"{by} unleashed {effect['name'].upper()} ({how_long})")
         return "ok"
 
     async def _fix(self, sess: dict) -> str:
@@ -202,15 +212,29 @@ class Room:
         ready = [a for a in self.active if now - self.started.get(a["activation"], 0) >= MIN_ON_S]
         if not ready:
             return "nothing_to_fix"
-        if self.credits(sess) < FIX_PRICE:
+        price = 0 if self.test_mode else FIX_PRICE            # TEMPORARY (test mode)
+        if self.credits(sess) < price:
             return "insufficient_credits"
         target = min(ready, key=lambda a: self.started.get(a["activation"], 0))
-        sess["credits"] -= FIX_PRICE
+        sess["credits"] -= price
         ack = await self.command({"t": "disable", "epoch": self.epoch, "activation": target["activation"]})
         if not ack.get("ok"):
-            sess["credits"] += FIX_PRICE
+            sess["credits"] += price
             return str(ack.get("code", "agent_error"))
         self.say(f"{sess['nick']} re-synced {self.name_of(target['effect'])}")
+        return "ok"
+
+    async def set_test_mode(self, on: bool) -> str:
+        """TEMPORARY (test mode): free purchases, and effects that stay on until stopped.
+        The agent decides whether time limits may be lifted (OOS_ALLOW_TEST_MODE=1)."""
+        self.test_mode = on
+        ack = await self.command({"t": "test_mode", "on": on})
+        self.agent_test_mode = bool(on and ack.get("ok"))
+        if on and not ack.get("ok"):
+            self.say("TEST MODE on: everything is free. Time limits stay: the agent did not allow lifting them")
+            return str(ack.get("code", "agent_error"))
+        self.say("TEST MODE on: everything is free and effects stay on until stopped" if on
+                 else "Test mode off: prices and time limits are back")
         return "ok"
 
     async def stop_all(self, who: str) -> None:
@@ -239,6 +263,7 @@ class Room:
         snap = {"v": 1, "t": "snapshot",
                 "room": {"agent_online": self.online(), "paused": self.paused, "held": self.held,
                          "max_concurrent": self.max_concurrent, "fix_price": FIX_PRICE,
+                         "test_mode": self.test_mode, "no_expiry": self.test_mode and self.agent_test_mode,
                          "players": sum(1 for s in self.sockets.values() if s["role"] == "player")},
                 "menu": menu, "active": active, "feed": self.feed[-8:]}
         sess = self.sessions.get(sid) if sid else None
@@ -400,6 +425,8 @@ async def handle_operator(msg: dict) -> str:
     elif t == "op.disable":
         ack = await room.command({"t": "disable", "epoch": room.epoch, "activation": msg.get("activation")})
         return "ok" if ack.get("ok") else str(ack.get("code"))
+    elif t == "op.test_mode":                                  # TEMPORARY (test mode)
+        return await room.set_test_mode(bool(msg.get("on")))
     elif t == "op.reset_round":
         room.cooldown.clear()
         now = time.monotonic()
@@ -446,6 +473,8 @@ async def ws_agent(request: web.Request) -> web.StreamResponse:
                     room.held = True
                     await ws.send_json({"v": 1, "t": "stop_all", "id": f"c_hold_{room.epoch}",
                                         "epoch": room.epoch, "hold": True})
+                if room.test_mode:                             # TEMPORARY (test mode): survives an agent restart
+                    await ws.send_json({"v": 1, "t": "test_mode", "id": f"c_test_{room.epoch}_{secrets.token_hex(2)}", "on": True})
                 room.say(f"Agent connected with {len(room.manifest)} effects")
             elif t == "state":
                 room.adopt(msg)

@@ -213,6 +213,7 @@ async def run_all():
         return
     if snap["room"]["held"]:
         await op.call(t="op.resume")
+    await op.call(t="op.test_mode", on=False)    # start from the normal rules whatever a tester left on
     await op.clear()
     keylog_window()
     rfb = Rfb()
@@ -334,6 +335,29 @@ async def run_all():
     check("a phone cannot send parameters or unknown effects", await phone.call(t="buy", effect="rm -rf /", params={"delay_ms": 99999}) == "not_available")
     dt, _ = tap(rfb, "f")
     check("the purchase really lags the keyboard", dt is not None and 0.5 <= dt <= 0.9, f"key after {dt and dt * 1000:.0f} ms")
+
+    # --- test mode (temporary) ----------------------------------------------
+    await op.clear()
+    await op.call(t="op.reset_round")            # wallets back to 50, cooldowns cleared
+    check("test mode switches on", await op.call(t="op.test_mode", on=True) == "ok")
+    snap = await op.until(lambda s: s["room"]["test_mode"] and s["room"]["no_expiry"])
+    check("the room reports test mode with no expiry", snap is not None)
+    check("test mode: a phone buys a tier 3 effect it cannot afford", await phone.call(t="buy", effect="input.mouse_mirror") == "ok")
+    snap = await phone.until(lambda s: s["active"])
+    left = snap["active"][0]["remaining_ms"] if snap else 0
+    check("test mode: no credits taken, effect stays on", snap is not None and snap["you"]["credits"] >= 50 and left > 3_000_000,
+          f"credits {snap and snap['you']['credits']}, {left // 1000} s left")
+    await asyncio.sleep(3.2)                     # an effect must be visible for 3 s before it can be re-synced
+    check("test mode: re-sync is free", await phone.call(t="fix") == "ok")
+    await op.until(lambda s: not s["active"])
+    await op.call(t="op.fire", effect="input.key_lag")
+    check("test mode switches off", await op.call(t="op.test_mode", on=False) == "ok")
+    snap = await op.until(lambda s: not s["room"]["test_mode"] and s["active"] and s["active"][0]["remaining_ms"] <= 30_000)
+    check("off: a running effect is back under its time limit", snap is not None,
+          f"{snap and snap['active'][0]['remaining_ms'] // 1000} s left")
+    await op.clear()
+    await op.call(t="op.reset_round")
+    check("off: prices apply again", await phone.call(t="buy", effect="input.mouse_mirror") == "insufficient_credits")
 
     # --- stop paths ---------------------------------------------------------
     async with op.http.post(SERVER + "/api/op/stop_all") as r:
