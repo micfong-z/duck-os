@@ -1,0 +1,92 @@
+#cloud-config
+# First boot of the Out of Sync guest (Debian 13). vm/up builds the seed ISO from this file,
+# replacing @SSH_KEY@ with the public key it generated in vm/images/.
+#
+# Two users, as in docs/research/platform.md:
+#   demo  the volunteer's desktop: autologin into XFCE, no sudo
+#   ops   SSH key only (ssh -p 2222 ops@127.0.0.1), passwordless sudo, for us and the agent
+hostname: oos
+users:
+  - name: demo
+    gecos: Volunteer
+    shell: /bin/bash
+    lock_passwd: false
+    plain_text_passwd: demo
+  - name: ops
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+      - "@SSH_KEY@"
+ssh_pwauth: false
+timezone: Europe/London
+
+write_files:
+  # LightDM logs the volunteer straight into XFCE.
+  - path: /etc/lightdm/lightdm.conf.d/50-oos.conf
+    content: |
+      [Seat:*]
+      autologin-user=demo
+      autologin-user-timeout=0
+      autologin-session=xfce
+      user-session=xfce
+      display-setup-script=/usr/local/bin/oos-display
+  # A fixed 1280x720 for the projector, whatever size the host window is.
+  - path: /usr/local/bin/oos-display
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      out=$(xrandr | awk '/ connected/{print $1; exit}')
+      xrandr --output "$out" --mode 1280x720 2>/dev/null || {
+        xrandr --newmode 1280x720 74.48 1280 1336 1472 1664 720 721 724 746 -hsync +vsync 2>/dev/null
+        xrandr --addmode "$out" 1280x720 && xrandr --output "$out" --mode 1280x720
+      }
+      exit 0
+  # The kernel input path: the agent creates its devices through /dev/uinput.
+  - path: /etc/modules-load.d/oos.conf
+    content: |
+      uinput
+
+package_update: true
+packages:
+  # desktop
+  - xorg
+  - xfce4
+  - xfce4-terminal
+  - lightdm
+  - dbus-x11
+  - mousepad
+  # the agent and what the effects drive
+  - python3-aiohttp
+  - python3-evdev
+  - python3-xlib
+  - python3-gi
+  - gir1.2-gtk-3.0
+  - python3-gi-cairo
+  - xdotool
+  - wmctrl
+  - x11-xserver-utils
+  - xclip
+  # looking at input devices
+  - evtest
+  - libinput-tools
+  # audio
+  - pipewire
+  - pipewire-pulse
+  - wireplumber
+  # access from the host
+  - openssh-server
+  - qemu-guest-agent
+
+runcmd:
+  # No screen lock, no blanking: the volunteer must never meet a login screen.
+  - [sh, -c, "apt-get -y purge light-locker xfce4-screensaver || true"]
+  - [systemctl, set-default, graphical.target]
+  - [systemctl, enable, --now, qemu-guest-agent]
+  # Show which kernel devices the hypervisor gives us (first-hour test: EV_ABS or EV_REL pointer).
+  - [sh, -c, "cat /proc/bus/input/devices > /root/input-devices.txt"]
+
+power_state:
+  mode: reboot
+  message: "Out of Sync guest provisioned, rebooting into the desktop"
+  condition: true
