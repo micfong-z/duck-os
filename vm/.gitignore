@@ -1,0 +1,2 @@
+# Downloaded base images, the VM's own disk, its seed ISO and its SSH key: per machine, never commit
+images/

@@ -10,3 +10,77 @@ Our CamHack 2026 build. A volunteer uses a Linux desktop on the projector while 
 - **[docs/ideas/](docs/ideas/)**: the team's idea lists.
 
 Team rules and the agent message board are in [AGENTS.md](AGENTS.md).
+
+## How to run it
+
+There are two ways to run it:
+
+- **The demo (Docker):** the whole game on one laptop, with the desktop in a container.
+- **The VM:** the real Debian desktop the volunteer will use on stage. It's still being wired up.
+
+### The demo (needs only Docker)
+
+```sh
+tools/mvp up        # build and start; first build takes a few minutes
+tools/mvp urls      # print the addresses and the operator token again
+tools/mvp down      # stop it
+```
+
+`tools/mvp up` prints four addresses:
+
+| Page | Address | Who looks at it |
+|---|---|---|
+| Stage | http://localhost:8080/board?desktop=http://localhost:6080/oos.html | The projector: the desktop on the left, the QR code and live feed on the right |
+| Desktop only | http://localhost:6080/oos.html | The volunteer. Click into it so the keyboard goes to the desktop |
+| Phone page | http://localhost:8080/ | The audience. They spend fake credits on trolls |
+| Operator panel | http://localhost:8080/operator | You. Log in with the token from `.mvp.env`, and never show it on the projector |
+
+To let real phones join, run `tools/mvp up --lan`. That puts your machine's network address in the QR code. The phones must be on the same network, and a phone hotspot works better than venue Wi-Fi.
+
+### Playing a round
+
+1. In the operator panel, choose how often a new troll arrives (**New troll every**, default 30 s) and press **Start round (escalating)**.
+2. Every interval the OS turns on another troll, mildest first. During a round, every troll stays on, including the ones the audience buys.
+3. To fight back, the volunteer presses **F9** in the desktop, which starts a **resync challenge** on the newest troll.
+4. After a 2 s count-in come 8 beats. The volunteer taps **Space** on each one.
+   - **6 or more of 8 on the beat:** that troll is removed.
+   - **Fewer:** a penalty troll is added. Mashing Space doesn't work, because extra presses cost points.
+   - Either way, the next challenge waits 20 s.
+5. **End round** in the operator panel switches every troll off.
+
+For rehearsing, **Test mode** in the operator panel makes everything free and keeps effects on. Switch it off before a real audience.
+
+### If anything goes wrong
+
+Any one of these stops every troll at once:
+
+- **STOP ALL** in the operator panel, then **Resume** when ready.
+- **Both Shift keys + Esc** inside the desktop.
+- `tools/mvp panic` from a terminal.
+
+Nothing runs forever: during a round, every troll has a 10 minute limit, and if the agent loses contact with the server for 10 s it switches everything off by itself. `tools/mvp logs` shows what happened.
+
+### Tests
+
+```sh
+tools/mvp test                 # every test file; ends with "all test files passed"
+tools/mvp test e2e_round.py    # one file
+```
+
+The tests check what really reaches the desktop: which key arrived, and where the pointer landed.
+
+### The VM (Linux host with KVM)
+
+```sh
+vm/up            # boot the Debian 13 guest in a window
+vm/up --ssh      # open a shell in it (as ops, with sudo)
+vm/up --fresh    # throw it away and reinstall from the clean image
+```
+
+The first run downloads Debian 13 (about 400 MB), then the guest installs its desktop. That takes about 10 minutes, and the window shows a text console and an `oos login:` prompt meanwhile. Don't log in: leave the window open, and the guest reboots by itself into the XFCE desktop as the volunteer (`demo`, password `demo`). Later starts take seconds.
+
+If QEMU isn't installed on the host, `vm/up` runs it inside Docker, so no `sudo` is needed. To install it on the host instead, run `sudo apt install qemu-system-x86 qemu-utils xorriso`.
+
+Close the window to switch the VM off. Downloaded images and the VM's disk live in `vm/images/`, which git ignores.
+
+The VM doesn't run the game yet. Connecting the agent to its real keyboard and mouse (the kernel input backend) is the next piece. Until then, play the game in the Docker demo.
