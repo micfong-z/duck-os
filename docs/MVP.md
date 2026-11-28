@@ -22,7 +22,7 @@ Click into the desktop on the stage page and type the sentence in the text edito
 
 To use real phones, run `tools/mvp up --lan`. That publishes the phone page and the operator login on this machine's local network address and puts that address in the QR code. The phones must be on the same network and that network must allow devices to reach each other, which venue Wi-Fi often does not; a phone hotspot does. The desktop itself is never published beyond `127.0.0.1`, because it has no password. Nothing here is reachable from the internet.
 
-Other commands: `tools/mvp test`, `tools/mvp fire <effect> [ms]`, `tools/mvp panic`, `tools/mvp shot [file]`, `tools/mvp logs`, `tools/mvp down`.
+Other commands: `tools/mvp test`, `tools/mvp fire <effect> [ms]`, `tools/mvp panic`, `tools/mvp shot [file]`, `tools/mvp logs`, `tools/mvp down`, and for the kernel input path `tools/mvp up --uinput` with `tools/mvp uinput-check` (see "Building effects" below).
 
 ## What is in it
 
@@ -122,7 +122,7 @@ The pointer is drawn by the desktop because the proxy removes the "client draws 
 | `agent/oos_agent/core.py` | Effect registry, clamping, time limits, epochs, hold | Yes |
 | `agent/oos_agent/__main__.py` | Control connection, dead-man, panic wiring | Yes |
 | `agent/oos_agent/inputpipe.py` | The state every input effect sets; mapping, ordering, flush | Yes |
-| `agent/oos_agent/effects.py` | The six effects | Yes |
+| `agent/oos_agent/effects/` | The six effects, one module per family (`input.py`, `display.py`, `system.py`) | Yes |
 | `agent/oos_agent/rfbproxy.py` | VNC proxy input source | Container only; the VM needs an evdev source that feeds the same `InputState` |
 | `server/oos_server.py` | Control server, layer 1 of the game | As a reference and as the no-internet fallback; the plan's show server is a Cloudflare Worker |
 | `web/` | Phone page, board, operator panel, viewer | Yes |
@@ -132,7 +132,7 @@ The pointer is drawn by the desktop because the proxy removes the "client draws 
 
 ## Adding an effect
 
-Subclass `Effect` in `effects.py`, set the class attributes, implement `start` and `stop`, and add it to `build()`. The manifest, the phone menu, the operator panel and the price all follow from that. `stop` must fully undo `start` and be safe to call twice.
+Subclass `Effect` in the module for its family under `agent/oos_agent/effects/` (or a new module there), set the class attributes, implement `start` and `stop`, and add it to your family's line in `build()` in `effects/__init__.py`. The manifest, the phone menu, the operator panel and the price all follow from that. `stop` must fully undo `start` and be safe to call twice.
 
 ```python
 class SwapButtons(Effect):
@@ -149,6 +149,19 @@ class SwapButtons(Effect):
     async def stop(self):
         self.state.swap_buttons = False
 ```
+
+## Building effects
+
+For the two effects seats. Who owns which file is in [AGENTS.md](../AGENTS.md).
+
+The loop: edit, `tools/mvp up` (rebuilds in a few seconds once the image is cached), open the stage page, switch on **Test mode** in the operator panel so effects are free and stay on, and fire yours. `tools/mvp fire <effect id> [ms]` does the same from a terminal, and `tools/mvp logs` shows the agent's log, including any exception from `start` or `stop`.
+
+- **You do not need the server or the pages to change.** The class attributes of an `Effect` become the manifest, and the phone menu, operator panel and price follow from it.
+- **A package your effect needs** goes in the "Packages that effects need" block in `docker/Dockerfile`, one per line. GTK for Python (`python3-gi`) and `xclip` are already there for overlays and clipboard work.
+- **The agent runs as the desktop user here**, so X, the clipboard and notifications are reachable directly. In the VM it will be a root daemon plus a helper in the user's session; keep session-level effects free of anything that needs root.
+- **Input effects** set fields on `InputState` (`inputpipe.py`) and work through whichever input source is running. Add a field and its mapping there, then a small `Effect` that sets it.
+- **The kernel input path** can be developed in the container against synthetic devices. `tools/mvp up --uinput` gives the desktop container `/dev/uinput` (Docker Desktop only: on a Linux host that device is the host's own, and the launcher refuses). `tools/mvp uinput-check` proves the create, grab, write and read-back round trip works, and its `node_for()` shows how to get an event node without udev. What a container cannot give you is the volunteer's real input arriving on a kernel device; that needs the VM.
+- **Tests**: add a file under `tests/` that observes the result (a pixel, a position, a process state, a timestamp), the way `tests/e2e.py` does. An effect whose `start` returns without error has not been shown to do anything.
 
 ## Known limits
 

@@ -15,6 +15,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       iproute2 iputils-ping procps psmisc faketime ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
+# Packages that effects need. Effects owners: add yours here, one per line, in alphabetical
+# order. It is a separate layer so the big base layer above stays cached and nobody edits it.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      gir1.2-gtk-3.0 \
+      python3-gi \
+      python3-gi-cairo \
+      xclip \
+    && rm -rf /var/lib/apt/lists/*
+
 # A normal desktop user. The panel config is pre-seeded so XFCE does not open its first-run dialog.
 RUN useradd -m -s /bin/bash demo \
     && mkdir -p /home/demo/.config/xfce4/xfconf/xfce-perchannel-xml /home/demo/Desktop \
