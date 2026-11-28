@@ -93,4 +93,10 @@ vm/agent logs    # follow the agent's log in the VM
 vm/agent stop    # give the game back to the Docker desktop
 ```
 
-The server takes one desktop at a time, so `vm/agent` stops the Docker desktop while the VM plays. In the VM the agent grabs the real keyboard and mouse at the kernel level and passes everything through the trolls. The panic keys (both Shift keys + Esc) work there too. If the agent ever stops, the keyboard and mouse go straight back to normal. The agent does not survive a VM restart: run `vm/agent` again.
+The server takes one desktop at a time, so `vm/agent` stops the Docker desktop while the VM plays. Whichever desktop holds the game is the one the trolls land on.
+
+In the VM the agent grabs the real keyboard and mouse at the kernel level and passes everything through the trolls. The panic keys (both Shift keys + Esc) work there too, and if the agent ever stops, the keyboard and mouse go straight back to normal.
+
+The agent is a service in the VM: it comes back on every VM restart, once the desktop is up, until `vm/agent stop`. Rerun `vm/agent` after changing anything in `agent/` to copy the new code in.
+
+At login the VM opens the notes file and a terminal, like the Docker desktop. The volunteer account `demo` has passwordless sudo for development. Remove that before a real audience, because sudo can stop the agent.

@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Run the Out of Sync agent inside the VM, so the game's trolls land on the VM's desktop.
+# Choose which desktop plays the game: the VM's window, or the browser desktop (Docker).
 #
-#   vm/agent          copy agent/ into the guest and (re)start it, connected to the game server
+#   vm/agent          give the game to the VM: copy agent/ into the guest and run it as a service
 #   vm/agent logs     follow the agent's log in the guest
-#   vm/agent stop     stop it in the guest and give the game back to the Docker desktop
+#   vm/agent stop     give the game back to the browser desktop
 #
 # Needs the VM running (vm/up) and the game server running on this machine (tools/mvp up).
 # The server takes one agent at a time, so this stops the Docker desktop while the VM plays.
-# In the guest the agent runs as root (it grabs /dev/input and writes /dev/uinput) and reaches
-# the desktop as the volunteer's X client. The guest sees this machine as 10.0.2.2.
+# In the guest the agent is a systemd service: it comes back on every VM boot, once the desktop
+# is up, until vm/agent stop. It runs as root (it grabs /dev/input and writes /dev/uinput) and
+# reaches the desktop as the volunteer's X client. The guest sees this machine as 10.0.2.2.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
@@ -21,8 +22,8 @@ guest true 2>/dev/null || { echo "vm: the guest is not reachable; start it with 
 case "${1:-}" in
   logs) exec guest -t sudo journalctl -u oos-agent -f -n 50 ;;
   stop)
-    guest sudo systemctl stop oos-agent 2>/dev/null || true
-    compose start desktop >/dev/null && echo "vm: agent stopped in the guest; the Docker desktop has the game again"
+    guest sudo systemctl disable --now oos-agent 2>/dev/null || true
+    compose start desktop >/dev/null && echo "vm: the browser desktop has the game again (the VM's agent is off and stays off)"
     exit 0 ;;
   "") ;;
   *) sed -n '2,7p' "$0"; exit 1 ;;
@@ -34,18 +35,37 @@ token="$(sed -n 's/^OOS_AGENT_TOKEN=//p' "$ROOT/.mvp.env")"
 echo "vm: copying agent/ into the guest"
 tar -C "$ROOT" --exclude=__pycache__ -cf - agent | guest 'sudo rm -rf /opt/oos/agent && sudo mkdir -p /opt/oos && sudo tar -C /opt/oos -xf -'
 
-echo "vm: handing the game to the VM (stopping the Docker desktop's agent)"
-compose stop desktop >/dev/null
+echo "vm: installing the agent as a service in the guest"
+printf '%s\n' \
+  "PYTHONPATH=/opt/oos/agent" "PYTHONUNBUFFERED=1" "DISPLAY=:0" "XAUTHORITY=/home/demo/.Xauthority" \
+  "OOS_SERVER=ws://10.0.2.2:8080/agent" "OOS_AGENT_TOKEN=$token" "OOS_ALLOW_TEST_MODE=1" |
+  guest 'sudo mkdir -p /etc/oos && sudo install -m 600 /dev/stdin /etc/oos/agent.env'
+guest 'sudo install -m 644 /dev/stdin /etc/systemd/system/oos-agent.service' <<'UNIT'
+[Unit]
+Description=Out of Sync agent (kernel input backend; the game's effects on this desktop)
+After=graphical.target
+Wants=graphical.target
 
-guest "sudo systemctl stop oos-agent 2>/dev/null; sudo systemctl reset-failed oos-agent 2>/dev/null; \
-  sudo systemd-run --unit oos-agent --quiet \
-    --setenv=PYTHONPATH=/opt/oos/agent --setenv=PYTHONUNBUFFERED=1 \
-    --setenv=DISPLAY=:0 --setenv=XAUTHORITY=/home/demo/.Xauthority \
-    --setenv=OOS_SERVER=ws://10.0.2.2:8080/agent --setenv=OOS_AGENT_TOKEN=$token \
-    --setenv=OOS_ALLOW_TEST_MODE=1 \
-    python3 -m oos_agent --evdev"
-sleep 3
-guest sudo journalctl -u oos-agent -n 20 --no-pager -o cat
+[Service]
+EnvironmentFile=/etc/oos/agent.env
+# Effects draw on the volunteer's desktop: wait for their X session first.
+ExecStartPre=/bin/sh -c 'until [ -s /home/demo/.Xauthority ]; do sleep 1; done; sleep 2'
+TimeoutStartSec=180
+ExecStart=/usr/bin/python3 -m oos_agent --evdev
+# If it dies the kernel releases the grabbed keyboard and mouse, so input is normal until it is back.
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target
+UNIT
+
+echo "vm: handing the game to the VM (stopping the browser desktop)"
+compose stop desktop >/dev/null
+guest 'sudo systemctl daemon-reload && sudo systemctl enable oos-agent >/dev/null 2>&1 && sudo systemctl restart oos-agent'
+sleep 4
+guest sudo journalctl -u oos-agent -n 12 --no-pager -o cat
 echo
-echo "vm: the VM is in the game. Buy a troll on the phone page and watch the VM window."
-echo "    Logs: vm/agent logs     Back to the Docker desktop: vm/agent stop"
+echo "vm: the VM has the game, and keeps it across VM restarts until vm/agent stop."
+echo "    Buy a troll on the phone page and watch the VM window."
+echo "    Logs: vm/agent logs     Back to the browser desktop: vm/agent stop"
