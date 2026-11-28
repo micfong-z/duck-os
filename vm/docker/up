@@ -50,7 +50,7 @@ case "${1:-}" in
     exec docker exec -e OOS_OPERATOR_TOKEN="$op" -e OOS_TEST_SERVER=http://host.docker.internal:8080 \
       "$NAME" python3 /opt/oos/vm/docker/check.py ;;
   "") ;;
-  *) sed -n '2,8p' ../up; exit 1 ;;
+  *) sed -n '2,9p' "$(basename "$0")"; exit 1 ;;        # we are in vm/docker/ now, so not "$0"
 esac
 
 ENV_FILE="$ROOT/.mvp.env"
