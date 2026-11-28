@@ -18,7 +18,7 @@ import time
 
 sys.path.insert(0, "/opt/oos/tests")
 import e2e  # noqa: E402
-from e2e import Rfb, check, operator, pointer_at, tap  # noqa: E402
+from e2e import Rfb, operator, pointer_at  # noqa: E402
 
 from evdev import InputDevice, list_devices  # noqa: E402
 
@@ -26,7 +26,48 @@ XAUTH = "/home/demo/.Xauthority"
 e2e.ENV = dict(os.environ, DISPLAY=":0", XAUTHORITY=XAUTH)
 e2e.LOG = "/tmp/oos-vm-keylog.txt"
 VIEWER_PORT = 5901
+VIEWERS_FILE = "/run/oos-vnc-viewers"           # written by oos-vnc-hw
 OURS = ("oos-vm-keyboard", "oos-vm-tablet")
+FAILED = []
+OTHERS = [0]                                    # other viewers connected when the check started
+
+
+def check(name, ok, detail=""):
+    """e2e.check, plus a list of what failed for the last line."""
+    e2e.check(name, ok, detail)
+    if not ok:
+        FAILED.append(name)
+
+
+def tap(rfb, char, timeout=3.0):
+    """e2e.tap, with the logging window brought to the front first: on a desktop that has just
+    started, an app that opens late takes the focus, and the key would go to it."""
+    keylog_window()
+    return e2e.tap(rfb, char, timeout)
+
+
+def settle(timeout=45.0):
+    """Wait for the desktop to finish starting. Its autostart apps (the notes and a terminal)
+    open a few seconds after the session, each taking the focus, and a first boot is slower."""
+    deadline = time.monotonic() + timeout
+    last, since = None, time.monotonic()
+    while time.monotonic() < deadline:
+        windows = e2e.x("wmctrl", "-l")
+        if windows != last:
+            last, since = windows, time.monotonic()
+        elif "notes.txt" in windows and "Terminal" in windows and time.monotonic() - since > 3:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def other_viewers():
+    """How many viewers are connected besides this check (a browser tab, say)."""
+    try:
+        with open(VIEWERS_FILE) as f:
+            return int(f.read())
+    except (OSError, ValueError):
+        return 0
 
 
 def keylog_window():
@@ -104,6 +145,11 @@ async def main():
     await op.call(t="op.test_mode", on=False)
     await op.clear()
     check("the agent holds the keyboard and tablet (kernel grab)", grabbed() == sorted(OURS), str(grabbed()))
+    check("the desktop has finished starting (notes and terminal open)", settle())
+    others = OTHERS[0] = other_viewers()
+    if others:
+        print(f"      note: {others} other viewer(s) connected, such as the browser tab vm/up opened. Its mouse"
+              " reaches the VM too: keep it off that tab until this ends.", flush=True)
 
     keylog_window()
     rfb = Rfb(VIEWER_PORT)
@@ -128,6 +174,7 @@ async def main():
     check("undo: typing c produces c", sym == "c", f"got {sym!r}")
     # Some viewers send "A" or "(" with no Shift press: the VM must still get A and (.
     got = []
+    keylog_window()
     for ch in "A(~?":
         before = len(e2e.log_lines())
         rfb.tap(ord(ch))
@@ -137,6 +184,7 @@ async def main():
           str(got))
     # A burst with no gaps at all (a paste, or a browser sending queued keys): nothing may be lost.
     text = 'echo "Hello, World! (6*7)=$((6*7)) ~/path_ok?"'
+    keylog_window()
     before = len(e2e.log_lines())
     for ch in text:
         rfb.tap(ord(ch))
@@ -226,6 +274,13 @@ async def main():
 if __name__ == "__main__":
     asyncio.run(main())
     print()
-    failed = len(e2e.results) - sum(e2e.results)
-    print(f"{'all VM checks passed' if not failed else f'{failed} VM check(s) FAILED'} ({sum(e2e.results)}/{len(e2e.results)})")
-    sys.exit(1 if failed else 0)
+    passed, total = sum(e2e.results), len(e2e.results)
+    if not FAILED:
+        print(f"all VM checks passed ({passed}/{total})")
+    else:
+        # Name them on this one line, so whoever keeps only the end of the output knows what failed.
+        print(f"{len(FAILED)} VM check(s) FAILED ({passed}/{total}): " + "; ".join(FAILED))
+        if OTHERS[0] or other_viewers():
+            print("A browser tab was connected to the VM: its mouse may have moved the pointer. "
+                  "Close it or keep the mouse off it, then run vm/up --check again.")
+    sys.exit(1 if FAILED else 0)

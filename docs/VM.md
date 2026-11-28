@@ -38,10 +38,12 @@ On Linux the commands are the same. `vm/up` opens a QEMU window instead, and the
 To check that everything works:
 
 ```sh
-vm/up --check     # Docker backend: under a minute, ends with "all VM checks passed (22/22)"
+vm/up --check     # Docker backend: about a minute, ends with "all VM checks passed (n/n)"
 ```
 
-It types and moves the pointer through the same path a browser uses, and reads back what arrived. It checks the agent's kernel grab, key lag, off-by-one keys, Shift handling, a burst of fast typing, the mirrored pointer, that all 14 trolls start, the panic keys, and that input carries on when the agent stops.
+It types and moves the pointer through the same path a browser uses, and reads back what arrived. It checks the agent's kernel grab, key lag, off-by-one keys, Shift handling, a burst of fast typing, the mirrored pointer, that a hidden pointer stays hidden, that all 14 trolls start, the panic keys, and that input carries on when the agent stops. It first waits for a freshly started desktop to finish opening its apps. If anything fails, the last line names it.
+
+Keep your mouse off the VM's browser tab while it runs, or close the tab: the tab's mouse reaches the VM too, and moving it can fail the pointer checks. The check warns you when a tab is connected.
 
 ## Commands
 
