@@ -224,10 +224,15 @@ class FreshTerminal:
                 continue
 
 
-async def _run(*argv: str) -> str:
+async def _run(*argv: str, timeout: float = 2.0) -> str:
     proc = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.PIPE,
                                                 stderr=asyncio.subprocess.DEVNULL)
-    out, _ = await proc.communicate()
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return ""
     return out.decode(errors="replace").strip()
 
 
@@ -267,28 +272,30 @@ def crash_screen(width: int, height: int):
 
 class FakeRm(Effect):
     """The fake rm -rf scare: the volunteer's terminal shows `sudo rm -rf /` running, file after
-    real file "removed", then "jk we got you" and a fresh prompt, a few seconds of calm, and then
-    the whole machine "crashes" into a kernel panic screen for several seconds anyway. Then it fakes
-    a restart (black, BIOS, GRUB countdown, boot lines, login fading into the desktop), with input
-    ignored, and the screen and the terminals come back exactly as they were. After that the effect
-    sits idle until it ends: during a round a penalty troll stays on, and a crash that never left
-    would make the desktop unusable. Also fired as a penalty by the resync challenge.
+    real file "removed", and a few seconds later the whole machine "crashes" into a kernel panic
+    screen. Then it fakes a restart (black, BIOS, GRUB countdown, boot lines, login fading into the
+    desktop), with input ignored, and the screen and the terminals come back exactly as they were.
+    Only then does a terminal pop up front and centre to say "jk we got you", and close again a few
+    seconds later. After that the effect sits idle until it ends: during a round a penalty troll
+    stays on, and a crash that never left would make the desktop unusable. Also fired as a penalty
+    by the resync challenge.
 
     Every picture is a click-through overlay layer: nothing really restarts. stop() at any moment
     (STOP ALL, the panic chord, the dead-man, its time limit) removes them all at once."""
     id, name = "terminal.fake_rm", "rm -rf /"
-    description = ("The terminal deletes everything, says it was joking, then the machine crashes and "
-                   "restarts anyway. (Nothing is deleted, nothing restarts.)")
+    description = ("The terminal deletes everything, the machine crashes and restarts, and then it says "
+                   "it was joking. (Nothing is deleted, nothing restarts.)")
     category, group, tier = "terminal", "terminal-screen", 3
-    default_duration_ms = 45_000
-    max_duration_ms = 50_000
+    default_duration_ms = 50_000           # the whole sequence, joke included, is about 41 s
+    max_duration_ms = 55_000
     cooldown_ms = 60_000
 
     LINES_PER_S = 45
     SCARE_S = 4.0           # "removed" lines
-    PAUSE_S = 3.0           # the error line sits there before the joke
-    PEACE_S = 3.0           # "jk we got you" and a calm prompt
+    PAUSE_S = 3.0           # the error line sits there before the crash
     CRASH_S = 8.0           # the kernel panic screen
+    CALM_S = 1.5            # the desktop is back, all looks normal...
+    JOKE_S = 4.0            # ...then "jk we got you", on screen this long
 
     def __init__(self, state=None, overlay: Overlay = OVERLAY):
         self.state = state                  # InputState, for input_blocked during the crash and restart
@@ -301,6 +308,7 @@ class FakeRm(Effect):
         self.desktop = None                 # the desktop as it looked before the scare
         self.fresh: Optional[FreshTerminal] = None
         self.focus = ""                     # the window that had the keyboard before the scare
+        self.gone = ""                      # a fresh terminal just closed: give the keyboard back
 
     def _block_input(self, on: bool) -> None:
         """Ignore the volunteer's keys and pointer (InputState.input_blocked, which the input path
@@ -334,8 +342,17 @@ class FakeRm(Effect):
         except Exception:
             log.exception("cannot capture the desktop; the restart will end on the login screen")
             self.desktop = None
-        out = await _run("xdotool", "getactivewindow")
-        self.focus = out if out.isdigit() else ""
+        await self._open_screens(user)
+        if not self.screens:
+            raise RuntimeError("no terminal could be opened, and none is sitting at a prompt")
+        self.task = asyncio.create_task(self._run(names))
+
+    async def _open_screens(self, user: pwd.struct_passwd) -> None:
+        """A fresh terminal in front, plus every terminal of theirs idle at a prompt, all switched to
+        the alternate screen. Remembers which window had the keyboard, to give it back after."""
+        if not self.focus:                  # the joke keeps the one from before the scare
+            out = await _run("xdotool", "getactivewindow")
+            self.focus = out if out.isdigit() else ""
         width, height = self.overlay.size()
         self.fresh = FreshTerminal(user, width, height)
         if await self.fresh.open():
@@ -351,11 +368,8 @@ class FakeRm(Effect):
                 self.screens.append(_Screen(path, cwd))
             except OSError as exc:
                 log.warning("cannot open %s: %s", path, exc)
-        if not self.screens:
-            raise RuntimeError("no terminal could be opened, and none is sitting at a prompt")
         for s in self.screens:
             s.enter()
-        self.task = asyncio.create_task(self._run(names))
 
     def _all(self, data: bytes) -> None:
         for s in self.screens:
@@ -382,10 +396,6 @@ class FakeRm(Effect):
                 await asyncio.sleep(step)
             self._all(b"rm: cannot remove '/proc/1/mem': Operation not permitted\r\n")
             await asyncio.sleep(self.PAUSE_S)
-            self._all(b"\r\n\x1b[1;33mjk we got you\x1b[0m\r\n\r\n")
-            for s in self.screens:
-                s.write(s.prompt + b"\x1b[?25h")       # a calm prompt, cursor showing again
-            await asyncio.sleep(self.PEACE_S)
             await self._render(crash_screen)
             self.overlay.hide_cursor()
             self.hidden = True
@@ -393,11 +403,27 @@ class FakeRm(Effect):
             await asyncio.sleep(self.CRASH_S)
             await self._restart()
             self._restore()                         # "rebooted": everything back as it was
+            await asyncio.sleep(self.CALM_S)
+            await self._joke()
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("fake rm stopped drawing; restoring the desktop")
             self._restore()
+            await self._refocus()
+
+    async def _joke(self) -> None:
+        """After the reboot: a terminal pops up front and centre (and any idle ones join in) saying
+        it was all a joke, then everything closes and the keyboard goes back where it was."""
+        user = desktop_user()
+        if user is None:
+            return
+        await self._open_screens(user)
+        for s in self.screens:
+            s.write(b"\x1b[1;33mjk we got you\x1b[0m\r\n\r\n" + s.prompt + b"\x1b[?25h")
+        await asyncio.sleep(self.JOKE_S)
+        self._close_terminals()
+        await self._refocus()
 
     async def _restart(self) -> None:
         """About 14 s of fake restart, all pictures. Dark screens and soft changes: no flashing."""
@@ -432,6 +458,7 @@ class FakeRm(Effect):
                 await self._show(Image.blend(greeter, desktop, step / 8))
                 await asyncio.sleep(0.12)
         self._close_terminals()                     # terminals back behind the picture, then reveal
+        await self._refocus()
         await asyncio.sleep(0.4)
 
     def _close_terminals(self) -> None:
@@ -439,15 +466,26 @@ class FakeRm(Effect):
             s.close()
         self.screens = []
         if self.fresh:
+            self.gone = self.fresh.wid or self.gone
             self.fresh.close()
             self.fresh = None
-            if self.focus:                          # give the keyboard back to where it was
-                try:
-                    subprocess.run(["xdotool", "windowactivate", "--sync", self.focus], timeout=2,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-        self.focus = ""
+
+    async def _refocus(self) -> None:
+        """Give the keyboard back to the window that had it before the scare. Once a fresh terminal
+        closes, the window manager picks a window of its own to focus, a moment after the process has
+        gone; so wait for the window to be destroyed, then activate ours and check that it stuck."""
+        gone, self.gone = self.gone, ""
+        if not (gone and self.focus):
+            return
+        for _ in range(30):
+            if not await _run("xdotool", "getwindowname", gone):    # prints nothing once destroyed
+                break
+            await asyncio.sleep(0.05)
+        for _ in range(5):
+            await _run("xdotool", "windowactivate", self.focus)
+            await asyncio.sleep(0.15)
+            if await _run("xdotool", "getactivewindow") == self.focus:
+                break
 
     def _restore(self) -> None:
         if self.crash:
@@ -469,3 +507,5 @@ class FakeRm(Effect):
                 pass
             self.task = None
         self._restore()
+        await self._refocus()
+        self.focus = ""
