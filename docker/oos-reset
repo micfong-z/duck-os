@@ -1,0 +1,16 @@
+#!/bin/sh
+# Out-of-band reset: does not go through the control server or the agent's own logic.
+# Stops the agent (it reverts everything on SIGTERM), kills it if it does not exit,
+# then resumes any process that is still frozen. Safe to run twice.
+pids=$(pgrep -f 'python3 -m oos_agent' || true)
+if [ -n "$pids" ]; then
+  kill -TERM $pids 2>/dev/null
+  i=0
+  while [ "$i" -lt 20 ] && pgrep -f 'python3 -m oos_agent' >/dev/null; do i=$((i + 1)); sleep 0.1; done
+  pkill -KILL -f 'python3 -m oos_agent' 2>/dev/null && echo "agent killed" || echo "agent stopped cleanly"
+else
+  echo "agent was not running"
+fi
+frozen=$(ps -u demo -o pid=,state= | awk '$2 == "T" {print $1}')
+for pid in $frozen; do kill -CONT "$pid" 2>/dev/null && echo "resumed $pid"; done
+echo "reset done"

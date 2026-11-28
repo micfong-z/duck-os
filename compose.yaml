@@ -1,0 +1,31 @@
+# Out of Sync MVP. Start it with tools/mvp up, which creates the tokens this file needs.
+name: oos-mvp
+
+services:
+  control:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: oos-mvp:dev
+    command: ["python3", "/opt/oos/server/oos_server.py"]
+    environment:
+      OOS_AGENT_TOKEN: ${OOS_AGENT_TOKEN:?run tools/mvp up}
+      OOS_OPERATOR_TOKEN: ${OOS_OPERATOR_TOKEN:?run tools/mvp up}
+      OOS_PUBLIC_URL: ${OOS_PUBLIC_URL:-}
+    ports:
+      # 127.0.0.1 unless tools/mvp up --lan asks for the local network. Never a public address.
+      - "${OOS_BIND:-127.0.0.1}:8080:8080"
+    stop_grace_period: 2s
+
+  desktop:
+    image: oos-mvp:dev
+    depends_on: [control]
+    command: ["/usr/local/bin/oos-desktop"]
+    environment:
+      OOS_AGENT_TOKEN: ${OOS_AGENT_TOKEN:?run tools/mvp up}
+      OOS_SERVER: ws://control:8080/agent
+    ports:
+      # The desktop has no password, so it is only ever published on this machine.
+      - "127.0.0.1:6080:6080"
+    shm_size: 512m
+    stop_grace_period: 2s

@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Out of Sync MVP launcher. Needs only Docker.
+# Usage: tools/mvp <up [--lan]|down|urls|test|panic|shot [file]|logs>
+set -euo pipefail
+cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+ENV_FILE=.mvp.env
+
+rand() { openssl rand -hex 16 2>/dev/null || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+ensure_env() {
+  [ -f "$ENV_FILE" ] && return
+  ( umask 077; printf 'OOS_AGENT_TOKEN=%s\nOOS_OPERATOR_TOKEN=%s\n' "$(rand)" "$(rand)" > "$ENV_FILE" )
+}
+load_env() { ensure_env; set -a; . "./$ENV_FILE"; set +a; }
+dc() { docker compose --env-file "$ENV_FILE" "$@"; }
+lan_ip() {
+  local ip=""
+  if command -v ipconfig >/dev/null 2>&1; then
+    ip="$(ipconfig getifaddr "$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')" 2>/dev/null || true)"
+  fi
+  [ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  printf '%s' "$ip"
+}
+urls() {
+  load_env
+  local join="${OOS_PUBLIC_URL:-http://localhost:8080}"
+  local vnc="http://localhost:6080/vnc.html?autoconnect=1&reconnect=1&reconnect_delay=1000&resize=scale"
+  cat <<EOF
+
+  Stage (desktop + board)  http://localhost:8080/board?desktop=$(printf '%s' "$vnc" | sed 's/&/%26/g; s/?/%3F/; s/=/%3D/g')
+  Desktop only             $vnc
+  Phone page               $join/
+  Operator panel           http://localhost:8080/operator     token: $OOS_OPERATOR_TOKEN
+
+  Out-of-band stop: tools/mvp panic      Panic chord in the desktop: both Shift keys + Esc
+EOF
+}
+
+case "${1:-help}" in
+  up)
+    ensure_env
+    grep -v '^OOS_BIND=\|^OOS_PUBLIC_URL=' "$ENV_FILE" > "$ENV_FILE.tmp" && mv "$ENV_FILE.tmp" "$ENV_FILE"
+    if [ "${2:-}" = "--lan" ]; then
+      ip="$(lan_ip)"; [ -n "$ip" ] || { echo "mvp: could not find a LAN address" >&2; exit 1; }
+      printf 'OOS_BIND=0.0.0.0\nOOS_PUBLIC_URL=http://%s:8080\n' "$ip" >> "$ENV_FILE"
+      echo "mvp: the phone page and operator login will be reachable from this network at http://$ip:8080"
+    fi
+    dc up -d --build
+    urls
+    ;;
+  down) ensure_env; dc down ;;
+  urls) urls ;;
+  logs) ensure_env; dc logs -f --tail 50 ;;
+  shot)
+    ensure_env
+    dc exec -T desktop sh -c 'DISPLAY=:1 import -window root png:-' > "${2:-mvp-desktop.png}"
+    echo "wrote ${2:-mvp-desktop.png}"
+    ;;
+  panic)
+    # Two independent paths: the server's plain-HTTP stop, then a reset inside the guest
+    # that does not involve the server at all.
+    load_env
+    curl -fsS -m 3 -X POST -H "Authorization: Bearer $OOS_OPERATOR_TOKEN" http://127.0.0.1:8080/api/op/stop_all || echo "(server stop failed, continuing)"
+    echo
+    dc exec -T desktop oos-reset
+    ;;
+  test)
+    load_env
+    dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e.py
+    echo "--- dead-man: freezing the control server while an effect is on"
+    dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e.py --deadman-arm
+    dc pause control >/dev/null
+    sleep 13
+    rc=0
+    dc exec -T desktop python3 /opt/oos/tests/e2e.py --deadman-check || rc=$?
+    dc unpause control >/dev/null
+    exit "$rc"
+    ;;
+  *)
+    sed -n '2,3p' "$0"
+    ;;
+esac

@@ -1,0 +1,32 @@
+# Out of Sync MVP: container desktop + agent + control server in one image.
+# This is a development harness, not the demo platform (see docs/MVP.md).
+FROM debian:trixie-slim
+
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xfce4 xfce4-terminal xfce4-notifyd mousepad galculator \
+      dbus-x11 at-spi2-core adwaita-icon-theme tango-icon-theme fonts-dejavu-core xfonts-base \
+      tigervnc-standalone-server tigervnc-common novnc websockify \
+      picom xdotool wmctrl xinput x11-xserver-utils x11-utils x11-apps x11-xkb-utils \
+      imagemagick libnotify-bin \
+      python3 python3-evdev python3-xlib python3-pil python3-tk \
+      python3-aiohttp python3-websockets python3-segno \
+      iproute2 iputils-ping procps psmisc faketime ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# A normal desktop user. The panel config is pre-seeded so XFCE does not open its first-run dialog.
+RUN useradd -m -s /bin/bash demo \
+    && mkdir -p /home/demo/.config/xfce4/xfconf/xfce-perchannel-xml /home/demo/Desktop \
+    && cp /etc/xdg/xfce4/panel/default.xml /home/demo/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml \
+    && printf 'Type this sentence while the audience plays:\n\nthe quick brown fox jumps over the lazy dog\n\n' > /home/demo/notes.txt \
+    && chown -R demo:demo /home/demo
+
+COPY docker/oos-desktop docker/oos-reset /usr/local/bin/
+COPY agent /opt/oos/agent
+COPY server /opt/oos/server
+COPY web /opt/oos/web
+COPY tests /opt/oos/tests
+
+ENV PYTHONPATH=/opt/oos/agent PYTHONUNBUFFERED=1 OOS_WEB_DIR=/opt/oos/web
+EXPOSE 6080 8080

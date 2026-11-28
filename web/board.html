@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Out of Sync: board</title>
+<style>
+  :root { --bg:#0e1116; --card:#181d26; --line:#2a3140; --ink:#eef1f6; --dim:#93a0b4; --chaos:#ff5d73; --sync:#3ddc97; --gold:#ffd166; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:18px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; display:grid; grid-template-columns:1fr 26rem; }
+  body.solo { grid-template-columns:1fr; }
+  #desktop { border:0; width:100%; height:100%; background:#000; }
+  body.solo #desktop { display:none; }
+  aside { border-left:1px solid var(--line); padding:1.2rem; display:flex; flex-direction:column; gap:1rem; overflow:hidden; }
+  body.solo aside { border:0; max-width:46rem; margin:0 auto; width:100%; }
+  h1 { margin:0; font-size:1.5rem; letter-spacing:.02em; }
+  h1 span { color:var(--chaos); }
+  .join { background:#fff; color:#111; border-radius:1rem; padding:1rem; text-align:center; }
+  .join img { width:100%; max-width:22rem; display:block; margin:0 auto; }
+  .join .url { font:700 1.15rem ui-monospace, Menlo, monospace; word-break:break-all; }
+  .pill { display:inline-block; padding:.2rem .7rem; border-radius:2rem; font-size:.85rem; background:var(--card); color:var(--dim); }
+  .pill.ok { background:#12382a; color:var(--sync); } .pill.bad { background:#4a1722; color:#ffb3bf; }
+  h2 { margin:0; font-size:.85rem; color:var(--dim); text-transform:uppercase; letter-spacing:.08em; }
+  #active { display:grid; gap:.6rem; }
+  .run { background:var(--card); border-radius:.8rem; padding:.7rem .9rem; position:relative; overflow:hidden; }
+  .run b { display:block; font-size:1.15rem; }
+  .run small { color:var(--dim); }
+  .run .secs { position:absolute; right:.9rem; top:.7rem; font:700 1.4rem ui-monospace, Menlo, monospace; color:var(--gold); }
+  .run .bar { position:absolute; left:0; bottom:0; height:4px; background:var(--chaos); transition:width .25s linear; }
+  .calm { color:var(--sync); padding:.7rem 0; }
+  #feed { list-style:none; margin:0; padding:0; display:grid; gap:.4rem; }
+  #feed li { color:var(--dim); font-size:.95rem; }
+  #feed li:first-child { color:var(--ink); font-size:1.15rem; font-weight:600; }
+</style>
+</head>
+<body class="solo">
+<iframe id="desktop" title="The desktop being knocked out of sync"></iframe>
+<aside>
+  <h1>OUT OF <span>SYNC</span></h1>
+  <div class="join"><img id="qr" alt="QR code for the join address"><div>Scan to join, or open</div><div class="url" id="url"></div></div>
+  <div><span class="pill" id="agent">desktop: …</span> <span class="pill" id="players">0 phones</span> <span class="pill" id="mode"></span></div>
+  <h2>Running now</h2>
+  <div id="active"></div>
+  <h2>Latest</h2>
+  <ul id="feed"></ul>
+</aside>
+<script>
+const $ = id => document.getElementById(id);
+// ?desktop=http://localhost:6080/vnc.html?autoconnect=1... shows the desktop beside the rail.
+const desktop = new URLSearchParams(location.search).get("desktop");
+if (desktop) { $("desktop").src = desktop; document.body.classList.remove("solo"); }
+let snap = null, got = 0, totals = {};
+
+fetch("/api/info").then(r => r.json()).then(info => { $("url").textContent = info.join_url.replace(/^https?:\/\//, ""); $("qr").src = "/qr.svg"; });
+
+function render() {
+  if (!snap) return;
+  const age = performance.now() - got, room = snap.room;
+  $("agent").textContent = room.agent_online ? "desktop: online" : "desktop: OFFLINE";
+  $("agent").className = "pill " + (room.agent_online ? "ok" : "bad");
+  $("players").textContent = `${room.players} phone${room.players === 1 ? "" : "s"}`;
+  $("mode").textContent = room.held ? "STOPPED" : room.paused ? "audience paused" : "";
+  $("mode").className = "pill" + (room.held ? " bad" : "");
+  const active = $("active");
+  if (!snap.active.length) { active.innerHTML = '<div class="calm">Everything is in sync.</div>'; }
+  else active.replaceChildren(...snap.active.map(a => {
+    const left = Math.max(0, a.remaining_ms - age);
+    totals[a.activation] = Math.max(totals[a.activation] || 0, a.remaining_ms);
+    const row = document.createElement("div"); row.className = "run";
+    row.innerHTML = '<b></b><small></small><span class="secs"></span><div class="bar"></div>';
+    row.querySelector("b").textContent = a.name; row.querySelector("small").textContent = a.by;
+    row.querySelector(".secs").textContent = Math.ceil(left / 1000) + "s";
+    row.querySelector(".bar").style.width = (100 * left / totals[a.activation]) + "%";
+    return row;
+  }));
+  $("feed").replaceChildren(...snap.feed.slice().reverse().slice(0, 6).map(f => Object.assign(document.createElement("li"), { textContent:f.text })));
+}
+function connect() {
+  const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?role=board");
+  ws.onmessage = ev => { const msg = JSON.parse(ev.data); if (msg.t === "snapshot") { snap = msg; got = performance.now(); render(); } };
+  ws.onclose = () => setTimeout(connect, 1000);
+}
+setInterval(render, 250);
+connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+#!/bin/sh
+# Container desktop: Xvnc + XFCE as user "demo", noVNC on :6080, and the agent.
+# The browser reaches the desktop through the agent's VNC proxy (:5902), never :5901 directly.
+set -u
+export DISPLAY=:1 HOME=/home/demo XDG_RUNTIME_DIR=/tmp/runtime-demo
+GEOMETRY="${OOS_GEOMETRY:-1280x720}"
+
+mkdir -p "$XDG_RUNTIME_DIR" && chown demo:demo "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+as_demo() { runuser -u demo -- env DISPLAY="$DISPLAY" HOME="$HOME" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" "$@"; }
+
+as_demo Xtigervnc :1 -geometry "$GEOMETRY" -depth 24 -SecurityTypes None -localhost=1 \
+  -rfbport 5901 -AlwaysShared -AcceptSetDesktopSize=0 >/tmp/xvnc.log 2>&1 &
+i=0
+until as_demo xdpyinfo >/dev/null 2>&1; do
+  i=$((i + 1)); [ "$i" -gt 50 ] && { echo "X server did not start"; cat /tmp/xvnc.log; exit 1; }
+  sleep 0.2
+done
+
+as_demo dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
+websockify --web /usr/share/novnc 6080 127.0.0.1:5902 >/tmp/websockify.log 2>&1 &
+
+# Two ordinary apps for the volunteer, once the session is up.
+( sleep 4; as_demo mousepad /home/demo/notes.txt >/dev/null 2>&1 &
+  sleep 1; as_demo xfce4-terminal --geometry 72x14+600+360 >/dev/null 2>&1 & ) &
+
+# The agent is supervised: if it dies or is reset it comes back with every effect off.
+while true; do
+  as_demo env OOS_AGENT_TOKEN="${OOS_AGENT_TOKEN:-}" OOS_SERVER="${OOS_SERVER:-ws://control:8080/agent}" \
+    PYTHONPATH=/opt/oos/agent python3 -m oos_agent --rfb-listen 5902
+  echo "agent exited ($?), restarting"
+  sleep 0.5
+done
