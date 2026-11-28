@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Out of Sync MVP launcher. Needs only Docker.
-# Usage: tools/mvp <up [--lan] [--uinput]|down|urls|test|fire <effect> [ms]|uinput-check|panic|shot [file]|logs>
+# Usage: tools/mvp <up [--lan] [--uinput]|down|urls|test [file]|fire <effect> [ms]|uinput-check|panic|shot [file]|logs>
 set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 ENV_FILE=.mvp.env
@@ -92,17 +92,42 @@ case "${1:-help}" in
     dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/fire.py "${@:2}"
     ;;
   test)
+    # Runs every test in the desktop container and keeps going after a failure.
+    #   tests/test_*.py   need only the container
+    #   tests/e2e.py      the core end-to-end suite
+    #   tests/e2e_*.py    further end-to-end suites; they get the operator token, like e2e.py
+    # Add a file with one of those names and it is picked up; nothing here needs editing.
+    # Anything named differently is run by hand. tools/mvp test <file> runs just one.
     load_env
-    dc exec -T desktop python3 /opt/oos/tests/test_core.py
-    dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e.py
-    echo "--- dead-man: freezing the control server while an effect is on"
-    dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e.py --deadman-arm
-    dc pause control >/dev/null
-    sleep 13
-    rc=0
-    dc exec -T desktop python3 /opt/oos/tests/e2e.py --deadman-check || rc=$?
-    dc unpause control >/dev/null
-    exit "$rc"
+    if [ -n "${2:-}" ]; then
+      dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 "/opt/oos/tests/$(basename "$2")"
+      exit 0
+    fi
+    failed=""
+    run() {
+      local label="$1"; shift
+      echo "=== $label"
+      dc exec -T "$@" || failed="$failed $label"
+    }
+    for t in $(dc exec -T desktop sh -c 'ls /opt/oos/tests/test_*.py 2>/dev/null || true' | tr -d '\r'); do
+      run "$(basename "$t")" desktop python3 "$t"
+    done
+    run e2e.py -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e.py
+    for t in $(dc exec -T desktop sh -c 'ls /opt/oos/tests/e2e_*.py 2>/dev/null || true' | tr -d '\r'); do
+      run "$(basename "$t")" -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 "$t"
+    done
+    echo "=== dead-man: freezing the control server while an effect is on"
+    if dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e.py --deadman-arm; then
+      dc pause control >/dev/null
+      sleep 13
+      dc exec -T desktop python3 /opt/oos/tests/e2e.py --deadman-check || failed="$failed dead-man"
+      dc unpause control >/dev/null
+    else
+      failed="$failed dead-man-arm"
+    fi
+    echo
+    if [ -n "$failed" ]; then echo "FAILED:$failed"; exit 1; fi
+    echo "all test files passed"
     ;;
   *)
     sed -n '2,3p' "$0"
