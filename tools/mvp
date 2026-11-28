@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Out of Sync MVP launcher. Needs only Docker.
-# Usage: tools/mvp <up [--lan]|down|urls|test|fire <effect> [ms]|panic|shot [file]|logs>
+# Usage: tools/mvp <up [--lan] [--uinput]|down|urls|test|fire <effect> [ms]|uinput-check|panic|shot [file]|logs>
 set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 ENV_FILE=.mvp.env
@@ -11,7 +11,14 @@ ensure_env() {
   ( umask 077; printf 'OOS_AGENT_TOKEN=%s\nOOS_OPERATOR_TOKEN=%s\n' "$(rand)" "$(rand)" > "$ENV_FILE" )
 }
 load_env() { ensure_env; set -a; . "./$ENV_FILE"; set +a; }
-dc() { docker compose --env-file "$ENV_FILE" "$@"; }
+dc() {
+  # The uinput overlay is opt-in and remembered in the env file by "up --uinput".
+  if grep -q '^OOS_UINPUT=1$' "$ENV_FILE" 2>/dev/null; then
+    docker compose --env-file "$ENV_FILE" -f compose.yaml -f compose.uinput.yaml "$@"
+  else
+    docker compose --env-file "$ENV_FILE" "$@"
+  fi
+}
 lan_ip() {
   local ip=""
   if command -v ipconfig >/dev/null 2>&1; then
@@ -38,12 +45,25 @@ EOF
 case "${1:-help}" in
   up)
     ensure_env
-    grep -v '^OOS_BIND=\|^OOS_PUBLIC_URL=' "$ENV_FILE" > "$ENV_FILE.tmp" && mv "$ENV_FILE.tmp" "$ENV_FILE"
-    if [ "${2:-}" = "--lan" ]; then
-      ip="$(lan_ip)"; [ -n "$ip" ] || { echo "mvp: could not find a LAN address" >&2; exit 1; }
-      printf 'OOS_BIND=0.0.0.0\nOOS_PUBLIC_URL=http://%s:8080\n' "$ip" >> "$ENV_FILE"
-      echo "mvp: the phone page and operator login will be reachable from this network at http://$ip:8080"
-    fi
+    grep -v '^OOS_BIND=\|^OOS_PUBLIC_URL=\|^OOS_UINPUT=' "$ENV_FILE" > "$ENV_FILE.tmp" && mv "$ENV_FILE.tmp" "$ENV_FILE"
+    for flag in "${@:2}"; do
+      case "$flag" in
+        --lan)
+          ip="$(lan_ip)"; [ -n "$ip" ] || { echo "mvp: could not find a LAN address" >&2; exit 1; }
+          printf 'OOS_BIND=0.0.0.0\nOOS_PUBLIC_URL=http://%s:8080\n' "$ip" >> "$ENV_FILE"
+          echo "mvp: the phone page and operator login will be reachable from this network at http://$ip:8080"
+          ;;
+        --uinput)
+          if [ "$(uname -s)" = "Linux" ]; then
+            echo "mvp: --uinput would hand this machine's real /dev/uinput to the container. Refusing on a Linux host." >&2
+            exit 1
+          fi
+          printf 'OOS_UINPUT=1\n' >> "$ENV_FILE"
+          echo "mvp: the desktop container gets /dev/uinput (Docker Desktop's VM, not this machine)"
+          ;;
+        *) echo "mvp: unknown option $flag" >&2; exit 1 ;;
+      esac
+    done
     dc up -d --build
     urls
     ;;
@@ -62,6 +82,10 @@ case "${1:-help}" in
     curl -fsS -m 3 -X POST -H "Authorization: Bearer $OOS_OPERATOR_TOKEN" http://127.0.0.1:8080/api/op/stop_all || echo "(server stop failed, continuing)"
     echo
     dc exec -T desktop oos-reset
+    ;;
+  uinput-check)
+    ensure_env
+    dc exec -T -u root desktop python3 /opt/oos/tests/uinput_check.py
     ;;
   fire)
     load_env

@@ -16,7 +16,7 @@ A volunteer sits at a Linux desktop on the projector and tries to do simple thin
 | 4 | Game design | Build in layers: operator-only, then individual purchases, then crowdfunded pools with Team Chaos and Team Sync | Individual purchases work for a judging table but with 300 phones most buyers never see theirs land. Each layer is demo-able alone. | Hour 2 |
 | 5 | Short domain | Buy one (a few pounds) and put it on Cloudflare | A shorter URL makes a sparser QR code, and a named tunnel fallback needs a domain. | Before the first venue test |
 | 6 | Fake delete only | Yes | The `rm -rf` gag prints real-looking output and hides the demo folder behind an overlay for 10 seconds. A real delete adds nothing the audience can see and a shared folder would make it a host delete. | Now |
-| 7 | Who owns what | See the proposed split below; the owner table in `AGENTS.md` is yours to fill | | Kickoff |
+| 7 | Who owns what | Decided in part: kkabir-b has Effects 1 and m-wkr has Effects 2 ([the split](#the-split)). The remote and admin seats are open | The VM and the kill switch sit in the open admin seat | As soon as possible |
 | 8 | Name | Open | | Before the slides |
 
 ## How it works
@@ -242,18 +242,31 @@ Two cross-team contracts follow from this. Network effects must never touch the 
 
 ## Build plan
 
-### Proposed split
+### The split
 
-The lead assigns people. These are four streams that do not block each other once the contract is frozen.
+Four seats, decided by the lead on 28 November 2026. Two are filled. The owner table in [AGENTS.md](../AGENTS.md) is the authority on who may edit what.
 
-| Stream | Folders | First deliverable |
-|---|---|---|
-| Control server and hosting | `server/`, `contract/` | Room logic as a pure module with tests; first public deploy |
-| Audience pages and show | `web/`, demo content | Phone page, board and operator panel against a fake agent; the lip-sync clip, chat page and reaction game the volunteer uses |
-| Agent core, input pipeline, safety | `agent/` core, `vm/` | `provision.sh`, the evdev backend, `oos-reset`, watchdog, kill-switch rehearsal |
-| Effects | `agent/oos_agent/effects/` | Overlay layer and session helper, then effects in first-wave order |
+| Seat | Owner | Owns | First job | Then |
+|---|---|---|---|---|
+| Effects 1, device level | kkabir-b | The input pipeline (`inputpipe.py`, a new kernel backend), `effects/input.py`, `effects/system.py` | The kernel keyboard and mouse path: grab the devices, pass events through `InputState`, re-emit through `/dev/uinput` | Input effects from the first wave, then process and network effects |
+| Effects 2, session level | m-wkr | `effects/display.py`, a new overlay layer and session helper | The overlay layer: click-through windows for screen freeze and the fake cursor | Display, audio, clipboard and notification effects; the terminal proxy |
+| Remote and UI | Unassigned | `server/`, `web/`, `contract/` | Pools that scale with audience size; the QR join slide and alerts | Teams and the Desync meter; browser effects |
+| Admin and hosting | Unassigned | `vm/`, `docker/`, `tools/`, `docs/`, the kill switch | Boot the VM and run the first-hour tests; a public address for the server | Reset script, watchdog, host-side panic; venue tests; rehearsals |
 
-A fake agent that speaks the real protocol with dummy effects lets the web side work all day without the VM. The container harness lets the effects side work without it too.
+**What the effects seats can do without the other two.** Almost everything:
+
+- A new effect needs no change to the server or the pages. The agent's manifest drives the phone menu, the operator panel and the price.
+- The container harness (`tools/mvp up`) runs the whole loop on one laptop. The operator panel's Test mode makes every effect free and keeps it on until stopped.
+- Input effects written against `InputState` run today through the VNC proxy.
+- The kernel input path can be built against synthetic devices in the container: `tools/mvp up --uinput`, then `tools/mvp uinput-check` (Docker Desktop only).
+
+**What still needs the unassigned seats.** Three things, none of which stops work today:
+
+- **A real VM.** The kernel input path can only be proven end to end on a guest with real input devices, and audio, screen rotation and system clock effects cannot run in a container at all. Until the admin seat is filled, an effects owner who reaches that point boots their own Debian 13 guest; the steps are in the [platform notes](research/platform.md#provisioning-sketch).
+- **The root daemon and session helper split.** In the container the agent runs as the desktop user and can do everything. In the VM, input devices need root while audio, clipboard and notifications need the user's session. Effects 2 builds the helper; how the two processes talk is a small agent-core change to agree on the board first.
+- **The kill switch beyond the agent.** Time limits, dead-man, panic chord and STOP ALL exist. The reset script for the VM, the watchdog and the host-side panic belong to the admin seat. Every new effect must still have a `stop()` that fully undoes it and is safe to call twice.
+
+**With one person on the remote seat**, keeping the Python server and deploying it to a small host is less work than the Cloudflare rewrite in decision 3. That is a recommendation for whoever takes the seat, not a decision.
 
 ### Milestones
 

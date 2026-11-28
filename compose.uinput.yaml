@@ -1,0 +1,14 @@
+# Opt-in overlay for developing the kernel input path: tools/mvp up --uinput
+#
+# It gives the desktop container /dev/uinput and lets it create input device nodes, so
+# evdev grab-and-reinject code can be built and tested against synthetic devices.
+#
+# Docker Desktop (macOS, Windows) only. There, /dev/uinput belongs to Docker's own
+# Linux VM and is harmless. On a Linux host it is the host's real device: a container
+# with it can type and click on your machine. Do not use this overlay there.
+services:
+  desktop:
+    devices:
+      - /dev/uinput
+    device_cgroup_rules:
+      - "c 13:* rmw"
