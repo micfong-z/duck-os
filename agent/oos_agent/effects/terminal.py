@@ -15,7 +15,11 @@ import logging
 import os
 import pwd
 import random
+import shutil
+import signal
 import socket
+import subprocess
+import time
 from typing import Dict, List, Optional
 
 from ..core import Effect
@@ -154,6 +158,113 @@ TRACE = ["dump_stack_lvl+0x48/0x70", "panic+0x346/0x3a0", "do_exit+0x9b1/0xb20",
          "irqentry_exit_to_user_mode+0x18c/0x1e0", "asm_exc_page_fault+0x27/0x30"]
 
 
+class FreshTerminal:
+    """A new terminal window, opened as the desktop user, front and centre, holding a pseudo-terminal
+    we can draw on. Used so the scare always lands and is seen, even when every terminal the
+    volunteer has is busy or behind another window. Inside it is only a sleeping placeholder (echo
+    off), never a shell: nothing typed into it runs. close() kills it and the window goes away."""
+
+    COLS, ROWS = 92, 26
+    HOLD = "86399"                                   # the placeholder's sleep, also how we find it
+
+    def __init__(self, user: pwd.struct_passwd, width: int, height: int):
+        self.user, self.proc, self.tty, self.wid = user, None, "", ""
+        px_w, px_h = self.COLS * 9 + 30, self.ROWS * 19 + 90     # rough window size, for centring
+        x, y = max(0, (width - px_w) // 2), max(0, (height - px_h) // 2)
+        self.title = f"Terminal - {user.pw_name}@{socket.gethostname()}: ~"
+        self.argv = ["xfce4-terminal", "--disable-server", f"--title={self.title}",
+                     "--dynamic-title-mode=none", f"--geometry={self.COLS}x{self.ROWS}+{x}+{y}",
+                     f"--working-directory={user.pw_dir}",
+                     "-x", "sh", "-c", f"stty -echo -icanon 2>/dev/null; exec sleep {self.HOLD}"]
+
+    def _env(self) -> Dict[str, str]:
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.user.pw_dir,
+               "USER": self.user.pw_name, "LOGNAME": self.user.pw_name, "SHELL": self.user.pw_shell}
+        for key in ("DISPLAY", "XAUTHORITY", "LANG", "DBUS_SESSION_BUS_ADDRESS"):
+            if os.environ.get(key):
+                env[key] = os.environ[key]
+        runtime = f"/run/user/{self.user.pw_uid}"
+        if os.path.isdir(runtime):
+            env["XDG_RUNTIME_DIR"] = runtime
+            env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime}/bus")
+        return env
+
+    def _demote(self) -> None:
+        """In the child, when the agent is root (the VM): become the desktop user first."""
+        if os.getuid() == 0:
+            os.setgid(self.user.pw_gid)
+            os.initgroups(self.user.pw_name, self.user.pw_gid)
+            os.setuid(self.user.pw_uid)
+
+    def _find_tty(self) -> str:
+        """The placeholder is the terminal's child: read its controlling tty from its stat line."""
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/stat") as fh:
+                    stat = fh.read()
+                with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                    cmd = fh.read().split(b"\0")
+            except OSError:
+                continue
+            fields = stat[stat.rindex(")") + 2:].split()
+            if int(fields[1]) != self.proc.pid or cmd[:2] != [b"sleep", self.HOLD.encode()]:
+                continue
+            tty_nr = int(fields[4])
+            major, minor = (tty_nr >> 8) & 0xFFF, (tty_nr & 0xFF) | ((tty_nr >> 12) & 0xFFF00)
+            if 136 <= major <= 143:
+                return f"/dev/pts/{(major - 136) * 256 + minor}"
+        return ""
+
+    async def open(self, timeout: float = 6.0) -> bool:
+        if not shutil.which("xfce4-terminal"):
+            return False
+        self.proc = subprocess.Popen(self.argv, env=self._env(), cwd=self.user.pw_dir,
+                                     preexec_fn=self._demote, start_new_session=True,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and not (self.tty and self.wid):
+            if self.proc.poll() is not None:
+                return False
+            self.tty = self.tty or self._find_tty()
+            if not self.wid:
+                out = await _run("xdotool", "search", "--pid", str(self.proc.pid))
+                self.wid = out.split()[-1] if out.split() else ""
+            await asyncio.sleep(0.1)
+        if not (self.tty and self.wid):
+            self.close()
+            return False
+        await self.front()
+        return True
+
+    async def front(self) -> None:
+        if self.wid:
+            await _run("xdotool", "windowactivate", "--sync", self.wid)
+            await _run("xdotool", "windowraise", self.wid)
+
+    def close(self) -> None:
+        proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except OSError:
+                break
+            try:
+                proc.wait(timeout=1.0)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+
+
+async def _run(*argv: str) -> str:
+    proc = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await proc.communicate()
+    return out.decode(errors="replace").strip()
+
+
 def crash_screen(width: int, height: int):
     """A kernel panic on the text console, as an Ubuntu machine shows it when init is gone: light
     grey monospace on black, timestamps from the real uptime. Text only: no logos."""
@@ -222,6 +333,8 @@ class FakeRm(Effect):
         self.hidden = False
         self.blocked = False
         self.desktop = None                 # the desktop as it looked before the scare
+        self.fresh: Optional[FreshTerminal] = None
+        self.focus = ""                     # the window that had the keyboard before the scare
 
     def _block_input(self, on: bool) -> None:
         """Ignore the volunteer's keys and pointer (InputState.input_blocked, which the input path
@@ -242,23 +355,38 @@ class FakeRm(Effect):
         await self._show(await asyncio.to_thread(fn, width, height, *args))
 
     async def start(self, params: Dict[str, int]):
+        """The scare plays in a fresh terminal opened front and centre, so it always lands and is
+        always seen, whatever the volunteer's own terminals are doing; terminals of theirs that sit
+        idle at a prompt show it too. Busy ones (an editor, a running command) are left alone."""
         await self.stop()
-        ttys = idle_shell_ttys()
-        if not ttys:
-            raise RuntimeError("no terminal is sitting at a shell prompt")
-        for path, cwd in sorted(ttys.items()):
-            try:
-                self.screens.append(_Screen(path, cwd))
-            except OSError as exc:
-                log.warning("cannot open %s: %s", path, exc)
-        if not self.screens:
-            raise RuntimeError("no terminal could be opened")
+        user = desktop_user()
+        if user is None:
+            raise RuntimeError("cannot tell who the desktop user is")
         names = await asyncio.to_thread(victims)
         try:
             self.desktop = self.overlay.grab()       # before anything of ours is on screen
         except Exception:
             log.exception("cannot capture the desktop; the restart will end on the login screen")
             self.desktop = None
+        out = await _run("xdotool", "getactivewindow")
+        self.focus = out if out.isdigit() else ""
+        width, height = self.overlay.size()
+        self.fresh = FreshTerminal(user, width, height)
+        if await self.fresh.open():
+            self.screens.append(_Screen(self.fresh.tty, user.pw_dir))
+        else:
+            log.warning("could not open a fresh terminal; using idle ones only")
+            self.fresh.close()
+            self.fresh = None
+        for path, cwd in sorted(idle_shell_ttys().items()):
+            if path in {s.path for s in self.screens}:
+                continue
+            try:
+                self.screens.append(_Screen(path, cwd))
+            except OSError as exc:
+                log.warning("cannot open %s: %s", path, exc)
+        if not self.screens:
+            raise RuntimeError("no terminal could be opened, and none is sitting at a prompt")
         for s in self.screens:
             s.enter()
         self.task = asyncio.create_task(self._run(names))
@@ -337,10 +465,23 @@ class FakeRm(Effect):
             for step in range(1, 9):                # about 1 s cross-fade into the desktop
                 await self._show(Image.blend(greeter, desktop, step / 8))
                 await asyncio.sleep(0.12)
-        for s in self.screens:                      # terminals back behind the picture, then reveal
+        self._close_terminals()                     # terminals back behind the picture, then reveal
+        await asyncio.sleep(0.4)
+
+    def _close_terminals(self) -> None:
+        for s in self.screens:
             s.close()
         self.screens = []
-        await asyncio.sleep(0.3)
+        if self.fresh:
+            self.fresh.close()
+            self.fresh = None
+            if self.focus:                          # give the keyboard back to where it was
+                try:
+                    subprocess.run(["xdotool", "windowactivate", "--sync", self.focus], timeout=2,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+        self.focus = ""
 
     def _restore(self) -> None:
         if self.crash:
@@ -351,9 +492,7 @@ class FakeRm(Effect):
         if self.hidden:
             self.hidden = False
             self.overlay.show_cursor()
-        for s in self.screens:
-            s.close()
-        self.screens = []
+        self._close_terminals()
 
     async def stop(self):
         if self.task:
