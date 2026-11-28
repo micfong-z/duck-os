@@ -7,8 +7,9 @@ ENV_FILE=.mvp.env
 
 rand() { openssl rand -hex 16 2>/dev/null || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 ensure_env() {
-  [ -f "$ENV_FILE" ] && return
-  ( umask 077; printf 'OOS_AGENT_TOKEN=%s\nOOS_OPERATOR_TOKEN=%s\n' "$(rand)" "$(rand)" > "$ENV_FILE" )
+  [ -f "$ENV_FILE" ] || ( umask 077; printf 'OOS_AGENT_TOKEN=%s\nOOS_OPERATOR_TOKEN=%s\n' "$(rand)" "$(rand)" > "$ENV_FILE" )
+  # Older clones predate the desktop token: add one.
+  grep -q '^OOS_DESKTOP_TOKEN=' "$ENV_FILE" || printf 'OOS_DESKTOP_TOKEN=%s\n' "$(rand)" >> "$ENV_FILE"
 }
 load_env() { ensure_env; set -a; . "./$ENV_FILE"; set +a; }
 dc() {
@@ -29,17 +30,26 @@ lan_ip() {
 }
 urls() {
   load_env
-  local join="${OOS_PUBLIC_URL:-http://localhost:8080}"
-  local vnc="http://localhost:6080/oos.html"
+  # After --lan every address uses this machine's network address, so it works from other devices.
+  local base="${OOS_PUBLIC_URL:-http://localhost:8080}"
+  local host="${base#http://}"; host="${host%%:*}"
+  local vnc="http://$host:6080/oos.html?token=$OOS_DESKTOP_TOKEN"
+  local vnc_q; vnc_q="$(printf '%s' "$vnc" | sed 's/?/%3F/; s/=/%3D/')"
   cat <<EOF
 
-  Stage (desktop + board)  http://localhost:8080/board?desktop=$vnc
+  Stage (desktop + board)  $base/board?desktop=$vnc_q
   Desktop only             $vnc
-  Phone page               $join/
-  Operator panel           http://localhost:8080/operator     token: $OOS_OPERATOR_TOKEN
+  Phone page               $base/
+  Operator panel           $base/operator     token: $OOS_OPERATOR_TOKEN
 
+  The stage and desktop addresses carry the desktop's token: whoever has them can use the
+  desktop. Give phones the phone page (it is in the QR code), never these two.
   Out-of-band stop: tools/mvp panic      Panic chord in the desktop: both Shift keys + Esc
 EOF
+  if grep -q '^OOS_BIND=0.0.0.0$' "$ENV_FILE"; then
+    echo "  Reachable from this network (--lan). If another device can't connect, check the firewall"
+    echo "  allows TCP 8080 and 6080 (Ubuntu: sudo ufw allow 8080,6080/tcp)."
+  fi
 }
 
 case "${1:-help}" in
@@ -51,7 +61,7 @@ case "${1:-help}" in
         --lan)
           ip="$(lan_ip)"; [ -n "$ip" ] || { echo "mvp: could not find a LAN address" >&2; exit 1; }
           printf 'OOS_BIND=0.0.0.0\nOOS_PUBLIC_URL=http://%s:8080\n' "$ip" >> "$ENV_FILE"
-          echo "mvp: the phone page and operator login will be reachable from this network at http://$ip:8080"
+          echo "mvp: reachable from this network: the game at http://$ip:8080, the desktop at http://$ip:6080 (token-gated)"
           ;;
         --uinput)
           if [ "$(uname -s)" = "Linux" ]; then

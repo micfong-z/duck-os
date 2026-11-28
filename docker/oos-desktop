@@ -18,7 +18,13 @@ until as_demo xdpyinfo >/dev/null 2>&1; do
 done
 
 as_demo dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
-websockify --web /usr/share/novnc 6080 127.0.0.1:5902 >/tmp/websockify.log 2>&1 &
+# The desktop has no password of its own, so the websocket needs OOS_DESKTOP_TOKEN in its URL
+# (?token=...). The noVNC files are public; without the token nothing connects.
+umask 077
+printf '%s: 127.0.0.1:5902\n' "${OOS_DESKTOP_TOKEN:?OOS_DESKTOP_TOKEN is not set: run tools/mvp up}" > /tmp/oos-vnc-tokens
+umask 022
+websockify --web /usr/share/novnc --token-plugin TokenFile --token-source /tmp/oos-vnc-tokens 6080 \
+  >/tmp/websockify.log 2>&1 &
 
 # Two ordinary apps for the volunteer, once the session is up.
 ( sleep 4; as_demo mousepad /home/demo/notes.txt >/dev/null 2>&1 &
