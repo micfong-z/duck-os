@@ -153,20 +153,23 @@ def crash_screen(width: int, height: int):
 
 class FakeRm(Effect):
     """The fake rm -rf scare: the volunteer's terminal shows `sudo rm -rf /` running, file after
-    real file "removed", then the whole machine "crashes" into a kernel panic screen for a few
-    seconds. Then the screen and the terminals come back as they were, as if after a reboot, and
+    real file "removed", then "jk we got you" and a fresh prompt, a few seconds of calm, and then
+    the whole machine "crashes" into a kernel panic screen for a few seconds anyway. Then the screen
+    and the terminals come back as they were, as if after a reboot, and
     the effect sits idle until it ends: during a round a penalty troll stays on, and a crash screen
     that never left would make the desktop unusable. Also fired as a penalty by the resync challenge."""
     id, name = "terminal.fake_rm", "rm -rf /"
-    description = "The terminal deletes everything and the machine crashes. (Nothing is deleted.)"
+    description = "The terminal deletes everything, says it was joking, then the machine crashes anyway. (Nothing is deleted.)"
     category, group, tier = "terminal", "terminal-screen", 3
-    default_duration_ms = 12_000
-    max_duration_ms = 15_000
+    default_duration_ms = 20_000
+    max_duration_ms = 25_000
     cooldown_ms = 60_000
 
     LINES_PER_S = 45
-    SCARE_S = 4.0
-    CRASH_S = 4.0
+    SCARE_S = 4.0           # "removed" lines
+    PAUSE_S = 1.2           # the error line sits there before the joke
+    PEACE_S = 4.0           # "jk we got you" and a calm prompt
+    CRASH_S = 4.0           # the kernel panic screen
 
     def __init__(self, overlay: Overlay = OVERLAY):
         self.overlay = overlay
@@ -216,7 +219,11 @@ class FakeRm(Effect):
                     self._all(f"removed directory '{os.path.dirname(path)}'\r\n".encode())
                 await asyncio.sleep(step)
             self._all(b"rm: cannot remove '/proc/1/mem': Operation not permitted\r\n")
-            await asyncio.sleep(0.6)
+            await asyncio.sleep(self.PAUSE_S)
+            self._all(b"\r\n\x1b[1;33mjk we got you\x1b[0m\r\n\r\n")
+            for s in self.screens:
+                s.write(s.prompt + b"\x1b[?25h")       # a calm prompt, cursor showing again
+            await asyncio.sleep(self.PEACE_S)
             width, height = self.overlay.size()
             image = await asyncio.to_thread(crash_screen, width, height)
             self.crash = self.overlay.picture(image)

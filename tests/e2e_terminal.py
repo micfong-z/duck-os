@@ -7,7 +7,8 @@ user) and reads exactly what reaches their screens:
   * one sits at its prompt: it must get the scare, on the alternate screen, and get its own
     screen back when the effect stops;
   * one is busy running a command: it must get nothing.
-Then the whole screen "crashes" into a kernel panic for a few seconds and comes back by itself.
+It says "jk we got you", leaves a few calm seconds, then the whole screen "crashes" into a kernel
+panic for a few seconds anyway, and comes back by itself.
 It also crops the desktop's own terminal off the screen before, during and after, reads the
 pointer pixels a VNC viewer gets, and checks that a file the scare "removes" is still there.
 """
@@ -65,6 +66,14 @@ def shell(cwd):
     return master, proc
 
 
+def drain_until(fd, needle, seconds):
+    """Read until needle has arrived (or the time is up). Returns everything read."""
+    out, end = b"", time.monotonic() + seconds
+    while time.monotonic() < end and needle not in out:
+        out += drain(fd, 0.1)
+    return out
+
+
 def drain(fd, seconds):
     out, end = b"", time.monotonic() + seconds
     while time.monotonic() < end:
@@ -102,19 +111,26 @@ async def run():
         drain(busy, 1.0)
         before = crop(*TERMINAL)
 
-        check("fire rm -rf /", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=12000) == "ok")
+        check("fire rm -rf /", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=25000) == "ok")
         time.sleep(3)
         during = crop(*TERMINAL)
-        seen = drain(idle, 5.5)
+        seen = drain_until(idle, b"jk we got you", 12)
+        joked = time.monotonic()
         check("idle terminal: switched to the alternate screen", ENTER_ALT in seen)
         check("idle terminal: the command is typed out", b"rm -rf / --no-preserve-root" in seen)
         check("idle terminal: files are 'removed'", seen.count(b"removed '") > 50, f"{seen.count(b'removed ')} lines")
         check("idle terminal: the fake prompt has the shell's real directory", b":\x1b[01;34m/tmp\x1b[00m$ " in seen)
-        check("idle terminal: no confession", b"kidding" not in seen)
+        check("idle terminal: 'jk we got you' after the deletes", b"jk we got you" in seen
+              and seen.index(b"jk we got you") > seen.rindex(b"removed '"))
+        check("idle terminal: a calm prompt after the joke", b"/tmp\x1b[00m$ " in seen[seen.find(b"jk we got you"):] or
+              b"/tmp\x1b[00m$ " in drain(idle, 0.3))
         check("busy terminal: left alone", drain(busy, 0.2) == b"")
         check("desktop terminal: shows the scare", before and during and before != during)
 
-        check("crash: a full-screen panic layer appears", wait_for(lambda: find_window("oos-picture") != "", 3))
+        crashed = wait_for(lambda: find_window("oos-picture") != "", 8)
+        calm = time.monotonic() - joked
+        check("peace: a few calm seconds before the crash", crashed and calm >= 3.0, f"{calm:.1f} s")
+        check("crash: a full-screen panic layer appears", crashed)
         time.sleep(0.3)
         check("crash: the real pointer is hidden", pointer_lit() == 0, f"{pointer_lit()} lit pixels at the hand")
         seen = drain(idle, 0.2)
@@ -131,8 +147,8 @@ async def run():
         # Stopped in the middle of the crash: everything must come back at once.
         await op.call(t="op.reset_round")
         drain(idle, 0.3)
-        check("fire again", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=15000) == "ok")
-        check("crash again", wait_for(lambda: find_window("oos-picture") != "", 12))
+        check("fire again", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=25000) == "ok")
+        check("crash again", wait_for(lambda: find_window("oos-picture") != "", 20))
         await op.clear()
         time.sleep(0.5)
         check("stop mid-crash: the panic layer is gone", find_window("oos-picture") == "")
