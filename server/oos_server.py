@@ -293,10 +293,18 @@ class Room:
             self.say(f"ROUND STARTED: a new troll every {self.round_step_s} s. Press F9 to fight back")
         else:
             self.end_challenge("cancelled")
-            for a in list(self.active):
-                await self.command({"t": "disable", "epoch": self.epoch, "activation": a["activation"]})
+            async with self.lock:                             # no escalation can land in between
+                for a in list(self.active):
+                    await self.command({"t": "disable", "epoch": self.epoch, "activation": a["activation"]})
             self.say("Round over: everything is back in sync")
         return "ok"
+
+    def set_round_step(self, step_s: int) -> None:
+        """A new interval applies from now, not after the troll already scheduled."""
+        if step_s != self.round_step_s:
+            self.round_step_s = step_s
+            if self.round_on:
+                self.next_troll_at = time.monotonic() + step_s
 
     async def round_loop(self) -> None:
         while True:
@@ -322,7 +330,9 @@ class Room:
         self.next_troll_at = now + self.round_step_s
         effect = self.next_troll()
         if effect and len(self.active) < self.concurrency_cap():
-            await self.fire(effect, "The OS")
+            async with self.lock:
+                if self.round_on:                             # the round may have ended while we waited
+                    await self._fire(effect, "The OS")
 
     # ---- resync challenge --------------------------------------------------
     async def request_challenge(self, by: str) -> str:
@@ -600,7 +610,7 @@ async def handle_operator(msg: dict) -> str:
     elif t == "op.config":
         try:
             room.max_concurrent = max(1, min(5, int(msg.get("max_concurrent", room.max_concurrent))))
-            room.round_step_s = max(5, min(120, int(msg.get("round_step_s", room.round_step_s))))
+            room.set_round_step(max(5, min(120, int(msg.get("round_step_s", room.round_step_s)))))
         except (TypeError, ValueError):
             return "bad_params"
     else:
