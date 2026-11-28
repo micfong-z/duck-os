@@ -127,15 +127,15 @@ So test anything that depends on systemd, LightDM, sound or x86 on the QEMU gues
 | `Docker isn't running` | Start Docker Desktop and wait for it to say it's running |
 | `start the game server first` | `tools/mvp up` once. The desktop token lives in `.mvp.env` |
 | The page says "Connecting to the desktop…" forever | Use the full address `vm/up` prints, with `?token=`. Check `docker ps` shows `oos-vm-docker` |
-| Port 6081 is taken | `OOS_VM_PORT=6091 vm/up --fresh` |
+| Port 6081 is taken | `OOS_VM_PORT=6091 vm/up --fresh`. The VM keeps that port, and later `vm/up` runs print it |
 | `vm/user-data or vm/docker/ changed` | `vm/up --fresh`, then `vm/agent` |
 | Trolls don't show up on the VM | `vm/agent` (the browser desktop may hold the game), then `vm/agent logs`: it should say `grabbed … oos-vm-keyboard`, `grabbed … oos-vm-tablet` and `connected` |
-| Keys type the wrong characters | The VM uses a US layout. Symbols follow US positions whatever your Mac's layout is |
+| A character doesn't arrive | The VM has a US layout. Each character you type is sent as the US key that makes it, so anything a US keyboard has arrives as typed. Characters it lacks (Option-key symbols, accents) are dropped, and `£` arrives as `#` |
 | `refusing: this Docker shares this machine's kernel` | You're on Linux: use the QEMU guest (`vm/up` with KVM) |
 | Anything else | `docker logs oos-vm-docker`, and the logs in `/var/log/` in the container |
 
 ## Known gaps
 
-- **US keyboard layout only.** Keys outside it, such as Mac Option-key characters, are ignored.
+- **US keyboard layout only.** Characters a US keyboard lacks, such as Mac Option-key symbols, are ignored.
 - **After the agent restarts, the first pointer move can jump to an edge** until the hand has moved on both axes. The agent learns the tablet's position only from changes. This happens in the QEMU guest too, and the fix belongs in `evdevpipe.py`.
 - **Windows is untested.** Docker Desktop's WSL 2 kernel needs uinput for the Docker backend to work.

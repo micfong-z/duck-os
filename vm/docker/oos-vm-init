@@ -72,16 +72,9 @@ mkdir -p "/run/user/$uid" && chown "$DEMO:$DEMO" "/run/user/$uid" && chmod 700 "
     sleep 2
   done ) >>/var/log/oos-session.log 2>&1 &
 
-# 6. The screen over VNC. TigerVNC's X0tigervnc (x0vncserver without the wrapper that puts it in
-#    the background) copies display :0 and takes no input, clipboard or resize of its own. Viewers
-#    reach it only through oos-vnc-hw (:5901), which websockify serves on :6080 to whoever has the
-#    token vm/up writes into /etc/oos/vnc-tokens.
-( while true; do
-    runuser -u "$DEMO" -- env DISPLAY=:0 XAUTHORITY="$XAUTH" X0tigervnc -display :0 -rfbport 5900 \
-      -localhost -SecurityTypes None -AlwaysShared -AcceptKeyEvents=0 -AcceptPointerEvents=0 \
-      -AcceptCutText=0 -SendCutText=0 -AcceptSetDesktopSize=0
-    sleep 1
-  done ) >>/var/log/x0vncserver.log 2>&1 &
+# 6. The screen over VNC. Xorg serves it itself on :5900 (TigerVNC's module, see xorg.conf), with
+#    no input of its own. Viewers reach it only through oos-vnc-hw (:5901), which websockify serves
+#    on :6080 to whoever has the token vm/up writes into /etc/oos/vnc-tokens.
 ( while true; do
     websockify --web /usr/share/novnc --token-plugin TokenFile --token-source /etc/oos/vnc-tokens 6080
     sleep 1

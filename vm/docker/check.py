@@ -11,6 +11,7 @@ import asyncio
 import errno
 import os
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -60,6 +61,32 @@ def grabbed():
                     held.append(dev.name)
         dev.close()
     return sorted(held)
+
+
+def region(rfb, x0, y0, w=24, h=24):
+    """The raw pixels of one region, asked for as a browser would (offering the cursor encodings,
+    which oos-vnc-hw must strip). Returns (bytes, encodings received)."""
+    rfb.s.sendall(struct.pack(">BxH3i", 2, 3, 0, -239, -314))
+    rfb.s.sendall(struct.pack(">BBHHHH", 3, 0, x0, y0, w, h))
+    data, encodings = b"", []
+    while not encodings:
+        kind = rfb._recv(1)[0]
+        if kind == 2:                                # bell
+            continue
+        if kind == 3:                                # server cut text
+            rfb._recv(3)
+            rfb._recv(struct.unpack(">I", rfb._recv(4))[0])
+            continue
+        if kind != 0:
+            raise ConnectionError(f"unexpected server message {kind}")
+        rfb._recv(1)
+        for _ in range(struct.unpack(">H", rfb._recv(2))[0]):
+            _, _, rw, rh, encoding = struct.unpack(">HHHHi", rfb._recv(12))
+            encodings.append(encoding)
+            if encoding != 0:
+                return b"", encodings                # a cursor rect means the strip failed
+            data += rfb._recv(rw * rh * rfb.bpp // 8)
+    return data, encodings
 
 
 def agent_running():
@@ -132,11 +159,25 @@ async def main():
     want = (rfb.width - 1 - 240, rfb.height - 1 - 180)
     check("mirrored: the pointer lands at the opposite point", pointer_at() == want, f"{pointer_at()} want {want}")
     await op.clear()
+    # What the viewer sees around P, with the pointer there and with it elsewhere. The VM has a
+    # wallpaper, so compare pictures rather than count lit pixels.
+    spot = (990, 140)
     rfb.pointer(1000, 150)
     time.sleep(0.5)
-    lit, encs = rfb.lit_pixels(998, 148)
-    check("the pointer is painted into the picture (no browser cursor)", lit > 10 and set(encs) == {0},
-          f"{lit} lit pixels at the pointer, encodings {sorted(set(encs))}")
+    with_ptr, encs = region(rfb, *spot)
+    rfb.pointer(1150, 300)
+    time.sleep(0.5)
+    bare, _ = region(rfb, *spot)
+    check("the pointer is painted into the picture (no browser cursor)", with_ptr != bare and set(encs) == {0},
+          f"{sum(a != b for a, b in zip(with_ptr, bare))} bytes differ, encodings {sorted(set(encs))}")
+    check("fire the overlay's mirrored cursor", await op.call(t="op.fire", effect="display.cursor_mirror") == "ok")
+    time.sleep(0.5)
+    rfb.pointer(1000, 150)
+    time.sleep(0.8)
+    hidden, _ = region(rfb, *spot)
+    check("an effect's hidden pointer stays hidden in the picture", hidden == bare,
+          f"{sum(a != b for a, b in zip(hidden, bare))} bytes differ from the bare wallpaper")
+    await op.clear()
 
     # --- every troll starts --------------------------------------------------------------
     started = []

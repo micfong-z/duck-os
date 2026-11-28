@@ -7,13 +7,14 @@ FROM debian:trixie
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 
 # What stands in for the VM's hardware and display: an Xorg with a dummy screen that reads the
-# kernel's input devices through udev, as the VM's Xorg does; a VNC server that shows that screen
-# (its own input is switched off: input goes through the kernel, see oos-vnc-hw); noVNC for the
-# browser. The desktop packages are repeated from vm/user-data only so this big layer stays cached.
+# kernel's input devices through udev, as the VM's Xorg does; TigerVNC's module inside it, which
+# shows that screen (its own input is switched off: input goes through the kernel, see
+# oos-vnc-hw); noVNC for the browser. The desktop packages are repeated from vm/user-data only so
+# this big layer stays cached.
 RUN apt-get update && apt-get install -y \
       xorg xserver-xorg-video-dummy xserver-xorg-input-libinput udev xauth \
       xfce4 xfce4-terminal dbus-x11 mousepad \
-      tigervnc-scraping-server novnc websockify \
+      tigervnc-xorg-extension novnc websockify \
       python3 python3-evdev python3-yaml sudo procps psmisc ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 

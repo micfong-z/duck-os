@@ -66,11 +66,17 @@ ctx="$(mktemp -d)"
 trap 'rm -rf "$ctx"' EXIT
 cp Dockerfile apply-user-data oos-vm-init oos-vnc-hw xorg.conf ../user-data "$ctx/"
 cp "$ROOT/web/desktop.html" "$ctx/"
-if docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  docker build -q -t "$IMAGE" "$ctx" >/dev/null || die "the image build failed: docker build -t $IMAGE shows why"
-else
-  echo "vm: building the VM image (first time only: about 5 minutes, then it's cached)"
-  docker build -t "$IMAGE" "$ctx" || die "the image build failed"
+# A hash of what goes into the image, kept as a label on the image and on the VM made from it.
+# (Image IDs can't be compared: Docker Desktop's builder makes a new one on every build.)
+sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+hash="$(cat "$ctx"/* | sum | cut -c1-16)"
+built="$(docker image inspect -f '{{index .Config.Labels "oos.context"}}' "$IMAGE" 2>/dev/null || true)"
+if [ -z "$built" ]; then
+  echo "vm: building the VM image (first time only: a few minutes, then it's cached)"
+  docker build --label "oos.context=$hash" -t "$IMAGE" "$ctx" || die "the image build failed"
+elif [ "$built" != "$hash" ]; then
+  echo "vm: vm/user-data or vm/docker/ changed: rebuilding the VM image"
+  docker build -q --label "oos.context=$hash" -t "$IMAGE" "$ctx" >/dev/null || die "the image build failed: docker build -t $IMAGE shows why"
 fi
 
 state="$(docker inspect -f '{{.State.Status}}' "$NAME" 2>/dev/null || true)"
@@ -83,14 +89,14 @@ if [ -z "$state" ]; then
     --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined \
     --device /dev/uinput --device-cgroup-rule 'c 13:* rmw' \
     --shm-size 512m -p "$bind:$PORT:6080" \
-    --add-host host.docker.internal:host-gateway \
+    --add-host host.docker.internal:host-gateway --label "oos.context=$hash" \
     "$IMAGE" >/dev/null
   started=1
 elif [ "$state" != running ]; then
   docker start "$NAME" >/dev/null
   started=1
 fi
-if [ "$(docker inspect -f '{{.Image}}' "$NAME")" != "$(docker image inspect -f '{{.Id}}' "$IMAGE")" ]; then
+if [ "$(docker inspect -f '{{index .Config.Labels "oos.context"}}' "$NAME")" != "$hash" ]; then
   echo "vm: note: vm/user-data or vm/docker/ changed since this VM was made. vm/up --fresh applies it (then vm/agent)."
 fi
 published="$(docker port "$NAME" 6080/tcp 2>/dev/null | head -1)"
@@ -98,6 +104,7 @@ case "$published" in
   "$bind:"*) ;;
   *) echo "vm: note: this VM listens on $published, but .mvp.env now asks for $bind. vm/up --fresh applies it." ;;
 esac
+PORT="${published##*:}"                      # the port this VM really has, whatever OOS_VM_PORT says now
 
 # Only someone with the desktop token gets in (as for the browser desktop). websockify rereads it.
 printf '%s: 127.0.0.1:5901\n' "$token" | docker exec -i "$NAME" sh -c 'umask 077; cat > /etc/oos/vnc-tokens'
