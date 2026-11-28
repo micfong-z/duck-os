@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import collections
 import logging
+import math
+import random
 import time
 from typing import Optional
 
@@ -21,8 +23,8 @@ NEVER_MOVE = ("xfdesktop", "xfce4-panel", "oos-")
 
 
 class WindowDrift(Effect):
-    id, name = "window.drift", "Drifting window"
-    description = "The window you are using slides away and bounces off the screen edges."
+    id, name = "window.drift", "Drifting windows"
+    description = "Every window slides away on its own path and bounces off the screen edges."
     category, group, tier = "display", "window-pos", 1
     params = {"speed": Param(2, 12, 5, "px/step")}
     default_duration_ms = 20_000
@@ -30,39 +32,78 @@ class WindowDrift(Effect):
     def __init__(self, screen):
         self.screen = screen                 # callable -> (width, height)
         self.task: Optional[asyncio.Task] = None
-        self.origin = None                   # (wid, x, y) as xdotool windowmove arguments
+        self.homes: list = []                # [(wid, x, y)] as xdotool windowmove arguments
+
+    @staticmethod
+    async def _identity(wid: str) -> str:
+        """A window id plus its class and pid: X reuses ids, so the id alone can name a new window."""
+        return await sh("xprop", "-id", wid, "WM_CLASS", "_NET_WM_PID")
+
+    async def _windows(self) -> list:
+        """[(wid, identity)] for the volunteer's windows: managed, and not part of the desktop."""
+        out = []
+        for line in (await sh("wmctrl", "-l")).splitlines():
+            wid = line.split(" ", 1)[0]
+            if not wid.startswith("0x"):
+                continue
+            wid = str(int(wid, 16))
+            ident = await self._identity(wid)
+            if "WM_CLASS(" in ident and not any(skip in ident for skip in NEVER_MOVE):
+                out.append((wid, ident))
+        return out
 
     async def start(self, params):
         await self.stop()
-        wid = await active_window()
-        if not wid:
-            raise RuntimeError("no active window")
-        wm_class = await sh("xprop", "-id", wid, "WM_CLASS")
-        if any(skip in wm_class for skip in NEVER_MOVE):
-            raise RuntimeError("active window is part of the desktop")
-        before = await geometry(wid)
-        if not before:
-            raise RuntimeError("cannot read window geometry")
-        # xdotool reports the client area but moves the frame, so measure the offset once.
-        await sh("xdotool", "windowmove", wid, str(before["X"]), str(before["Y"]))
-        await asyncio.sleep(0.05)
-        after = await geometry(wid) or before
-        off = (after["X"] - before["X"], after["Y"] - before["Y"])
-        home = (before["X"] - off[0], before["Y"] - off[1])
-        await sh("xdotool", "windowmove", wid, str(home[0]), str(home[1]))
-        self.origin = (wid, home[0], home[1])
-        self.task = asyncio.create_task(self._run(wid, home, before, params["speed"]))
+        wids = await self._windows()
+        if not wids:
+            raise RuntimeError("no windows to move")
+        movers = []
+        for i, (wid, ident) in enumerate(wids):
+            before = await geometry(wid)
+            if not before:
+                continue
+            # xdotool reports the client area but moves the frame, so measure the offset once.
+            await sh("xdotool", "windowmove", wid, str(before["X"]), str(before["Y"]))
+            await asyncio.sleep(0.05)
+            after = await geometry(wid) or before
+            home = (before["X"] - (after["X"] - before["X"]), before["Y"] - (after["Y"] - before["Y"]))
+            await sh("xdotool", "windowmove", wid, str(home[0]), str(home[1]))
+            self.homes.append((wid, home[0], home[1], ident))
+            # Each window its own direction and pace, so they drift apart rather than as a block.
+            angle = random.uniform(0.15, 1.4) + (i % 4) * (math.pi / 2)
+            pace = params["speed"] * random.uniform(0.7, 1.3)
+            movers.append([wid, float(home[0]), float(home[1]), pace * math.cos(angle), pace * math.sin(angle),
+                           before["WIDTH"], before["HEIGHT"], ident])
+        if not movers:
+            raise RuntimeError("cannot read any window's geometry")
+        self.task = asyncio.create_task(self._run(movers))
 
-    async def _run(self, wid, home, geo, speed):
-        x, y, dx, dy = float(home[0]), float(home[1]), float(speed), float(speed) * 0.6
+    async def _still_there(self, wid: str, ident: str) -> bool:
+        """The same window as before: not closed, and its id not reused by a new window."""
+        return await self._identity(wid) == ident
+
+    async def _run(self, movers):
+        tick = 0
         while True:
+            if tick % 5 == 0:                # 5 times a second: forget windows that were closed
+                gone = {m[0] for m in movers if not await self._still_there(m[0], m[7])}
+                if gone:
+                    movers[:] = [m for m in movers if m[0] not in gone]
+                    self.homes = [h for h in self.homes if h[0] not in gone]
+            tick += 1
             width, height = self.screen()
-            x, y = x + dx, y + dy
-            if x < 0 or x + geo["WIDTH"] > width:
-                dx, x = -dx, max(0.0, min(x, width - geo["WIDTH"]))
-            if y < 0 or y + geo["HEIGHT"] > height:
-                dy, y = -dy, max(0.0, min(y, height - geo["HEIGHT"]))
-            await sh("xdotool", "windowmove", wid, str(int(x)), str(int(y)))
+            argv = ["xdotool"]
+            for m in movers:
+                wid, x, y, dx, dy, w, h, _ = m
+                x, y = x + dx, y + dy
+                if x < 0 or x + w > width:
+                    dx, x = -dx, max(0.0, min(x, width - w))
+                if y < 0 or y + h > height:
+                    dy, y = -dy, max(0.0, min(y, height - h))
+                m[1:5] = [x, y, dx, dy]
+                argv += ["windowmove", wid, str(int(x)), str(int(y))]
+            if movers:
+                await sh(*argv)              # one process moves every window
             await asyncio.sleep(0.04)
 
     async def stop(self):
@@ -73,10 +114,12 @@ class WindowDrift(Effect):
             except (asyncio.CancelledError, Exception):
                 pass
             self.task = None
-        if self.origin:
-            wid, x, y = self.origin
-            self.origin = None
-            await sh("xdotool", "windowmove", wid, str(x), str(y))
+        if self.homes:
+            homes, self.homes = self.homes, []
+            # One command per window: a window closed since the last check cannot stop the others.
+            for wid, x, y, ident in homes:
+                if await self._still_there(wid, ident):
+                    await sh("xdotool", "windowmove", wid, str(x), str(y))
 
 
 class ScreenFreeze(Effect):
