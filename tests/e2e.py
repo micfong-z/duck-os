@@ -48,8 +48,37 @@ class Rfb:
         self._recv(4)
         self.s.sendall(b"\x01")                 # shared session
         self.width, self.height = struct.unpack(">HH", self._recv(4))
-        self._recv(16)
+        self.bpp = self._recv(16)[0]
         self._recv(struct.unpack(">I", self._recv(4))[0])
+
+    def lit_pixels(self, x0, y0, w=24, h=24):
+        """Ask the server for one region of the picture, as a browser would, while
+        offering the cursor encodings a browser offers. Returns (non-black pixels,
+        encodings received). The proxy should have removed the cursor encodings, so
+        the pointer must come back painted into the picture, never as a cursor rect."""
+        self.s.sendall(struct.pack(">BxH3i", 2, 3, 0, -239, -314))
+        self.s.sendall(struct.pack(">BBHHHH", 3, 0, x0, y0, w, h))
+        lit, encodings = 0, []
+        while not encodings:
+            kind = self._recv(1)[0]
+            if kind == 2:                       # bell
+                continue
+            if kind == 3:                       # server cut text
+                self._recv(3)
+                self._recv(struct.unpack(">I", self._recv(4))[0])
+                continue
+            if kind != 0:
+                raise ConnectionError(f"unexpected server message {kind}")
+            self._recv(1)
+            for _ in range(struct.unpack(">H", self._recv(2))[0]):
+                _, _, rw, rh, encoding = struct.unpack(">HHHHi", self._recv(12))
+                encodings.append(encoding)
+                if encoding != 0:
+                    return -1, encodings        # a cursor rect (or anything else) means the strip failed
+                data = self._recv(rw * rh * self.bpp // 8)
+                step = self.bpp // 8
+                lit += sum(1 for i in range(0, len(data), step) if max(data[i:i + 3]) > 40)
+        return lit, encodings
 
     def _recv(self, n):
         data = b""
@@ -218,6 +247,23 @@ async def run_all():
     rfb.pointer(210, 160)
     time.sleep(0.3)
     check("undo: pointer is direct again", pointer_at() == (210, 160), str(pointer_at()))
+
+    # The viewer must see the pointer where the desktop has it, not where the hand is.
+    # (1000, 150) and (900, 250) are empty black desktop in the default layout.
+    rfb.pointer(1000, 150)
+    time.sleep(0.4)
+    lit, encs = rfb.lit_pixels(998, 148)
+    empty, _ = rfb.lit_pixels(900, 250)
+    check("pointer is painted into the picture the viewer gets", lit > 10 and empty == 0 and set(encs) == {0},
+          f"{lit} lit pixels at the pointer, {empty} elsewhere, encodings {sorted(set(encs))}")
+    check("fire mirrored mouse again", await op.call(t="op.fire", effect="input.mouse_mirror") == "ok")
+    rfb.pointer(rfb.width - 1 - 1000, rfb.height - 1 - 150)
+    time.sleep(0.4)
+    lit, _ = rfb.lit_pixels(998, 148)
+    there, _ = rfb.lit_pixels(rfb.width - 1 - 1000 - 2, rfb.height - 1 - 150 - 2)
+    check("mirrored: pointer is drawn at the mirrored spot only", lit > 10 and there == 0,
+          f"{lit} lit pixels at the mirrored spot, {there} where the hand is")
+    await op.clear()
 
     check("fire mouse lag", await op.call(t="op.fire", effect="input.mouse_lag") == "ok")
     t0 = time.monotonic()
