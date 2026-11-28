@@ -188,8 +188,20 @@ class Hardware:
 
 
 class Bridge:
+    VIEWERS_FILE = "/run/oos-vnc-viewers"        # how many viewers are connected (vm/up --check reads it)
+
     def __init__(self, hw: Hardware, listen: int, upstream: int):
         self.hw, self.listen, self.upstream = hw, listen, upstream
+        self.viewers = 0
+        self._count(0)
+
+    def _count(self, change: int) -> None:
+        self.viewers += change
+        try:
+            with open(self.VIEWERS_FILE, "w") as f:
+                f.write(f"{self.viewers}\n")
+        except OSError:
+            pass
 
     async def serve(self) -> None:
         server = await asyncio.start_server(self._handle, "127.0.0.1", self.listen)
@@ -210,9 +222,11 @@ class Bridge:
             return
         tasks = [asyncio.create_task(self._raw(ureader, cwriter)),
                  asyncio.create_task(self._client_to_server(creader, uwriter))]
+        self._count(+1)
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
+            self._count(-1)
             for task in tasks:
                 task.cancel()
             for writer in (cwriter, uwriter):
