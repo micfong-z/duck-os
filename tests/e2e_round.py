@@ -66,7 +66,9 @@ async def run():
     check("not tapping fails it", challenge(snap).get("state") == "failed", str(challenge(snap)))
     snap = await op.until(lambda s: any(a["by"] == "Penalty" for a in s["active"]), 4)
     penalty = next((a["name"] for a in (snap or {}).get("active", []) if a["by"] == "Penalty"), None)
-    check("a failure adds a penalty troll", penalty is not None and len(snap["active"]) == count + 1, str(penalty))
+    names = [f"{a['name']} by {a['by']}" for a in (snap or {}).get("active", [])]
+    check("a failure adds a penalty troll", penalty is not None and len(snap["active"]) == count + 1,
+          f"{penalty}; running: {names}; before: {count}")
     check("F9 never reached the desktop", "F9" not in keys_since(before_keys), str(keys_since(before_keys)))
 
     rfb.tap(XK_F9)
@@ -108,9 +110,13 @@ async def run():
     check("end the round", await op.call(t="op.round", on=False) == "ok")
     snap = await op.until(lambda s: not s["room"]["round"]["on"] and not s["active"], 5)
     check("ending it switches every troll off", snap is not None)
+    keylog_window()                                          # the round's trolls may have moved focus
     before_keys = len(log_lines())
     rfb.tap(XK_SPACE)
-    await asyncio.sleep(0.4)
+    for _ in range(30):
+        if "space" in keys_since(before_keys):
+            break
+        await asyncio.sleep(0.05)
     check("Space reaches the desktop again", "space" in keys_since(before_keys), str(keys_since(before_keys)))
     await op.call(t="op.config", round_step_s=30)
     await op.call(t="op.reset_round")
