@@ -12,6 +12,8 @@ Every frame carries `"v": 1` and a type `"t"`. Frames that expect an answer carr
 | `state` | `seq`, `min_epoch`, `held`, `active[] {activation, effect, params, remaining_ms}` | Sent on every change and every 3 s as the heartbeat. The agent's state always wins |
 | `ack` | `re` (the command `id`), `ok`, then `activation`, `applied`, `remaining_ms` or `code`, `msg` | Answer to every command |
 | `event` | `kind: "ended"`, `activation`, `effect`, `reason` | `reason` is `ttl`, `disabled`, `stop_all`, `deadman`, `panic` or `shutdown` |
+| `event` | `kind: "resync_request"` | The volunteer pressed F9 in the desktop. The server decides whether a challenge starts |
+| `event` | `kind: "challenge_result"`, `challenge`, `target`, `beats`, `need`, `hits`, `misses`, `score`, `passed`, `mean_abs_ms`, `offsets_ms[]` | A challenge is over. `score` is hits minus misses, so mashing Space does not pay. Taps are timed on the agent's clock, on the true key before any troll transforms it |
 
 A manifest entry:
 
@@ -22,18 +24,20 @@ A manifest entry:
   "default_duration_ms": 15000, "max_duration_ms": 30000, "cooldown_ms": 20000 }
 ```
 
-`ack` error codes: `unknown_effect`, `held`, `stale_epoch`, `exclusive_conflict`, `plugin_error`, `unknown_type`.
+`ack` error codes: `unknown_effect`, `held`, `stale_epoch`, `exclusive_conflict`, `plugin_error`, `unknown_type`, `challenge_running`.
 
 ## Server to agent
 
 | `t` | Fields | Meaning |
 |---|---|---|
 | `welcome` | `epoch`, `heartbeat_ms`, `deadman_ms` | Answer to `hello` |
-| `enable` | `id`, `epoch`, `activation`, `effect`, `params`, `ttl_ms` | Start an effect. The agent clamps `params` to the manifest ranges and `ttl_ms` to the effect's `max_duration_ms` and to 60 s |
+| `enable` | `id`, `epoch`, `activation`, `effect`, `params`, `ttl_ms` | Start an effect. The agent clamps `params` to the manifest ranges and `ttl_ms` to the effect's `max_duration_ms` and to 60 s (10 min during a round) |
 | `disable` | `id`, `epoch`, `activation` | Stop one activation |
 | `stop_all` | `id`, `epoch`, `hold` | Stop everything. The agent raises its `min_epoch` to `epoch` and rejects any later `enable` with a lower one. With `hold`, every `enable` is refused until `resume` |
 | `resume` | `id`, `epoch` | Release a hold |
 | `pong` | `re` | Answer to a `state` heartbeat |
+| `round` | `id`, `on` | A round is on: the agent raises its time limit to 10 min (`ROUND_MAX_TTL_MS`), so trolls stay on until resynced. Off cuts running effects back to their normal limit. Every stop path is unchanged. The agent reports `round` in every `state` |
+| `challenge` | `id`, `challenge`, `target`, `bpm`, `beats`, `tolerance_ms`, `need` | Start a resync challenge: beat 0 comes 2 s after the agent receives it. The ack carries `challenge`, `starts_in_ms`, `lasts_ms`, or the code `challenge_running` or `held`. While it runs, Space presses go to the challenge, not the desktop. Stop-all and panic cancel it with no result |
 | `test_mode` | `id`, `on` | Temporary. Raises the agent's time limit to one hour. Refused with `test_mode_not_allowed` unless the agent was started with `OOS_ALLOW_TEST_MODE=1`. Off cuts running effects back to their normal limit. The agent reports `test_mode` in every `state` |
 
 The agent repeats the stored `ack` for a command `id` it has already seen and does nothing else. With no frame from the server for 10 s it stops everything (`reason: "deadman"`) and keeps reconnecting.
@@ -53,7 +57,20 @@ Times in a `snapshot` are relative (`remaining_ms`, `cooldown_ms`), measured whe
 
 ## Operator (`POST /api/op/login`, then `GET /ws?role=operator`; or a bearer token)
 
-`op.stop_all`, `op.resume`, `op.pause {on}`, `op.fire {effect, params?, ttl_ms?}`, `op.disable {activation}`, `op.reset_round`, `op.config {max_concurrent}`, and the temporary `op.test_mode {on}` (free purchases and re-syncs; effects stay on if the agent allows it). A `snapshot`'s `room` carries `test_mode` and `no_expiry`. `POST /api/op/stop_all` does the same as `op.stop_all` over plain HTTP.
+`op.stop_all`, `op.resume`, `op.pause {on}`, `op.fire {effect, params?, ttl_ms?}`, `op.disable {activation}`, `op.reset_round` (wallets, cooldowns and the challenge cooldown), `op.config {max_concurrent?, round_step_s?}`, `op.round {on}`, `op.challenge` (the same as the volunteer pressing F9), and the temporary `op.test_mode {on}` (free purchases and re-syncs; effects stay on if the agent allows it). A `snapshot`'s `room` carries `test_mode` and `no_expiry`. `POST /api/op/stop_all` does the same as `op.stop_all` over plain HTTP.
+
+## Rounds and the resync challenge
+
+A round is the volunteer against the OS. Every `round_step_s` (default 30) the server fires the next troll that fits, from `BASE_TROLLS` in `server/oos_server.py` (mildest first), then any other effect in the manifest. During a round every troll, including audience purchases, is asked for `ROUND_TTL_MS`, so it stays on until it is resynced or the round ends. Ending a round disables everything.
+
+The volunteer presses F9, and the server targets the newest troll. A pass (score ≥ `need`) disables that troll. A fail fires one penalty troll: `terminal.fake_rm` with a 3% chance if the manifest has it, otherwise a random effect that fits. After either result the next challenge waits 20 s. No new troll escalates while a challenge runs.
+
+A `snapshot`'s `room` carries:
+
+- `round`: `on`, `step_s`, and `next_troll_ms`
+- `challenge`: the running one, or the last result for 6 s. Its fields are `id`, `state` (`running`, `passed`, `failed`, `lost` or `cancelled`), `by`, `target`, `bpm`, `beats`, `need`, `score`, `hits`, `misses`, `mean_abs_ms`, `penalty`, `first_beat_in_ms`, `interval_ms` and `ready_in_ms`
+
+`first_beat_in_ms` is the server's estimate of the agent's beat 0, to within the ack's one-way latency, measured when the snapshot was built. A page can draw beats from it. Inside the guest, draw from `agent/oos_agent/challenge.py` instead (one process, one clock).
 
 ## Board (`GET /ws?role=board`)
 

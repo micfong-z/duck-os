@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""End-to-end checks for rounds (escalating trolls that stay on) and the resync challenge.
+Runs inside the desktop container: tools/mvp test runs it, or tools/mvp test e2e_round.py.
+
+The volunteer's keys go in through the agent's VNC proxy, exactly as a browser sends them:
+F9 to ask for a challenge, Space on the beat. The logging window shows what reaches the desktop.
+"""
+import asyncio
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "/opt/oos/tests")
+from e2e import SERVER, Rfb, keylog_window, log_lines, operator  # noqa: E402
+
+XK_F9, XK_SPACE = 0xFFC6, 0x20
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(bool(ok))
+    print(f"{'PASS' if ok else 'FAIL'}  {name:<56} {detail}", flush=True)
+
+
+def challenge(snap):
+    return (snap or {}).get("room", {}).get("challenge") or {}
+
+
+def keys_since(n):
+    return [line.split(" ", 2)[1] for line in log_lines()[n:]]
+
+
+async def run():
+    op = await operator()
+    snap = await op.until(lambda s: s["room"]["agent_online"] and s["menu"], 20)
+    if snap and snap["room"]["held"]:
+        await op.call(t="op.resume")
+    await op.call(t="op.round", on=False)
+    await op.clear()
+    await op.call(t="op.reset_round")
+    await op.call(t="op.config", round_step_s=5)
+    keylog_window()
+    rfb = Rfb()
+
+    # --- escalation ---------------------------------------------------------
+    check("start a round", await op.call(t="op.round", on=True) == "ok")
+    snap = await op.until(lambda s: s["room"]["round"]["on"] and s["active"], 9)
+    first = snap["active"][0] if snap else {}
+    check("the OS turns on a troll by itself", first.get("by") == "The OS", f"{first.get('name')} by {first.get('by')}")
+    check("and it stays on (no 10-60 s limit)", first.get("remaining_ms", 0) > 300_000, f"{first.get('remaining_ms', 0) // 1000} s left")
+    await op.call(t="op.config", round_step_s=120)           # no more escalation during the rest of the test
+    check("an operator troll in a round stays on too",
+          await op.call(t="op.fire", effect="input.backspace_betrayal") == "ok")
+    snap = await op.until(lambda s: any(a["effect"] == "input.backspace_betrayal" for a in s["active"]))
+    bksp = next((a for a in (snap or {}).get("active", []) if a["effect"] == "input.backspace_betrayal"), {})
+    check("  ... with no time limit to speak of", bksp.get("remaining_ms", 0) > 300_000, f"{bksp.get('remaining_ms', 0) // 1000} s left")
+
+    # --- a failed challenge: penalty ----------------------------------------
+    before_keys = len(log_lines())
+    count = len(snap["active"]) if snap else 0
+    rfb.tap(XK_F9)
+    snap = await op.until(lambda s: challenge(s).get("state") == "running", 4)
+    check("F9 starts a resync challenge", snap is not None, str(challenge(snap)))
+    check("  ... on the newest troll", challenge(snap).get("target") == "Backspace betrayal", challenge(snap).get("target"))
+    snap = await op.until(lambda s: challenge(s).get("state") in ("passed", "failed", "lost"), 15)
+    check("not tapping fails it", challenge(snap).get("state") == "failed", str(challenge(snap)))
+    snap = await op.until(lambda s: any(a["by"] == "Penalty" for a in s["active"]), 4)
+    penalty = next((a["name"] for a in (snap or {}).get("active", []) if a["by"] == "Penalty"), None)
+    check("a failure adds a penalty troll", penalty is not None and len(snap["active"]) == count + 1, str(penalty))
+    check("F9 never reached the desktop", "F9" not in keys_since(before_keys), str(keys_since(before_keys)))
+
+    rfb.tap(XK_F9)
+    await asyncio.sleep(1.0)
+    snap = await op.until(lambda s: True)
+    check("straight after, F9 is recharging", challenge(snap).get("state") != "running", str(challenge(snap).get("state")))
+
+    # --- a passed challenge: the troll goes ---------------------------------
+    await op.call(t="op.reset_round")                        # clears the 20 s challenge cooldown
+    before_keys = len(log_lines())
+    rfb.tap(XK_F9)
+    snap = await op.until(lambda s: challenge(s).get("state") == "running" and challenge(s).get("first_beat_in_ms") is not None, 4)
+    got = time.monotonic()
+    ch = challenge(snap)
+    target = ch.get("target")
+    check("the next challenge targets the penalty troll (the newest)", target == penalty, f"{target} vs {penalty}")
+    beat0 = got + ch.get("first_beat_in_ms", 2000) / 1000
+    for i in range(ch.get("beats", 8)):
+        await asyncio.sleep(max(0.0, beat0 + i * ch["interval_ms"] / 1000 - time.monotonic()))
+        rfb.tap(XK_SPACE)
+    snap = await op.until(lambda s: challenge(s).get("state") in ("passed", "failed", "lost"), 10)
+    ch = challenge(snap)
+    check("tapping Space on the beat passes", ch.get("state") == "passed",
+          f"{ch.get('state')} {ch.get('score')}/{ch.get('beats')}, mean {ch.get('mean_abs_ms')} ms off")
+    snap = await op.until(lambda s: all(a["name"] != target for a in s["active"]), 4)
+    check("  ... and removes that troll", snap is not None, str(target))
+    check("Space never reached the desktop during it", "space" not in keys_since(before_keys), str(keys_since(before_keys)))
+
+    # --- the stop paths still win -------------------------------------------
+    async with op.http.post(SERVER + "/api/op/stop_all") as r:
+        check("STOP ALL during a round", r.status == 200)
+    snap = await op.until(lambda s: s["room"]["held"] and not s["active"], 5)
+    check("STOP ALL clears a round's permanent trolls", snap is not None)
+    await op.call(t="op.resume")
+    await op.until(lambda s: not s["room"]["held"])
+
+    # --- ending the round ---------------------------------------------------
+    await op.call(t="op.fire", effect="input.stale_click")
+    check("end the round", await op.call(t="op.round", on=False) == "ok")
+    snap = await op.until(lambda s: not s["room"]["round"]["on"] and not s["active"], 5)
+    check("ending it switches every troll off", snap is not None)
+    before_keys = len(log_lines())
+    rfb.tap(XK_SPACE)
+    await asyncio.sleep(0.4)
+    check("Space reaches the desktop again", "space" in keys_since(before_keys), str(keys_since(before_keys)))
+    await op.call(t="op.config", round_step_s=30)
+    await op.call(t="op.reset_round")
+    await op.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(run())
+    subprocess.run(["pkill", "-f", "tests/keylog.py"])
+    print(f"\n{sum(results)}/{len(results)} checks passed")
+    sys.exit(0 if results and all(results) else 1)

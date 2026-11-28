@@ -17,6 +17,7 @@ from typing import Callable, Dict, List, Optional
 log = logging.getLogger("oos.core")
 
 GLOBAL_MAX_TTL_MS = 60_000
+ROUND_MAX_TTL_MS = 600_000          # during a round trolls stay on until resynced, but never past this
 TEST_MAX_TTL_MS = 3_600_000         # TEMPORARY (test mode): the limit while test mode is on
 
 
@@ -85,10 +86,14 @@ class Runtime:
     seq: int = 0
     on_change: Optional[Callable[[], None]] = None
     on_event: Optional[Callable[[dict], None]] = None
+    on_stop_all: Optional[Callable[[], None]] = None    # e.g. end a resync challenge too
     # TEMPORARY (test mode): lets a tester keep effects on for up to TEST_MAX_TTL_MS.
     # The server can only switch it on if the agent was started with OOS_ALLOW_TEST_MODE=1.
     allow_test_mode: bool = False
     test_mode: bool = False
+    # A round: trolls stay on until the volunteer resyncs them, the round ends or something
+    # stops everything. The limit is ROUND_MAX_TTL_MS, not forever, and every stop path is untouched.
+    round_mode: bool = False
 
     def __post_init__(self) -> None:
         self.registry = {e.id: e for e in self.effects}
@@ -100,7 +105,7 @@ class Runtime:
 
     def state(self) -> dict:
         return {"seq": self.seq, "min_epoch": self.min_epoch, "held": self.held,
-                "test_mode": self.test_mode,
+                "test_mode": self.test_mode, "round": self.round_mode,
                 "active": [{"activation": a.id, "effect": a.effect.id, "params": a.params,
                             "remaining_ms": a.remaining_ms()} for a in self.active.values()]}
 
@@ -112,7 +117,22 @@ class Runtime:
     def _ttl_cap(self, effect: Effect) -> int:
         if self.test_mode:
             return TEST_MAX_TTL_MS
+        if self.round_mode:
+            return ROUND_MAX_TTL_MS
         return min(effect.max_duration_ms, GLOBAL_MAX_TTL_MS)
+
+    async def set_round(self, on: bool) -> dict:
+        """Round on: trolls may run for up to ROUND_MAX_TTL_MS. Off: anything still running is
+        cut back to its normal limit, exactly as switching test mode off does."""
+        async with self._lock:
+            self.round_mode = bool(on)
+            if not self.round_mode:
+                now = time.monotonic()
+                for act in self.active.values():
+                    act.expires = min(act.expires, now + self._ttl_cap(act.effect) / 1000)
+            log.warning("round %s", "ON: trolls may run for up to 10 min" if self.round_mode else "off")
+            self._changed()
+            return {"ok": True, "round": self.round_mode}
 
     async def set_test_mode(self, on: bool) -> dict:
         """TEMPORARY (test mode). Even here nothing is forever: the limit becomes one hour,
@@ -190,6 +210,11 @@ class Runtime:
                 self.min_epoch = max(self.min_epoch, int(epoch))
             if hold:
                 self.held = True
+            if self.on_stop_all:
+                try:
+                    self.on_stop_all()
+                except Exception:
+                    log.exception("on_stop_all failed")
             for act in list(self.active.values()):
                 await self._end(act, reason)
             self._changed()

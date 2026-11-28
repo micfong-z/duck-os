@@ -5,7 +5,8 @@ VNC) and the evdev grab pipeline (a real VM, where input arrives from kernel
 devices). Effects only ever change the fields here, so one effect works on both.
 
 What a source must do:
-  * for every key: observe_raw_key() with the true key, then send map_key()'s result;
+  * for every key: observe_raw_key() with the true key; drop the key if intercept() says
+    so (the resync challenge's keys); otherwise send map_key()'s result;
   * for every pointer event: send map_pointer()'s result;
   * about every 10 ms: call pointer_tick() and send the pointer event it returns, if any.
     Effects with motion of their own (the drunk cursor) produce events between the
@@ -68,6 +69,8 @@ class InputState:
     ptr_drunk: bool = False     # the pointer follows the hand on a spring
     ptr_drunk_damping: float = 4.0
     on_panic: Optional[Callable[[], None]] = None
+    interceptor: Optional[Callable[[int, bool], bool]] = None   # returns True to take a key press
+    _swallowed: set = field(default_factory=set)
     _raw_down: set = field(default_factory=set)
     _mapped: dict = field(default_factory=dict)
     _last_release: dict = field(default_factory=dict)
@@ -108,6 +111,24 @@ class InputState:
                 self.on_panic()
         else:
             self._raw_down.discard(keysym)
+
+    def intercept(self, keysym: int, down: bool) -> bool:
+        """True if the source must drop this key: the interceptor took its press. Only
+        presses are offered, only once per press (auto-repeat is dropped with it), and a
+        release is dropped only if its press was, so no key is ever left down."""
+        if not down:
+            if keysym in self._swallowed:
+                self._swallowed.discard(keysym)
+                return True
+            return False
+        if keysym in self._swallowed:
+            return True
+        if keysym in self._mapped:                  # held since before: the desktop owns it
+            return False
+        if self.interceptor and self.interceptor(keysym, True):
+            self._swallowed.add(keysym)
+            return True
+        return False
 
     def map_key(self, keysym: int, down: bool) -> int:
         """A key keeps the mapping it had when it went down, so toggling an

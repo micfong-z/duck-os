@@ -23,6 +23,7 @@ import time
 import aiohttp
 
 from . import effects
+from .challenge import ChallengeRunner
 from .core import Runtime
 from .inputpipe import InputState
 from .rfbproxy import RfbProxy
@@ -49,8 +50,8 @@ def screen_size():
 
 
 class Control:
-    def __init__(self, rt: Runtime, url: str, token: str):
-        self.rt, self.url, self.token = rt, url, token
+    def __init__(self, rt: Runtime, url: str, token: str, runner: ChallengeRunner = None):
+        self.rt, self.url, self.token, self.runner = rt, url, token, runner
         self.ws = None
         self.last_rx = time.monotonic()
         self.acks = collections.OrderedDict()        # command id -> ack, for idempotency
@@ -81,6 +82,16 @@ class Control:
                 ack = await self.rt.resume(msg.get("epoch"))
             elif t == "test_mode":                                   # TEMPORARY (test mode)
                 ack = await self.rt.set_test_mode(bool(msg.get("on")))
+            elif t == "round":
+                ack = await self.rt.set_round(bool(msg.get("on")))
+            elif t == "challenge":
+                if self.rt.held:
+                    ack = {"ok": False, "code": "held"}
+                elif self.runner is None:
+                    ack = {"ok": False, "code": "unknown_type"}
+                else:
+                    ack = self.runner.start(msg.get("challenge"), msg.get("target", ""), msg.get("bpm", 100),
+                                            msg.get("beats", 8), msg.get("tolerance_ms", 120), msg.get("need", 6))
             else:
                 ack = {"ok": False, "code": "unknown_type"}
             if mid:
@@ -148,7 +159,13 @@ async def amain(args) -> None:
                  allow_test_mode=os.environ.get("OOS_ALLOW_TEST_MODE") == "1")   # TEMPORARY (test mode)
     loop = asyncio.get_running_loop()
     state.on_panic = lambda: loop.create_task(rt.stop_all("panic", hold=True))
-    control = Control(rt, args.server, args.token)
+    control: Control
+    runner = ChallengeRunner(
+        on_request=lambda: control.outbox.put_nowait({"t": "event", "kind": "resync_request"}),
+        on_result=lambda res: control.outbox.put_nowait({"t": "event", "kind": "challenge_result", **res}))
+    state.interceptor = runner.key
+    rt.on_stop_all = runner.cancel
+    control = Control(rt, args.server, args.token, runner)
 
     stopping = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
