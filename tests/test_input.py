@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Checks on the input pipeline's logic (InputState and the input effects) that need no desktop.
+
+    PYTHONPATH=agent python3 tests/test_input.py          (on any machine)
+    tools/mvp is not needed; in the container: python3 /opt/oos/tests/test_input.py
+"""
+import asyncio
+import sys
+
+from oos_agent.effects.input import (DRIFT_ORDER, TO_DVORAK, BackspaceBetrayal, DrunkCursor, KeyShift,
+                                     LayoutDrift, StaleClick)
+from oos_agent.inputpipe import XK_BACKSPACE, XK_DELETE, InputState
+
+results = []
+W, H = 1280, 720
+
+
+def check(name, ok, detail=""):
+    results.append(bool(ok))
+    print(f"{'PASS' if ok else 'FAIL'}  {name:<58} {detail}", flush=True)
+
+
+def tap(state, ch):
+    """Press and release one key; return what the desktop would get for the press."""
+    sym = ch if isinstance(ch, int) else ord(ch)
+    out = state.map_key(sym, True)
+    state.map_key(sym, False)
+    return out
+
+
+def typed(state, text):
+    return "".join(chr(tap(state, c)) for c in text)
+
+
+async def keys():
+    st = InputState()
+    check("baseline: keys pass through", typed(st, "hello") == "hello")
+
+    # -- backspace betrayal --
+    fx = BackspaceBetrayal(st)
+    await fx.start({"mode": 1})
+    typed(st, "abc")
+    out = tap(st, XK_BACKSPACE)
+    check("echo: Backspace after 'abc' types 'c'", out == ord("c"), hex(out))
+    check("echo: a second Backspace types 'c' again", tap(st, XK_BACKSPACE) == ord("c"))
+    await fx.stop()
+    check("undo: Backspace is Backspace", tap(st, XK_BACKSPACE) == XK_BACKSPACE)
+    await fx.start({"mode": 2})
+    check("forward: Backspace becomes Delete", tap(st, XK_BACKSPACE) == XK_DELETE)
+    await fx.stop()
+    await fx.stop()
+    check("stop twice is safe, Backspace is Backspace", tap(st, XK_BACKSPACE) == XK_BACKSPACE)
+
+    st = InputState()
+    fresh = BackspaceBetrayal(st)
+    await fresh.start({"mode": 1})
+    check("echo with nothing typed yet leaves Backspace alone", tap(st, XK_BACKSPACE) == XK_BACKSPACE)
+    await fresh.stop()
+
+    # -- a held key never sticks when the mapping changes under it --
+    st = InputState()
+    shift = KeyShift(st)
+    down = st.map_key(ord("a"), True)
+    await shift.start({"shift": 1})
+    repeat = st.map_key(ord("a"), True)                 # auto-repeat while held
+    up = st.map_key(ord("a"), False)
+    check("auto-repeat keeps the mapping the key went down with", down == repeat == up == ord("a"),
+          f"{chr(down)} {chr(repeat)} {chr(up)}")
+    check("a new press does get shifted", tap(st, "a") == ord("b"))
+    await shift.stop()
+
+    # -- layout drift --
+    check("drift table: qwerty 'e' is dvorak '.'", TO_DVORAK[ord("e")] == ord("."))
+    check("drift table: no key maps to itself", all(k != v for k, v in TO_DVORAK.items()))
+    check("drift order starts with e, t, o", DRIFT_ORDER[:3] == ["e", "t", "o"], str(DRIFT_ORDER[:3]))
+    st = InputState()
+    fx = LayoutDrift(st)
+    await fx.start({"every_ms": 50})
+    await asyncio.sleep(0.01)
+    check("drift: the first key turns at once ('e' -> '.')", typed(st, "e") == ".", repr(typed(st, "e")))
+    check("drift: Shift+E turns too ('E' -> '>')", typed(st, "E") == ">", repr(typed(st, "E")))
+    check("drift: keys not reached yet stay put", typed(st, "z") == "z")
+    await asyncio.sleep(0.12)
+    got = typed(st, "eto")
+    check("drift: more keys turn over time ('eto' -> '.yr')", got == ".yr", repr(got))
+    await asyncio.sleep(0.05 * len(DRIFT_ORDER) + 0.1)
+    got = typed(st, "qwerty")
+    check("drift: fully drifted, 'qwerty' types Dvorak", got == "',.pyf", repr(got))
+    held = st.map_key(ord("t"), True)                   # held across the undo
+    await fx.stop()
+    check("undo: a key held across it releases as it was pressed", st.map_key(ord("t"), False) == held)
+    check("undo: 'qwerty' types 'qwerty'", typed(st, "qwerty") == "qwerty")
+    await fx.stop()
+    check("stop twice is safe", not st.key_remap)
+
+
+async def pointer():
+    # -- stale click --
+    st = InputState()
+    fx = StaleClick(st)
+    await fx.start({"age_ms": 200})
+    st.map_pointer(0, 100, 100, W, H)
+    await asyncio.sleep(0.3)
+    moved = st.map_pointer(0, 500, 400, W, H)
+    check("stale: motion stays live", moved == (0, 500, 400), str(moved))
+    press = st.map_pointer(1, 500, 400, W, H)
+    check("stale: the press lands where the pointer was 200 ms ago", press == (1, 100, 100), str(press))
+    drag = st.map_pointer(1, 510, 410, W, H)
+    check("stale: motion while held is live again", drag == (1, 510, 410), str(drag))
+    await fx.stop()
+    release = st.map_pointer(0, 510, 410, W, H)
+    check("undo: a release lands where the hand is", release == (0, 510, 410), str(release))
+    await asyncio.sleep(0.3)
+    press = st.map_pointer(1, 510, 410, W, H)
+    check("undo: a press lands where the hand is", press == (1, 510, 410), str(press))
+    st.map_pointer(0, 510, 410, W, H)
+
+    # -- drunk cursor --
+    st = InputState()
+    st.map_pointer(0, 300, 300, W, H)
+    fx = DrunkCursor(st)
+    await fx.start({"wobble": 2})
+    t = 1000.0
+    first = st.map_pointer(0, 700, 300, W, H)
+    check("drunk: the pointer does not jump to the hand", first[1] == 300, str(first))
+    xs = []
+    for _ in range(400):                                # 4 s at 100 Hz
+        t += 0.01
+        ev = st.pointer_tick(t)
+        if ev:
+            xs.append(ev[1])
+    peak = max(xs) if xs else 0
+    check("drunk: it overshoots the hand", peak > 720, f"peak x {peak}")
+    check("drunk: it settles on the hand", xs and xs[-1] == 700, f"last x {xs and xs[-1]}")
+    check("drunk: once settled it sends nothing", st.pointer_tick(t + 0.01) is None)
+    st.map_pointer(0, 100, 100, W, H)
+    st.pointer_tick(t + 0.02)
+    press = st.map_pointer(1, 100, 100, W, H)
+    check("drunk: a click lands where the cursor is, not the hand", press[1:] != (100, 100), str(press))
+    await fx.stop()
+    snap = st.pointer_tick(t + 0.03)
+    check("undo: the next tick puts the pointer on the hand", snap == (1, 100, 100), str(snap))
+    check("undo: then nothing more", st.pointer_tick(t + 0.04) is None)
+    check("undo: the pointer follows the hand directly", st.map_pointer(0, 640, 360, W, H) == (0, 640, 360))
+    await fx.stop()
+    check("stop twice is safe", st.pointer_tick(t + 0.05) is None)
+
+    # -- the spring survives a starved tick --
+    st = InputState()
+    st.map_pointer(0, 0, 0, W, H)
+    st.ptr_drunk = True
+    st.map_pointer(0, 1000, 0, W, H)
+    ev = st.pointer_tick(st._spring.t + 5.0)            # five seconds without a tick
+    check("drunk: a starved tick moves a little, not wildly", ev is None or 0 <= ev[1] < 200, str(ev))
+
+    # -- reset clears everything --
+    st = InputState(key_shift=1, bksp_mode=1, ptr_stale_ms=300, ptr_drunk=True, key_remap={1: 2})
+    st.reset()
+    check("reset turns every input effect off",
+          not (st.key_shift or st.bksp_mode or st.ptr_stale_ms or st.ptr_drunk or st.key_remap))
+
+
+async def main():
+    await keys()
+    await pointer()
+
+
+asyncio.run(main())
+print(f"\n{sum(results)}/{len(results)} checks passed")
+sys.exit(0 if all(results) else 1)
