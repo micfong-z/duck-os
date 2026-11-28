@@ -1,28 +1,51 @@
 #!/usr/bin/env bash
-# Choose which desktop plays the game: the VM's window, or the browser desktop (Docker).
+# Choose which desktop plays the game: the VM, or the browser desktop (Docker).
 #
 #   vm/agent          give the game to the VM: copy agent/ into the guest and run it as a service
 #   vm/agent logs     follow the agent's log in the guest
 #   vm/agent stop     give the game back to the browser desktop
 #
 # Needs the VM running (vm/up) and the game server running on this machine (tools/mvp up).
-# The server takes one agent at a time, so this stops the Docker desktop while the VM plays.
-# In the guest the agent is a systemd service: it comes back on every VM boot, once the desktop
-# is up, until vm/agent stop. It runs as root (it grabs /dev/input and writes /dev/uinput) and
-# reaches the desktop as the volunteer's X client. The guest sees this machine as 10.0.2.2.
+# Works with either vm/up backend: the QEMU guest (over SSH) or the Docker one (docker exec).
+# The server takes one agent at a time, so this stops the browser desktop while the VM plays.
+# In the guest the agent is a service: it comes back on every VM boot, once the desktop is up,
+# until vm/agent stop. It runs as root (it grabs /dev/input and writes /dev/uinput) and reaches
+# the desktop as the volunteer's X client. The QEMU guest reaches this machine as 10.0.2.2, the
+# Docker one as host.docker.internal.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
 KEY=images/id_ed25519
-guest() { ssh -i "$KEY" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 ops@127.0.0.1 "$@"; }
+CONTAINER=oos-vm-docker
 compose() { docker compose --env-file "$ROOT/.mvp.env" -f "$ROOT/compose.yaml" "$@"; }
 
-guest true 2>/dev/null || { echo "vm: the guest is not reachable; start it with vm/up" >&2; exit 1; }
+if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" = true ]; then
+  backend=docker
+  guest() { docker exec -i "$CONTAINER" sh -c "$*"; }
+  server=ws://host.docker.internal:8080/agent
+else
+  backend=qemu
+  guest() { ssh -i "$KEY" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 ops@127.0.0.1 "$@"; }
+  server=ws://10.0.2.2:8080/agent
+  guest true 2>/dev/null || { echo "vm: the guest is not reachable; start it with vm/up" >&2; exit 1; }
+fi
+# The agent's command line, as a pattern that doesn't match the shell running pkill.
+AGENT_RE='python3 -m oos_agen[t]'
 
 case "${1:-}" in
-  logs) exec guest -t sudo journalctl -u oos-agent -f -n 50 ;;
+  logs)
+    if [ "$backend" = docker ]; then
+      tty=(-i); [ -t 1 ] && tty=(-it)
+      exec docker exec "${tty[@]}" "$CONTAINER" tail -n 50 -F /var/log/oos-agent.log
+    fi
+    guest -t sudo journalctl -u oos-agent -f -n 50
+    exit ;;
   stop)
-    guest sudo systemctl disable --now oos-agent 2>/dev/null || true
+    if [ "$backend" = docker ]; then
+      guest "rm -f /etc/oos/agent.enabled; pkill -TERM -f '$AGENT_RE'" || true
+    else
+      guest sudo systemctl disable --now oos-agent 2>/dev/null || true
+    fi
     compose start desktop >/dev/null && echo "vm: the browser desktop has the game again (the VM's agent is off and stays off)"
     exit 0 ;;
   "") ;;
@@ -32,15 +55,18 @@ esac
 [ -f "$ROOT/.mvp.env" ] || { echo "vm: no .mvp.env; start the game server first with tools/mvp up" >&2; exit 1; }
 token="$(sed -n 's/^OOS_AGENT_TOKEN=//p' "$ROOT/.mvp.env")"
 
-echo "vm: copying agent/ into the guest"
-tar -C "$ROOT" --exclude=__pycache__ -cf - agent | guest 'sudo rm -rf /opt/oos/agent && sudo mkdir -p /opt/oos && sudo tar -C /opt/oos -xf -'
+echo "vm: copying agent/ into the guest ($backend backend)"
+COPYFILE_DISABLE=1 tar -C "$ROOT" --exclude=__pycache__ -cf - agent |
+  guest 'sudo rm -rf /opt/oos/agent && sudo mkdir -p /opt/oos && sudo tar --warning=no-unknown-keyword -C /opt/oos -xf -'
 
 echo "vm: installing the agent as a service in the guest"
 printf '%s\n' \
   "PYTHONPATH=/opt/oos/agent" "PYTHONUNBUFFERED=1" "DISPLAY=:0" "XAUTHORITY=/home/demo/.Xauthority" \
-  "OOS_SERVER=ws://10.0.2.2:8080/agent" "OOS_AGENT_TOKEN=$token" "OOS_ALLOW_TEST_MODE=1" |
+  "OOS_SERVER=$server" "OOS_AGENT_TOKEN=$token" "OOS_ALLOW_TEST_MODE=1" |
   guest 'sudo mkdir -p /etc/oos && sudo install -m 600 /dev/stdin /etc/oos/agent.env'
-guest 'sudo install -m 644 /dev/stdin /etc/systemd/system/oos-agent.service' <<'UNIT'
+
+if [ "$backend" = qemu ]; then
+  guest 'sudo install -m 644 /dev/stdin /etc/systemd/system/oos-agent.service' <<'UNIT'
 [Unit]
 Description=Out of Sync agent (kernel input backend; the game's effects on this desktop)
 After=graphical.target
@@ -59,13 +85,24 @@ RestartSec=2
 [Install]
 WantedBy=graphical.target
 UNIT
+fi
 
 echo "vm: handing the game to the VM (stopping the browser desktop)"
 compose stop desktop >/dev/null
-guest 'sudo systemctl daemon-reload && sudo systemctl enable oos-agent >/dev/null 2>&1 && sudo systemctl restart oos-agent'
-sleep 4
-guest sudo journalctl -u oos-agent -n 12 --no-pager -o cat
+if [ "$backend" = qemu ]; then
+  guest 'sudo systemctl daemon-reload && sudo systemctl enable oos-agent >/dev/null 2>&1 && sudo systemctl restart oos-agent'
+  sleep 4
+  guest sudo journalctl -u oos-agent -n 12 --no-pager -o cat
+  where="the VM window"
+else
+  # The container's supervisor (vm/docker/oos-vm-init) runs the agent while agent.enabled exists,
+  # and starts it again, with the new code, within 2 s of this stopping it.
+  guest "touch /etc/oos/agent.enabled; pkill -TERM -f '$AGENT_RE'; true"
+  sleep 5
+  guest 'tail -n 12 /var/log/oos-agent.log'
+  where="the VM's desktop in the browser (vm/up prints its address)"
+fi
 echo
 echo "vm: the VM has the game, and keeps it across VM restarts until vm/agent stop."
-echo "    Buy a troll on the phone page and watch the VM window."
+echo "    Buy a troll on the phone page and watch $where."
 echo "    Logs: vm/agent logs     Back to the browser desktop: vm/agent stop"

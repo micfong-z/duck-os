@@ -16,7 +16,7 @@ Team rules and the agent message board are in [AGENTS.md](AGENTS.md).
 There are two ways to run it:
 
 - **The demo (Docker):** the whole game on one laptop, with the desktop in a container.
-- **The VM:** the real Debian desktop the volunteer will use on stage. It's still being wired up.
+- **The VM:** the real Debian desktop the volunteer will use on stage. Linux runs it in QEMU, Macs in Docker, with the same commands. [docs/VM.md](docs/VM.md) has the details.
 
 ### The demo (needs only Docker)
 
@@ -69,15 +69,24 @@ tools/mvp test e2e_round.py    # one file
 
 The tests check what really reaches the desktop: which key arrived, and where the pointer landed.
 
-### The VM (Linux host with KVM)
+### The VM (Linux or Mac)
 
 ```sh
-vm/up            # boot the Debian 13 guest in a window
+vm/up            # boot the Debian 13 guest
 vm/up --ssh      # open a shell in it (as ops, with sudo)
 vm/up --fresh    # throw it away and reinstall from the clean image
+vm/up --stop     # switch it off (Mac; on Linux, close the window)
+vm/up --check    # Mac: check it end to end (after vm/agent)
 ```
 
-The first run downloads Debian 13 (about 400 MB), then the guest installs its desktop. That takes about 10 minutes, and the window shows a text console and an `oos login:` prompt meanwhile. Don't log in: leave the window open, and the guest reboots by itself into the XFCE desktop as the volunteer (`demo`, password `demo`). Later starts take seconds.
+`vm/up` runs the same guest, built from `vm/user-data`, in one of two ways:
+
+- **Linux with KVM:** a QEMU virtual machine in a window. Details below.
+- **macOS:** a Docker container, because Docker Desktop has no KVM. You see the desktop in your browser: `vm/up` prints the address and opens it. The first run builds the image in a few minutes, and later starts take seconds. It refuses to run on Linux, where Docker shares your kernel and the VM's virtual keyboard would type into your real desktop.
+
+[docs/VM.md](docs/VM.md) has the full notes for both: how to use it, how the Docker backend works, its safety rules, how it differs from the QEMU guest, and troubleshooting.
+
+On Linux, the first run downloads Debian 13 (about 400 MB), then the guest installs its desktop. That takes about 10 minutes, and the window shows a text console and an `oos login:` prompt meanwhile. Don't log in: leave the window open, and the guest reboots by itself into the XFCE desktop as the volunteer (`demo`, password `demo`). Later starts take seconds.
 
 If QEMU isn't installed on the host, `vm/up` runs it inside Docker, so no `sudo` is needed. To install it on the host instead, run `sudo apt install qemu-system-x86 qemu-utils xorriso`.
 
@@ -93,7 +102,7 @@ vm/agent logs    # follow the agent's log in the VM
 vm/agent stop    # give the game back to the Docker desktop
 ```
 
-The server takes one desktop at a time, so `vm/agent` stops the Docker desktop while the VM plays. Whichever desktop holds the game is the one the trolls land on.
+The server takes one desktop at a time, so `vm/agent` stops the Docker desktop while the VM plays. Whichever desktop holds the game is the one the trolls land on. These commands work the same with either way of running the VM.
 
 In the VM the agent grabs the real keyboard and mouse at the kernel level and passes everything through the trolls. The panic keys (both Shift keys + Esc) work there too, and if the agent ever stops, the keyboard and mouse go straight back to normal.
 

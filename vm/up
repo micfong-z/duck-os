@@ -1,16 +1,27 @@
 #!/usr/bin/env bash
-# Boot the Out of Sync guest on a Linux host with KVM: a Debian 13 desktop in a QEMU window.
+# Boot the Out of Sync guest: the Debian 13 desktop the volunteer uses, defined by vm/user-data.
 #
-#   vm/up            boot it (first run: download, create the disk, provision; about 10 min)
-#   vm/up --fresh    throw the guest's disk away and provision again from the clean image
+#   vm/up            boot it (the first run downloads or builds and provisions it, once)
+#   vm/up --fresh    throw the guest away and start again from the clean image
 #   vm/up --ssh      open a shell in the running guest as ops (passwordless sudo)
+#   vm/up --stop     switch it off (Docker backend; for QEMU, close its window)
 #
-# Needs KVM and either QEMU on the host (sudo apt install qemu-system-x86 qemu-utils xorriso)
+# Two backends run the same guest with the same commands (docs/VM.md):
+#   QEMU    Linux with KVM: the guest in a QEMU window. That is the rest of this file.
+#   Docker  macOS, where Docker Desktop has no KVM: the guest as a container (vm/docker/up).
+# vm/up picks QEMU on Linux and Docker everywhere else; OOS_VM_BACKEND=qemu|docker overrides that.
+#
+# QEMU needs KVM and either QEMU on the host (sudo apt install qemu-system-x86 qemu-utils xorriso)
 # or Docker: without a host QEMU it runs itself inside vm/qemu.Dockerfile, no root needed.
 # Everything it makes lives in vm/images/, which git ignores. The base image is never written:
 # the guest's disk is a copy-on-write layer over it, so --fresh is instant.
 set -euo pipefail
 cd "$(dirname "$0")"
+case "${OOS_VM_BACKEND:-$([ "$(uname -s)" = Linux ] && echo qemu || echo docker)}" in
+  docker) exec ./docker/up "$@" ;;
+  qemu) ;;
+  *) echo "vm: OOS_VM_BACKEND must be qemu or docker" >&2; exit 1 ;;
+esac
 IMG=images
 BASE_URL=https://cloud.debian.org/images/cloud/trixie/latest
 BASE=$IMG/debian-13-generic-amd64.qcow2
@@ -25,6 +36,7 @@ ssh_guest() { ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKn
 case "${1:-}" in
   --ssh) shift; exec ssh -t -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR ops@127.0.0.1 "$@" ;;
   --fresh) rm -f "$DISK" "$SEED" "$IMG/provisioned" ;;
+  --stop) echo "vm: close the QEMU window to switch the guest off"; exit 0 ;;
   "") ;;
   *) sed -n '2,8p' "$0"; exit 1 ;;
 esac

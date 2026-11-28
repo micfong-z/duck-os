@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""The VM container's keyboard and mouse: a virtual USB keyboard and tablet, fed from VNC.
+
+QEMU gives its guest a USB keyboard and a USB tablet, and the agent grabs them at the kernel
+level (agent/oos_agent/evdevpipe.py). In the container this plays QEMU's part. It sits between
+the browser (noVNC, through websockify) and the VNC server that shows the screen. The picture
+passes through untouched. Every key and pointer message becomes an event on one of two
+/dev/uinput devices, "oos-vm-keyboard" and "oos-vm-tablet", and none of it goes to the VNC server
+as input. So input reaches the desktop the way it does in the VM: kernel device, then the
+agent's grab and its trolls, then the agent's own devices, then Xorg. With no agent running, Xorg
+reads these two devices directly, as the VM's Xorg reads the USB ones.
+
+The devices are made once, when this starts, before the agent (which looks for devices only
+when it starts). Keys arrive as X keysyms and are turned back into keycodes for a US layout.
+
+It also removes the cursor pseudo-encodings from the viewer's SetEncodings, so the VNC server
+draws the pointer into the picture. Otherwise the browser would draw its own cursor at the real
+hand position, and pointer trolls (lag, mirror, drunk) would be invisible.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import collections
+import logging
+import os
+import struct
+
+from evdev import AbsInfo, UInput
+from evdev import ecodes as E
+
+log = logging.getLogger("oos.vnc-hw")
+ABS_MAX = 32767
+PACE_S = 0.004                  # one key or button event per 4 ms: a USB keyboard polled at 250 Hz
+# Cursor, XCursor, cursor-with-alpha, VMware cursor and position, QEMU extended key events,
+# QEMU audio: as in agent/oos_agent/rfbproxy.py.
+STRIP_ENCODINGS = {-239, -240, -314, 0x574D5664, 0x574D5666, -258, -259}
+
+
+def keymap() -> tuple:
+    """X keysym -> Linux keycode for a US layout, and which keysyms need Shift (True) or no
+    Shift (False) on that key. Keysyms in neither set don't care (Enter, arrows, Space...)."""
+    m, shift = {}, {}
+    for c in "abcdefghijklmnopqrstuvwxyz":
+        m[ord(c)] = m[ord(c.upper())] = getattr(E, f"KEY_{c.upper()}")
+        shift[ord(c)], shift[ord(c.upper())] = False, True
+    pairs = list(zip("1234567890", "!@#$%^&*()", (getattr(E, f"KEY_{d}") for d in "1234567890")))
+    pairs += [("-", "_", E.KEY_MINUS), ("=", "+", E.KEY_EQUAL), ("[", "{", E.KEY_LEFTBRACE),
+              ("]", "}", E.KEY_RIGHTBRACE), (";", ":", E.KEY_SEMICOLON), ("'", '"', E.KEY_APOSTROPHE),
+              ("`", "~", E.KEY_GRAVE), ("\\", "|", E.KEY_BACKSLASH), (",", "<", E.KEY_COMMA),
+              (".", ">", E.KEY_DOT), ("/", "?", E.KEY_SLASH)]
+    for plain, shifted, key in pairs:
+        m[ord(plain)] = m[ord(shifted)] = key
+        shift[ord(plain)], shift[ord(shifted)] = False, True
+    m[0x20] = E.KEY_SPACE
+    m[0xA3] = E.KEY_3                                # sterling: Shift+3 on a UK keyboard
+    m[0xA7] = m[0xB1] = E.KEY_GRAVE                  # section and plusminus: the Mac ISO key by 1
+    m.update({
+        0xFF08: E.KEY_BACKSPACE, 0xFF09: E.KEY_TAB, 0xFE20: E.KEY_TAB, 0xFF0D: E.KEY_ENTER,
+        0xFF1B: E.KEY_ESC, 0xFFFF: E.KEY_DELETE, 0xFF63: E.KEY_INSERT,
+        0xFF50: E.KEY_HOME, 0xFF57: E.KEY_END, 0xFF55: E.KEY_PAGEUP, 0xFF56: E.KEY_PAGEDOWN,
+        0xFF51: E.KEY_LEFT, 0xFF52: E.KEY_UP, 0xFF53: E.KEY_RIGHT, 0xFF54: E.KEY_DOWN,
+        0xFFE1: E.KEY_LEFTSHIFT, 0xFFE2: E.KEY_RIGHTSHIFT, 0xFFE3: E.KEY_LEFTCTRL, 0xFFE4: E.KEY_RIGHTCTRL,
+        0xFFE9: E.KEY_LEFTALT, 0xFFEA: E.KEY_RIGHTALT, 0xFE03: E.KEY_RIGHTALT,
+        0xFFE7: E.KEY_LEFTMETA, 0xFFE8: E.KEY_RIGHTMETA, 0xFFEB: E.KEY_LEFTMETA, 0xFFEC: E.KEY_RIGHTMETA,
+        0xFFE5: E.KEY_CAPSLOCK, 0xFF7F: E.KEY_NUMLOCK, 0xFF14: E.KEY_SCROLLLOCK, 0xFF13: E.KEY_PAUSE,
+        0xFF61: E.KEY_SYSRQ, 0xFF67: E.KEY_COMPOSE,
+        0xFF8D: E.KEY_KPENTER, 0xFFAA: E.KEY_KPASTERISK, 0xFFAB: E.KEY_KPPLUS, 0xFFAD: E.KEY_KPMINUS,
+        0xFFAE: E.KEY_KPDOT, 0xFFAF: E.KEY_KPSLASH, 0xFFBD: E.KEY_KPEQUAL,
+    })
+    for i in range(10):
+        m[0xFFB0 + i] = getattr(E, f"KEY_KP{i}")
+    for i in range(12):
+        m[0xFFBE + i] = getattr(E, f"KEY_F{i + 1}")
+    return m, shift
+
+
+class Hardware:
+    """The two devices, shared by every viewer connection."""
+
+    BUTTONS = ((1, E.BTN_LEFT), (2, E.BTN_MIDDLE), (4, E.BTN_RIGHT))
+    WHEEL = ((8, E.REL_WHEEL, 1), (16, E.REL_WHEEL, -1), (32, E.REL_HWHEEL, -1), (64, E.REL_HWHEEL, 1))
+
+    def __init__(self, width: int, height: int):
+        self.width, self.height = width, height
+        self.keys, self.shift = keymap()
+        self.unknown = set()
+        self.held = set()                            # keycodes the viewer holds down right now
+        self.caps = False                            # Caps Lock, as the viewer's presses have set it
+        self.mask = 0
+        self.queue = collections.deque()             # events waiting for pump() to write them
+        self.wake = asyncio.Event()
+        # Shaped like QEMU's usb-kbd and usb-tablet, which is what the agent grabs in the VM.
+        self.kbd = UInput({E.EV_KEY: list(range(1, 249))}, name="oos-vm-keyboard",
+                          bustype=E.BUS_USB, vendor=0x0627, product=0x0001)
+        self.tablet = UInput({
+            E.EV_KEY: [btn for _, btn in self.BUTTONS],
+            E.EV_ABS: [(E.ABS_X, AbsInfo(0, 0, ABS_MAX, 0, 0, 0)), (E.ABS_Y, AbsInfo(0, 0, ABS_MAX, 0, 0, 0))],
+            E.EV_REL: [E.REL_WHEEL, E.REL_HWHEEL],
+        }, name="oos-vm-tablet", bustype=E.BUS_USB, vendor=0x0627, product=0x0001)
+        log.info("made %s and %s", self.kbd.device.path, self.tablet.device.path)
+
+    def key(self, down: bool, keysym: int) -> None:
+        code = self.keys.get(keysym)
+        if code is None:
+            if keysym not in self.unknown:
+                self.unknown.add(keysym)
+                log.info("no key for keysym 0x%x on a US layout: ignored", keysym)
+            return
+        if not down:
+            self.held.discard(code)
+            self._put("key", code, 0)
+            return
+        if code == E.KEY_CAPSLOCK:
+            self.caps = not self.caps
+        # The viewer sends what the key means ("(", "A"), not which keys are down, and some
+        # viewers send "(" with no Shift press at all. So, as QEMU's VNC server does, press Left
+        # Shift around the key when its keysym needs Shift, or lift a held Shift when it needs
+        # none. Never Right Shift, so this can't make the both-Shifts panic chord by itself.
+        need = self.shift.get(keysym)
+        if need is not None and self.caps and (0x41 <= keysym <= 0x5A or 0x61 <= keysym <= 0x7A):
+            need = not need                          # Caps Lock flips the letters
+        shifts = [c for c in (E.KEY_LEFTSHIFT, E.KEY_RIGHTSHIFT) if c in self.held]
+        add = need is True and not shifts
+        lift = shifts if need is False else []
+        if add:
+            self._put("key", E.KEY_LEFTSHIFT, 1)
+        for c in lift:
+            self._put("key", c, 0)
+        self.held.add(code)
+        self._put("key", code, 1)
+        for c in lift:
+            self._put("key", c, 1)
+        if add:
+            self._put("key", E.KEY_LEFTSHIFT, 0)
+
+    def pointer(self, mask: int, x: int, y: int) -> None:
+        self._put("abs", round(min(x, self.width - 1) * ABS_MAX / max(1, self.width - 1)),
+                  round(min(y, self.height - 1) * ABS_MAX / max(1, self.height - 1)))
+        for bit, btn in self.BUTTONS:
+            if (mask ^ self.mask) & bit:
+                self._put("btn", btn, 1 if mask & bit else 0)
+        for bit, axis, step in self.WHEEL:           # one wheel step per press of the wheel "button"
+            if mask & bit and not self.mask & bit:
+                self._put("rel", axis, step)
+        self.mask = mask
+
+    def release_all(self) -> None:
+        """A viewer went away: let go of every key and button it was holding."""
+        for code in sorted(self.held):
+            self._put("key", code, 0)
+        self.held.clear()
+        for bit, btn in self.BUTTONS:
+            if self.mask & bit:
+                self._put("btn", btn, 0)
+        self.mask = 0
+
+    # A viewer can send a burst of messages at once (noVNC batches them, and pasted or scripted
+    # typing has no gaps). Written straight through, a burst overflows the kernel's small
+    # per-reader buffer (about 64 events) in the agent or Xorg, and keys go missing. Real
+    # hardware never bursts: QEMU's USB keyboard delivers one report per poll. So every event
+    # goes through one queue, in order, at most one key or button every PACE_S, and a pointer
+    # position that a newer one has already replaced is skipped.
+    def _put(self, kind: str, a: int, b: int) -> None:
+        self.queue.append((kind, a, b))
+        self.wake.set()
+
+    async def pump(self) -> None:
+        while True:
+            await self.wake.wait()
+            self.wake.clear()
+            while self.queue:
+                kind, a, b = self.queue.popleft()
+                if kind == "abs":
+                    if self.queue and self.queue[0][0] == "abs":
+                        continue
+                    self.tablet.write(E.EV_ABS, E.ABS_X, a)
+                    self.tablet.write(E.EV_ABS, E.ABS_Y, b)
+                    self.tablet.syn()
+                elif kind == "rel":
+                    self.tablet.write(E.EV_REL, a, b)
+                    self.tablet.syn()
+                else:
+                    dev = self.kbd if kind == "key" else self.tablet
+                    dev.write(E.EV_KEY, a, b)
+                    dev.syn()
+                    await asyncio.sleep(PACE_S)
+
+
+class Bridge:
+    def __init__(self, hw: Hardware, listen: int, upstream: int):
+        self.hw, self.listen, self.upstream = hw, listen, upstream
+
+    async def serve(self) -> None:
+        server = await asyncio.start_server(self._handle, "127.0.0.1", self.listen)
+        log.info("viewer port :%d -> VNC server :%d (input -> uinput)", self.listen, self.upstream)
+        pump = asyncio.create_task(self.hw.pump())
+        try:
+            async with server:
+                await server.serve_forever()
+        finally:
+            pump.cancel()
+
+    async def _handle(self, creader, cwriter) -> None:
+        try:
+            ureader, uwriter = await asyncio.open_connection("127.0.0.1", self.upstream)
+        except OSError as exc:
+            log.warning("VNC server not reachable: %s", exc)
+            cwriter.close()
+            return
+        tasks = [asyncio.create_task(self._raw(ureader, cwriter)),
+                 asyncio.create_task(self._client_to_server(creader, uwriter))]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            for writer in (cwriter, uwriter):
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+            self.hw.release_all()
+
+    @staticmethod
+    async def _raw(reader, writer) -> None:
+        try:
+            while data := await reader.read(65536):
+                writer.write(data)
+                await writer.drain()
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+
+    async def _client_to_server(self, r, w) -> None:
+        rd = r.readexactly
+        try:
+            version = await rd(12)                      # b"RFB 003.008\n"
+            w.write(version)
+            if int(version[8:11]) >= 7:
+                w.write(await rd(1))                    # security type (None)
+            w.write(await rd(1))                        # ClientInit
+            while True:
+                t = (await rd(1))[0]
+                if t == 4:                              # KeyEvent: to the keyboard, never upstream
+                    down, keysym = struct.unpack(">BxxI", await rd(7))
+                    self.hw.key(bool(down), keysym)
+                    continue
+                if t == 5:                              # PointerEvent: to the tablet, never upstream
+                    mask, x, y = struct.unpack(">BHH", await rd(5))
+                    self.hw.pointer(mask, x, y)
+                    continue
+                if t == 2:                              # SetEncodings
+                    (count,) = struct.unpack(">xH", await rd(3))
+                    encodings = struct.unpack(f">{count}i", await rd(4 * count))
+                    kept = [e for e in encodings if e not in STRIP_ENCODINGS]
+                    w.write(struct.pack(">BxH", 2, len(kept)) + struct.pack(f">{len(kept)}i", *kept))
+                elif t == 0:                            # SetPixelFormat
+                    w.write(bytes([t]) + await rd(19))
+                elif t == 3:                            # FramebufferUpdateRequest
+                    w.write(bytes([t]) + await rd(9))
+                elif t == 6:                            # ClientCutText (negative length: extended clipboard)
+                    head = await rd(7)
+                    (length,) = struct.unpack(">xxxi", head)
+                    w.write(bytes([t]) + head + await rd(abs(length)))
+                elif t == 150:                          # EnableContinuousUpdates
+                    w.write(bytes([t]) + await rd(9))
+                elif t == 248:                          # ClientFence
+                    head = await rd(8)
+                    w.write(bytes([t]) + head + await rd(head[7]))
+                elif t == 251:                          # SetDesktopSize
+                    head = await rd(7)
+                    w.write(bytes([t]) + head + await rd(16 * head[5]))
+                elif t == 250:                          # xvp
+                    w.write(bytes([t]) + await rd(3))
+                else:
+                    # Unknown message: stop rather than desynchronise the stream. The viewer
+                    # reconnects; the VNC server ignores input anyway (oos-vm-init switches it off).
+                    log.warning("unknown RFB client message %d: closing this viewer", t)
+                    return
+                await w.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="oos-vnc-hw")
+    parser.add_argument("--listen", type=int, default=5901, help="viewer side (websockify connects here)")
+    parser.add_argument("--upstream", type=int, default=5900, help="the VNC server showing the screen")
+    parser.add_argument("--geometry", default=os.environ.get("OOS_GEOMETRY", "1280x720"))
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    width, height = (int(v) for v in args.geometry.split("x"))
+    asyncio.run(Bridge(Hardware(width, height), args.listen, args.upstream).serve())
+
+
+if __name__ == "__main__":
+    main()

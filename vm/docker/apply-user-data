@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Make this image the guest that vm/user-data describes, as cloud-init does on the QEMU guest's
+first boot: its packages, users, files and runcmd. Runs once, at image build.
+
+Left out, because a container has no use for them: the SSH key (vm/up --ssh uses docker exec),
+openssh-server, the QEMU guest agent, lightdm (oos-vm-init starts Xorg and the session itself),
+systemctl commands (no systemd in the container), and the final reboot.
+"""
+import os
+import subprocess
+import sys
+
+import yaml
+
+SKIP_PACKAGES = {"openssh-server", "qemu-guest-agent", "lightdm"}
+
+
+def run(*cmd, check=True, **kw):
+    print("+", " ".join(cmd), flush=True)
+    return subprocess.run(cmd, check=check, **kw)
+
+
+def main(path):
+    with open(path) as f:
+        cfg = yaml.safe_load(f)
+
+    packages = [p for p in cfg.get("packages") or [] if isinstance(p, str) and p not in SKIP_PACKAGES]
+    run("apt-get", "update")
+    run("apt-get", "install", "-y", *packages)
+
+    if cfg.get("timezone"):
+        if os.path.lexists("/etc/localtime"):
+            os.remove("/etc/localtime")
+        os.symlink(f"/usr/share/zoneinfo/{cfg['timezone']}", "/etc/localtime")
+        with open("/etc/timezone", "w") as f:
+            f.write(cfg["timezone"] + "\n")
+
+    for user in cfg.get("users") or []:
+        if not isinstance(user, dict):
+            continue
+        name = user["name"]
+        cmd = ["useradd", "-m", "-s", user.get("shell", "/bin/bash")]
+        if user.get("gecos"):
+            cmd += ["-c", user["gecos"]]
+        groups = user.get("groups")
+        if groups:
+            cmd += ["-G", ",".join(groups) if isinstance(groups, list) else str(groups)]
+        run(*cmd, name)
+        if user.get("plain_text_passwd"):
+            run("chpasswd", input=f"{name}:{user['plain_text_passwd']}\n".encode())
+        if user.get("lock_passwd", True):
+            run("passwd", "-l", name)
+        if user.get("sudo"):
+            rule = f"/etc/sudoers.d/90-oos-{name}"
+            with open(rule, "w") as f:
+                f.write(f"{name} {user['sudo']}\n")
+            os.chmod(rule, 0o440)
+
+    for item in cfg.get("write_files") or []:
+        target = item["path"]
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w") as f:
+            f.write(item.get("content", ""))
+        os.chmod(target, int(str(item.get("permissions", "0644")), 8))
+
+    for cmd in cfg.get("runcmd") or []:
+        argv = [str(a) for a in cmd] if isinstance(cmd, list) else ["sh", "-c", str(cmd)]
+        if argv[0] == "systemctl":
+            print("skip (no systemd here):", " ".join(argv), flush=True)
+            continue
+        if run(*argv, check=False).returncode != 0:
+            print("warning: that runcmd failed in the container; carrying on", flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

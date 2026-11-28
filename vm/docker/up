@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# vm/up's Docker backend: the VM's desktop as a container, for machines without KVM (Macs).
+# Use it through vm/up, which picks it on macOS. docs/VM.md explains what it is and how to use it.
+#
+#   vm/up            build the image if needed, start the VM, print its addresses
+#   vm/up --fresh    throw this VM away and start a clean one (vm/agent again afterwards)
+#   vm/up --ssh      a shell in the VM as ops (passwordless sudo); vm/up --ssh <cmd> runs one command
+#   vm/up --stop     switch it off; vm/up starts it again as it was
+#   vm/up --check    check it end to end (after vm/agent): keys, pointer, every troll, panic keys
+set -euo pipefail
+cd "$(dirname "$0")"
+ROOT="$(cd ../.. && pwd)"
+NAME=oos-vm-docker
+IMAGE=oos-vm-docker:dev
+PORT="${OOS_VM_PORT:-6081}"
+die() { echo "vm: $*" >&2; exit 1; }
+
+docker info >/dev/null 2>&1 || die "Docker isn't running: start Docker Desktop, then rerun vm/up"
+
+# Safety. The VM's keyboard, tablet and the agent's devices are made through /dev/uinput, and input
+# devices belong to the kernel, not to the container. Where Docker shares this machine's kernel
+# (Docker Engine on Linux) they would type and click on this machine's own desktop. So run only
+# where Docker has a kernel of its own: macOS, or Docker Desktop on any system. Linux with KVM uses
+# the QEMU guest instead (vm/up there).
+case "$(uname -s)" in
+  Darwin) ;;
+  *) case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null)" in
+       *"Docker Desktop"*) ;;
+       *) die "refusing: this Docker shares this machine's kernel, so the VM's virtual keyboard and mouse would act on your real desktop. On Linux use the QEMU guest: vm/up (needs KVM)" ;;
+     esac ;;
+esac
+
+case "${1:-}" in
+  --ssh)
+    shift
+    tty=(-i); [ -t 0 ] && tty=(-it)
+    if [ $# -gt 0 ]; then exec docker exec "${tty[@]}" -u ops -w /home/ops "$NAME" bash -lc "$*"; fi
+    exec docker exec "${tty[@]}" -u ops -w /home/ops "$NAME" bash -l ;;
+  --stop)
+    docker stop -t 15 "$NAME" >/dev/null 2>&1 && echo "vm: switched off (vm/up starts it again, as it was)" ||
+      echo "vm: it wasn't running"
+    exit 0 ;;
+  --fresh) docker rm -f "$NAME" >/dev/null 2>&1 && echo "vm: threw the old VM away" || true ;;
+  --check)
+    [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ] || die "the VM isn't running: vm/up, then vm/agent"
+    [ -f "$ROOT/.mvp.env" ] || die "no .mvp.env: start the game server with tools/mvp up"
+    op="$(sed -n 's/^OOS_OPERATOR_TOKEN=//p' "$ROOT/.mvp.env")"
+    COPYFILE_DISABLE=1 tar -C "$ROOT" --exclude=__pycache__ -cf - tests vm/docker/check.py |
+      docker exec -i "$NAME" sh -c 'rm -rf /opt/oos/tests /opt/oos/vm && mkdir -p /opt/oos && tar --warning=no-unknown-keyword -C /opt/oos -xf -'
+    exec docker exec -e OOS_OPERATOR_TOKEN="$op" -e OOS_TEST_SERVER=http://host.docker.internal:8080 \
+      "$NAME" python3 /opt/oos/vm/docker/check.py ;;
+  "") ;;
+  *) sed -n '2,8p' ../up; exit 1 ;;
+esac
+
+ENV_FILE="$ROOT/.mvp.env"
+[ -f "$ENV_FILE" ] || die "start the game server first with tools/mvp up: the desktop's token lives in .mvp.env"
+env_get() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -1; }
+token="$(env_get OOS_DESKTOP_TOKEN)"
+[ -n "$token" ] || die "no OOS_DESKTOP_TOKEN in .mvp.env: run tools/mvp up once"
+bind="$(env_get OOS_BIND)"; bind="${bind:-127.0.0.1}"
+public="$(env_get OOS_PUBLIC_URL)"; public="${public:-http://localhost:8080}"
+
+# The image: vm/docker/ plus the guest's definition (vm/user-data) and the viewer page.
+ctx="$(mktemp -d)"
+trap 'rm -rf "$ctx"' EXIT
+cp Dockerfile apply-user-data oos-vm-init oos-vnc-hw xorg.conf ../user-data "$ctx/"
+cp "$ROOT/web/desktop.html" "$ctx/"
+# A hash of what goes into the image, kept as a label on the image and on the VM made from it.
+# (Image IDs can't be compared: Docker Desktop's builder makes a new one on every build.)
+sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+hash="$(cat "$ctx"/* | sum | cut -c1-16)"
+built="$(docker image inspect -f '{{index .Config.Labels "oos.context"}}' "$IMAGE" 2>/dev/null || true)"
+if [ -z "$built" ]; then
+  echo "vm: building the VM image (first time only: a few minutes, then it's cached)"
+  docker build --label "oos.context=$hash" -t "$IMAGE" "$ctx" || die "the image build failed"
+elif [ "$built" != "$hash" ]; then
+  echo "vm: vm/user-data or vm/docker/ changed: rebuilding the VM image"
+  docker build -q --label "oos.context=$hash" -t "$IMAGE" "$ctx" >/dev/null || die "the image build failed: docker build -t $IMAGE shows why"
+fi
+
+state="$(docker inspect -f '{{.State.Status}}' "$NAME" 2>/dev/null || true)"
+started=""
+if [ -z "$state" ]; then
+  echo "vm: making the VM (Debian 13 from vm/user-data; the agent's kernel input path, as in QEMU)"
+  # Not --privileged. CAP_SYS_ADMIN mounts devtmpfs, so devices made later get nodes; CAP_NET_ADMIN
+  # lets udev tell Xorg about them; the cgroup rules allow input devices (13:*) and /dev/uinput only.
+  docker run -d --name "$NAME" --hostname oos --init \
+    --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined \
+    --device /dev/uinput --device-cgroup-rule 'c 13:* rmw' \
+    --shm-size 512m -p "$bind:$PORT:6080" \
+    --add-host host.docker.internal:host-gateway --label "oos.context=$hash" \
+    "$IMAGE" >/dev/null
+  started=1
+elif [ "$state" != running ]; then
+  docker start "$NAME" >/dev/null
+  started=1
+fi
+if [ "$(docker inspect -f '{{index .Config.Labels "oos.context"}}' "$NAME")" != "$hash" ]; then
+  echo "vm: note: vm/user-data or vm/docker/ changed since this VM was made. vm/up --fresh applies it (then vm/agent)."
+fi
+published="$(docker port "$NAME" 6080/tcp 2>/dev/null | head -1)"
+case "$published" in
+  "$bind:"*) ;;
+  *) echo "vm: note: this VM listens on $published, but .mvp.env now asks for $bind. vm/up --fresh applies it." ;;
+esac
+PORT="${published##*:}"                      # the port this VM really has, whatever OOS_VM_PORT says now
+
+# Only someone with the desktop token gets in (as for the browser desktop). websockify rereads it.
+printf '%s: 127.0.0.1:5901\n' "$token" | docker exec -i "$NAME" sh -c 'umask 077; cat > /etc/oos/vnc-tokens'
+
+i=0
+until docker exec "$NAME" pgrep -x xfwm4 >/dev/null 2>&1; do
+  i=$((i + 1)); [ "$i" -gt 60 ] && { docker logs --tail 30 "$NAME"; die "the desktop did not come up (logs above)"; }
+  sleep 1
+done
+
+host="${public#http://}"; host="${host%%:*}"
+desktop="http://$host:$PORT/oos.html?token=$token"
+desktop_q="$(printf '%s' "$desktop" | sed 's/?/%3F/; s/=/%3D/')"
+agent_on="off"
+docker exec "$NAME" test -f /etc/oos/agent.enabled 2>/dev/null && agent_on="on (it holds the game while the game server runs)"
+cat <<EOF
+
+  The VM is up (Docker backend). Open the desktop in a browser and click into it:
+
+  Desktop only      $desktop
+  Stage             $public/board?desktop=$desktop_q
+
+  The agent in the VM: $agent_on
+  vm/agent          give it the game (copies agent/ in; stops the browser desktop)
+  vm/agent stop     give the game back to the browser desktop
+  vm/up --stop      switch the VM off          vm/up --fresh   start again from a clean VM
+
+EOF
+if [ -n "$started" ] && [ "$(uname -s)" = Darwin ] && [ -z "${OOS_VM_NO_OPEN:-}" ]; then
+  open "$desktop" 2>/dev/null || true
+fi
