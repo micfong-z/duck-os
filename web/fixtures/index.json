@@ -1,0 +1,87 @@
+[
+ {
+  "name": "idle",
+  "title": "Idle, room open",
+  "notes": "Nothing running, 50 credits, every effect affordable or not by tier."
+ },
+ {
+  "name": "empty",
+  "title": "Fresh room",
+  "notes": "No phones yet, empty feed. The board's join screen matters most here."
+ },
+ {
+  "name": "busy",
+  "title": "Three of three running",
+  "notes": "The cap is reached: every buy button is blocked until a slot frees."
+ },
+ {
+  "name": "cooldown",
+  "title": "Cooling down",
+  "notes": "Four effects on cooldown with different times left; one running."
+ },
+ {
+  "name": "broke",
+  "title": "Phone with 12 credits",
+  "notes": "Cannot afford anything (cheapest is 20); credits refill at 1 a second. A refused tap was just answered."
+ },
+ {
+  "name": "rich",
+  "title": "Wallet full",
+  "notes": "100 credits, the cap: everything affordable."
+ },
+ {
+  "name": "held",
+  "title": "STOP ALL is holding",
+  "notes": "Everything stopped and nothing can start until the operator resumes."
+ },
+ {
+  "name": "paused",
+  "title": "Audience paused",
+  "notes": "The operator has paused purchases; running effects finish on their own."
+ },
+ {
+  "name": "offline",
+  "title": "Desktop offline",
+  "notes": "The agent in the desktop is not connected: nothing can be bought."
+ },
+ {
+  "name": "test_mode",
+  "title": "Test mode (rehearsal)",
+  "notes": "Temporary: free, effects stay on until stopped. Must be unmistakable so nobody demos in it."
+ },
+ {
+  "name": "round",
+  "title": "Round in progress",
+  "notes": "Trolls stay on until resynced; next troll in 12 s; the volunteer can press F9."
+ },
+ {
+  "name": "challenge_running",
+  "title": "Resync challenge running",
+  "notes": "8 beats at 100 bpm, needs 6. Beat 0 in 1.2 s. Beat visuals off-guest are decorative (network lag)."
+ },
+ {
+  "name": "challenge_mid",
+  "title": "Challenge, halfway",
+  "notes": "Same challenge 3.6 s later: beat 4 of 8 is due. For animation and beat-ring stills."
+ },
+ {
+  "name": "challenge_passed",
+  "title": "Challenge passed",
+  "notes": "Score 7 of 8 needed 6: the target troll is gone. Next attempt in 18 s."
+ },
+ {
+  "name": "challenge_failed",
+  "title": "Challenge failed, penalty",
+  "notes": "Score 3, needed 6, off by 183 ms on average: penalty troll 'rm -rf /' fired."
+ },
+ {
+  "name": "challenge_lost",
+  "title": "Challenge lost",
+  "notes": "The agent never reported a result (for example it restarted). Rare."
+ },
+ {
+  "name": "crowded",
+  "title": "Full house, long text",
+  "notes": "287 phones, the longest names and feed lines, cooldowns and a full cap at once."
+ }
+]
