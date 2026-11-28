@@ -24,6 +24,7 @@ from typing import Dict, List, Optional
 
 from ..core import Effect
 from ..overlay import Layer, Overlay
+from ..session import demote, desktop_user, session_env
 from . import screens
 from .display import OVERLAY
 
@@ -32,22 +33,6 @@ log = logging.getLogger("oos.terminal")
 SHELLS = {"bash", "sh", "dash", "zsh", "fish"}
 
 
-def desktop_user() -> Optional[pwd.struct_passwd]:
-    """Whose terminals to draw on: the agent's own user, or, when the agent runs as root (the VM,
-    where it must grab input devices), the desktop user, taken from who owns XAUTHORITY. None when
-    root cannot tell: then root's own terminals are never touched."""
-    uid = os.getuid()
-    if uid == 0:
-        try:
-            uid = os.stat(os.environ["XAUTHORITY"]).st_uid
-        except (KeyError, OSError):
-            return None
-        if uid == 0:
-            return None
-    try:
-        return pwd.getpwuid(uid)
-    except KeyError:
-        return None
 ENTER_ALT = b"\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l"     # alternate screen, home, clear, hide cursor
 LEAVE_ALT = b"\x1b[?25h\x1b[?1049l"                 # show cursor, back to the user's own screen
 
@@ -177,25 +162,6 @@ class FreshTerminal:
                      f"--working-directory={user.pw_dir}",
                      "-x", "sh", "-c", f"stty -echo -icanon 2>/dev/null; exec sleep {self.HOLD}"]
 
-    def _env(self) -> Dict[str, str]:
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.user.pw_dir,
-               "USER": self.user.pw_name, "LOGNAME": self.user.pw_name, "SHELL": self.user.pw_shell}
-        for key in ("DISPLAY", "XAUTHORITY", "LANG", "DBUS_SESSION_BUS_ADDRESS"):
-            if os.environ.get(key):
-                env[key] = os.environ[key]
-        runtime = f"/run/user/{self.user.pw_uid}"
-        if os.path.isdir(runtime):
-            env["XDG_RUNTIME_DIR"] = runtime
-            env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime}/bus")
-        return env
-
-    def _demote(self) -> None:
-        """In the child, when the agent is root (the VM): become the desktop user first."""
-        if os.getuid() == 0:
-            os.setgid(self.user.pw_gid)
-            os.initgroups(self.user.pw_name, self.user.pw_gid)
-            os.setuid(self.user.pw_uid)
-
     def _find_tty(self) -> str:
         """The placeholder is the terminal's child: read its controlling tty from its stat line."""
         for pid in filter(str.isdigit, os.listdir("/proc")):
@@ -218,8 +184,8 @@ class FreshTerminal:
     async def open(self, timeout: float = 6.0) -> bool:
         if not shutil.which("xfce4-terminal"):
             return False
-        self.proc = subprocess.Popen(self.argv, env=self._env(), cwd=self.user.pw_dir,
-                                     preexec_fn=self._demote, start_new_session=True,
+        self.proc = subprocess.Popen(self.argv, env=session_env(self.user), cwd=self.user.pw_dir,
+                                     preexec_fn=lambda: demote(self.user), start_new_session=True,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
         end = time.monotonic() + timeout

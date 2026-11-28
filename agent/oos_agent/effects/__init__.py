@@ -7,6 +7,7 @@ price all follow from the class attributes."""
 from __future__ import annotations
 
 from ..inputpipe import InputState
+from .color import ColorSwap
 from .display import CursorLag, CursorMirror, ScreenFreeze, WindowDrift
 from .input import (BackspaceBetrayal, DrunkCursor, KeyLag, KeyShift, LayoutDrift, MouseLag,
                     MouseMirror, StaleClick)
@@ -23,4 +24,5 @@ def build(state: InputState, screen) -> list:
         *[WindowDrift(screen), ScreenFreeze(), CursorLag(), CursorMirror()],      # display.py
         *[AppStutter()],                                                          # system.py
         *[FakeRm(state)],                                                              # terminal.py
+        *[ColorSwap()],                                                           # color.py
     ]
