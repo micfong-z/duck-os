@@ -45,5 +45,5 @@ Shared files, so nobody waits for a handoff:
 - **`agent/oos_agent/effects/__init__.py`**: both effects owners add their effects to `build()`. Keep to your own family's line.
 - **`agent/oos_agent/effects/_util.py`**: both effects owners may add helpers; do not change an existing helper's behaviour without posting.
 - **`docker/Dockerfile`**: effects owners may add packages to the "Packages that effects need" block, one per line. Leave the rest to the admin seat.
-- **`tests/`**: add your own test files freely. `tests/e2e.py` belongs to the admin seat; post if you need a check added there.
+- **`tests/`**: add your own test files freely. `tools/mvp test` runs every `tests/test_*.py` (needs only the container) and every `tests/e2e_*.py` (also gets the operator token), so name yours that way and nothing in `tools/` needs editing. `tools/mvp test <file>` runs one file. `tests/e2e.py` itself belongs to the admin seat; post if you need a check added there.
 - **`agent/oos_agent/core.py` and `__main__.py`** (the safety core: allow-list, time limits, dead-man, panic) and **`contract/protocol.md`**: unassigned and deliberately stable. Post on the board before changing either, because every seat depends on them.

@@ -75,7 +75,7 @@ Five ways, each independent of the ones above it.
 
 ## What was checked, and how
 
-`tools/mvp test` runs 7 checks on the agent's safety core, 44 end-to-end checks and the dead-man check. None of them trusts an exit code. Keys are typed through the same VNC connection a browser uses, and a logging window records when each one arrives and as what. Pointer positions are read back from the X server. Window positions come from the window manager, process states from `/proc`.
+`tools/mvp test` runs every `tests/test_*.py` and `tests/e2e_*.py` plus the dead-man check. The core of it is 7 checks on the agent's safety core and 44 end-to-end checks in `tests/e2e.py`. None of them trusts an exit code. Keys are typed through the same VNC connection a browser uses, and a logging window records when each one arrives and as what. Pointer positions are read back from the X server. Window positions come from the window manager, process states from `/proc`.
 
 Results from the run on 28 November 2026 (Docker Desktop on an Apple M4 Pro):
 
@@ -161,7 +161,7 @@ The loop: edit, `tools/mvp up` (rebuilds in a few seconds once the image is cach
 - **The agent runs as the desktop user here**, so X, the clipboard and notifications are reachable directly. In the VM it will be a root daemon plus a helper in the user's session; keep session-level effects free of anything that needs root.
 - **Input effects** set fields on `InputState` (`inputpipe.py`) and work through whichever input source is running. Add a field and its mapping there, then a small `Effect` that sets it.
 - **The kernel input path** can be developed in the container against synthetic devices. `tools/mvp up --uinput` gives the desktop container `/dev/uinput` (Docker Desktop only: on a Linux host that device is the host's own, and the launcher refuses). `tools/mvp uinput-check` proves the create, grab, write and read-back round trip works, and its `node_for()` shows how to get an event node without udev. What a container cannot give you is the volunteer's real input arriving on a kernel device; that needs the VM.
-- **Tests**: add a file under `tests/` that observes the result (a pixel, a position, a process state, a timestamp), the way `tests/e2e.py` does. An effect whose `start` returns without error has not been shown to do anything.
+- **Tests**: add a file under `tests/` that observes the result (a pixel, a position, a process state, a timestamp), the way `tests/e2e.py` does. An effect whose `start` returns without error has not been shown to do anything. Name it `test_*.py` if it needs only the container, or `e2e_*.py` if it drives the running system through the operator connection, and `tools/mvp test` runs it with the rest. `tools/mvp test <file>` runs just one.
 
 ## Known limits
 
