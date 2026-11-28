@@ -40,6 +40,20 @@ MAX_CONCURRENT_DEFAULT = 3
 TEST_TTL_MS = 3_600_000        # TEMPORARY (test mode): what the server asks for; the agent caps it
 NO_EXPIRY_MS = 300_000         # anything with more than this left is shown as "until stopped"
 
+# A round: the OS turns on one more troll every ROUND_STEP_S, and trolls stay on until the
+# volunteer wins a resync challenge (or the round ends, or something stops everything).
+ROUND_STEP_S = 30
+ROUND_TTL_MS = 600_000         # what the server asks for during a round; the agent caps it at 10 min
+ROUND_MAX_CONCURRENT = 8
+# The escalation, mildest first. Effects not listed (new ones) join after these, in random order.
+BASE_TROLLS = ("window.drift", "input.key_lag", "input.backspace_betrayal", "input.stale_click",
+               "display.cursor_lag", "app.stutter", "input.layout_drift", "input.mouse_lag",
+               "input.drunk_cursor", "input.key_shift", "display.cursor_mirror", "input.mouse_mirror")
+NEVER_ESCALATE = {"terminal.fake_rm", "display.freeze"}   # penalties or one-shots, not background trolls
+CHALLENGE = {"bpm": 100, "beats": 8, "tolerance_ms": 120, "need": 6}
+CHALLENGE_COOLDOWN_S = 20
+FAKE_RM, FAKE_RM_CHANCE = "terminal.fake_rm", 0.03
+
 ADJECTIVES = ("Wobbly Calm Laggy Sleepy Jumpy Dizzy Brave Quiet Fuzzy Rapid Mellow Sneaky "
               "Jolly Drifty Bouncy Patient Giddy Loopy Nimble Soggy").split()
 ANIMALS = ("Otter Heron Badger Newt Lynx Puffin Gecko Walrus Finch Tapir Marmot Ibis "
@@ -77,6 +91,11 @@ class Room:
         self.max_concurrent = MAX_CONCURRENT_DEFAULT
         self.test_mode = False          # TEMPORARY (test mode): free purchases
         self.agent_test_mode = False    # TEMPORARY (test mode): the agent has lifted its time limits
+        self.round_on = False
+        self.round_step_s = ROUND_STEP_S
+        self.next_troll_at = 0.0        # monotonic
+        self.challenge: Optional[dict] = None   # the current or last resync challenge
+        self.challenge_ready_at = 0.0
         self.n = 0
         self.dirty = asyncio.Event()
         self.lock = asyncio.Lock()
@@ -175,10 +194,9 @@ class Room:
             return "already_active"
         if sess is not None and self.cooldown.get(effect_id, 0) > now:
             return "cooldown"                                 # the operator may skip cooldowns
-        if len(self.active) >= self.max_concurrent:
+        if len(self.active) >= self.concurrency_cap():
             return "busy"
-        group = effect.get("exclusive_group")
-        if any(self.manifest.get(a["effect"], {}).get("exclusive_group") == group for a in self.active):
+        if not self.fits(effect_id):
             return "exclusive_conflict"
         # TEMPORARY (test mode): nothing costs credits, and effects are asked to stay on.
         price = 0 if self.test_mode else PRICES.get(effect.get("tier"), max(PRICES.values()))
@@ -188,6 +206,8 @@ class Room:
             sess["credits"] -= price
         if self.test_mode and self.agent_test_mode:
             ttl_ms = TEST_TTL_MS
+        elif self.round_on:
+            ttl_ms = ROUND_TTL_MS                             # stays on until resynced
         self.n += 1
         activation = f"a_{self.n}"
         ack = await self.command({"t": "enable", "epoch": self.epoch, "activation": activation,
@@ -240,8 +260,130 @@ class Room:
     async def stop_all(self, who: str) -> None:
         self.epoch += 1
         self.held = True
+        self.end_challenge("cancelled")
         self.say(f"{who}: STOP ALL")
         await self.command({"t": "stop_all", "epoch": self.epoch, "hold": True})
+
+    # ---- rounds ------------------------------------------------------------
+    def concurrency_cap(self) -> int:
+        return max(self.max_concurrent, ROUND_MAX_CONCURRENT) if self.round_on else self.max_concurrent
+
+    def fits(self, effect_id: str) -> bool:
+        """Not running, and nothing from its exclusive group is running."""
+        effect = self.manifest.get(effect_id)
+        if effect is None or any(a["effect"] == effect_id for a in self.active):
+            return False
+        group = effect.get("exclusive_group")
+        return not any(self.manifest.get(a["effect"], {}).get("exclusive_group") == group for a in self.active)
+
+    def next_troll(self) -> Optional[str]:
+        listed = [e for e in BASE_TROLLS if e in self.manifest]
+        rest = [e for e in self.manifest if e not in BASE_TROLLS and e not in NEVER_ESCALATE]
+        random.shuffle(rest)
+        return next((e for e in listed + rest if self.fits(e)), None)
+
+    async def set_round(self, on: bool) -> str:
+        ack = await self.command({"t": "round", "on": on})
+        if not ack.get("ok"):
+            return str(ack.get("code", "agent_error"))
+        self.round_on = on
+        if on:
+            self.next_troll_at = time.monotonic() + self.round_step_s
+            self.challenge, self.challenge_ready_at = None, 0.0
+            self.say(f"ROUND STARTED: a new troll every {self.round_step_s} s. Press F9 to fight back")
+        else:
+            self.end_challenge("cancelled")
+            for a in list(self.active):
+                await self.command({"t": "disable", "epoch": self.epoch, "activation": a["activation"]})
+            self.say("Round over: everything is back in sync")
+        return "ok"
+
+    async def round_loop(self) -> None:
+        while True:
+            await asyncio.sleep(0.5)
+            try:
+                await self._round_tick()
+            except Exception as exc:                          # the round must never take the server down
+                print("round tick failed:", exc, flush=True)
+
+    async def _round_tick(self) -> None:
+        now = time.monotonic()
+        ch = self.challenge
+        if ch and ch["state"] == "running" and now > ch["deadline"]:
+            self.end_challenge("lost")
+            self.say("The resync challenge got lost. Press F9 to try again")
+        if not self.round_on or self.held or not self.online():
+            return
+        if ch and ch["state"] == "running":
+            self.next_troll_at = max(self.next_troll_at, now + 3)   # no new troll mid-challenge
+            return
+        if now < self.next_troll_at:
+            return
+        self.next_troll_at = now + self.round_step_s
+        effect = self.next_troll()
+        if effect and len(self.active) < self.concurrency_cap():
+            await self.fire(effect, "The OS")
+
+    # ---- resync challenge --------------------------------------------------
+    async def request_challenge(self, by: str) -> str:
+        async with self.lock:
+            now = time.monotonic()
+            if self.held:
+                return "held"
+            if self.challenge and self.challenge["state"] == "running":
+                return "challenge_running"
+            if now < self.challenge_ready_at:
+                self.say(f"Resync recharging: {int(self.challenge_ready_at - now) + 1} s")
+                return "cooldown"
+            if not self.active:
+                return "nothing_to_fix"
+            target = max(self.active, key=lambda a: self.started.get(a["activation"], 0))
+            name = self.name_of(target["effect"])
+            cid = f"ch_{self.n}_{secrets.token_hex(2)}"
+            self.n += 1
+            ack = await self.command({"t": "challenge", "challenge": cid, "target": name, **CHALLENGE})
+            if not ack.get("ok"):
+                return str(ack.get("code", "agent_error"))
+            acked = time.monotonic()
+            self.challenge = {"id": cid, "state": "running", "by": by, "activation": target["activation"],
+                              "effect": target["effect"], "target": name, **CHALLENGE,
+                              # the agent's beat 0, to within the ack's one-way latency
+                              "first_beat_at": acked + ack.get("starts_in_ms", 2000) / 1000,
+                              "deadline": acked + ack.get("lasts_ms", 10_000) / 1000 + 5}
+            self.say(f"RESYNC ATTEMPT on {name.upper()}: tap Space on the beat!")
+            self.dirty.set()
+            return "ok"
+
+    def end_challenge(self, state: str) -> None:
+        if self.challenge and self.challenge["state"] == "running":
+            self.challenge["state"] = state
+            self.challenge["ended"] = time.monotonic()
+            self.challenge_ready_at = time.monotonic() + CHALLENGE_COOLDOWN_S
+            self.dirty.set()
+
+    async def challenge_result(self, res: dict) -> None:
+        ch = self.challenge
+        if not ch or ch["state"] != "running" or res.get("challenge") != ch["id"]:
+            return
+        ch.update({k: res.get(k) for k in ("score", "hits", "misses", "mean_abs_ms")})
+        score = f"{res.get('score', 0)}/{ch['beats']}"
+        if res.get("passed"):
+            self.end_challenge("passed")
+            await self.command({"t": "disable", "epoch": self.epoch, "activation": ch["activation"]})
+            self.say(f"RESYNCED {ch['target'].upper()} ({score}, off by {res.get('mean_abs_ms')} ms on average)")
+            return
+        self.end_challenge("failed")
+        off = res.get("mean_abs_ms")
+        self.say(f"OUT OF SYNC ({score}{f', off by {off} ms' if off is not None else ''}): PENALTY!")
+        penalty = None
+        if FAKE_RM in self.manifest and random.random() < FAKE_RM_CHANCE and self.fits(FAKE_RM):
+            penalty = FAKE_RM
+        else:
+            options = [e for e in self.manifest if e not in NEVER_ESCALATE and self.fits(e)]
+            penalty = random.choice(options) if options else None
+        ch["penalty"] = self.name_of(penalty) if penalty else None
+        if penalty:
+            await self.fire(penalty, "Penalty")
 
     # ---- views -------------------------------------------------------------
     def snapshot(self, role: str, sid: Optional[str]) -> dict:
@@ -264,12 +406,27 @@ class Room:
                 "room": {"agent_online": self.online(), "paused": self.paused, "held": self.held,
                          "max_concurrent": self.max_concurrent, "fix_price": FIX_PRICE,
                          "test_mode": self.test_mode, "no_expiry": self.test_mode and self.agent_test_mode,
-                         "players": sum(1 for s in self.sockets.values() if s["role"] == "player")},
+                         "players": sum(1 for s in self.sockets.values() if s["role"] == "player"),
+                         "round": {"on": self.round_on, "step_s": self.round_step_s,
+                                   "next_troll_ms": max(0, int((self.next_troll_at - now) * 1000)) if self.round_on else None},
+                         "challenge": self.challenge_view(now)},
                 "menu": menu, "active": active, "feed": self.feed[-8:]}
         sess = self.sessions.get(sid) if sid else None
         if sess:
             snap["you"] = {"nick": sess["nick"], "credits": int(self.credits(sess))}
         return snap
+
+    def challenge_view(self, now: float) -> Optional[dict]:
+        """The running challenge, or the last result for 6 s after it ended."""
+        ch = self.challenge
+        if not ch or (ch["state"] != "running" and now - ch.get("ended", now) > 6):
+            return None
+        keys = ("id", "state", "by", "target", "bpm", "beats", "need", "score", "hits", "misses",
+                "mean_abs_ms", "penalty")
+        return {**{k: ch.get(k) for k in keys},
+                "first_beat_in_ms": int((ch["first_beat_at"] - now) * 1000) if "first_beat_at" in ch else None,
+                "interval_ms": round(60_000 / ch["bpm"]),
+                "ready_in_ms": max(0, int((self.challenge_ready_at - now) * 1000))}
 
     async def broadcaster(self) -> None:
         while True:
@@ -427,8 +584,13 @@ async def handle_operator(msg: dict) -> str:
         return "ok" if ack.get("ok") else str(ack.get("code"))
     elif t == "op.test_mode":                                  # TEMPORARY (test mode)
         return await room.set_test_mode(bool(msg.get("on")))
+    elif t == "op.round":
+        return await room.set_round(bool(msg.get("on")))
+    elif t == "op.challenge":                                  # the same as the volunteer pressing F9
+        return await room.request_challenge("Operator")
     elif t == "op.reset_round":
         room.cooldown.clear()
+        room.challenge_ready_at = 0.0
         now = time.monotonic()
         for sess in room.sessions.values():
             sess["credits"], sess["at"] = float(WALLET_START), now
@@ -436,6 +598,7 @@ async def handle_operator(msg: dict) -> str:
     elif t == "op.config":
         try:
             room.max_concurrent = max(1, min(5, int(msg.get("max_concurrent", room.max_concurrent))))
+            room.round_step_s = max(5, min(120, int(msg.get("round_step_s", room.round_step_s))))
         except (TypeError, ValueError):
             return "bad_params"
     else:
@@ -475,6 +638,9 @@ async def ws_agent(request: web.Request) -> web.StreamResponse:
                                         "epoch": room.epoch, "hold": True})
                 if room.test_mode:                             # TEMPORARY (test mode): survives an agent restart
                     await ws.send_json({"v": 1, "t": "test_mode", "id": f"c_test_{room.epoch}_{secrets.token_hex(2)}", "on": True})
+                if room.round_on:                              # so does a round
+                    await ws.send_json({"v": 1, "t": "round", "id": f"c_round_{room.epoch}_{secrets.token_hex(2)}", "on": True})
+                room.end_challenge("lost")
                 room.say(f"Agent connected with {len(room.manifest)} effects")
             elif t == "state":
                 room.adopt(msg)
@@ -485,6 +651,10 @@ async def ws_agent(request: web.Request) -> web.StreamResponse:
                     future.set_result(msg)
             elif t == "event" and msg.get("kind") == "ended":
                 room.ended(msg)
+            elif t == "event" and msg.get("kind") == "resync_request":
+                asyncio.create_task(room.request_challenge("The volunteer"))
+            elif t == "event" and msg.get("kind") == "challenge_result":
+                asyncio.create_task(room.challenge_result(msg))
     finally:
         if room.agent is ws:
             room.agent = None
@@ -497,6 +667,7 @@ async def on_startup(app: web.Application) -> None:
     global room
     room = Room()
     app["broadcaster"] = asyncio.create_task(room.broadcaster())
+    app["round_loop"] = asyncio.create_task(room.round_loop())
 
 
 def make_app() -> web.Application:

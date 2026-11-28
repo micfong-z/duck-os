@@ -130,9 +130,10 @@ class RfbProxy:
                 if t == 4:                              # KeyEvent
                     down, keysym = struct.unpack(">BxxI", await rd(7))
                     self.state.observe_raw_key(keysym, bool(down))
-                    mapped = self.state.map_key(keysym, bool(down))
-                    self._emit(w, "key", struct.pack(">BBxxI", 4, down, mapped),
-                               self.state.key_delay_ms)
+                    if not self.state.intercept(keysym, bool(down)):
+                        mapped = self.state.map_key(keysym, bool(down))
+                        self._emit(w, "key", struct.pack(">BBxxI", 4, down, mapped),
+                                   self.state.key_delay_ms)
                 elif t == 5:                            # PointerEvent
                     mask, x, y = struct.unpack(">BHH", await rd(5))
                     width, height = self.geometry()

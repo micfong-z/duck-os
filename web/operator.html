@@ -38,6 +38,12 @@
     <button id="test" class="temp">Test mode: off</button>
     <label>Max at once <select id="max"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
   </div>
+  <div class="row">
+    <button id="escalate">Start round (escalating)</button>
+    <button id="challenge">Resync challenge</button>
+    <label>New troll every <select id="step"><option>10</option><option>20</option><option>30</option><option>45</option><option>60</option></select> s</label>
+    <span class="pill" id="roundinfo"></span>
+  </div>
   <h2>Running</h2><div id="active"></div>
   <h2>Fire an effect (free, default settings)</h2><div id="menu"></div>
   <h2>Log</h2><ul id="log"></ul>
@@ -63,6 +69,13 @@ function render() {
   $("max").value = room.max_concurrent;
   $("test").textContent = !room.test_mode ? "Test mode: off" : room.no_expiry ? "Test mode: ON (free, no expiry)" : "Test mode: ON (free; time limits kept)";
   $("test").className = "temp" + (room.test_mode ? " on" : "");
+  const rnd = room.round || {}, ch = room.challenge;
+  $("escalate").textContent = rnd.on ? "End round" : "Start round (escalating)";
+  if (document.activeElement !== $("step")) $("step").value = rnd.step_s || 30;
+  $("roundinfo").textContent = ch && ch.state === "running" ? `challenge on ${ch.target}` :
+    ch ? `challenge ${ch.state}${ch.score != null ? ` ${ch.score}/${ch.beats}` : ""}${ch.penalty ? `, penalty: ${ch.penalty}` : ""}` :
+    rnd.on ? `next troll in ${Math.ceil(Math.max(0, rnd.next_troll_ms - age) / 1000)} s` : "no round";
+  $("roundinfo").className = "pill " + (rnd.on ? "ok" : "");
   $("active").replaceChildren(...(snap.active.length ? snap.active.map(a =>
     item(a.name, `${a.by} · ` + (a.remaining_ms > 300000 ? "until stopped" : `${Math.ceil(Math.max(0, a.remaining_ms - age) / 1000)} s left`), "Stop", () => send({ t:"op.disable", activation:a.activation }))) :
     [Object.assign(document.createElement("small"), { textContent:"Nothing running." })]));
@@ -89,6 +102,13 @@ $("pause").onclick = () => send({ t:"op.pause", on:!(snap && snap.room.paused) }
 $("round").onclick = () => send({ t:"op.reset_round" });
 $("test").onclick = () => send({ t:"op.test_mode", on:!(snap && snap.room.test_mode) });
 $("max").onchange =() => send({ t:"op.config", max_concurrent:Number($("max").value) });
+$("escalate").onclick = () => {
+  const on = !(snap && snap.room.round && snap.room.round.on);
+  if (on) send({ t:"op.reset_round" });
+  send({ t:"op.round", on });
+};
+$("challenge").onclick = () => send({ t:"op.challenge" });
+$("step").onchange = () => send({ t:"op.config", round_step_s:Number($("step").value) });
 setInterval(render, 250);
 connect();
 </script>
