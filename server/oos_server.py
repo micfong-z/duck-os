@@ -375,15 +375,17 @@ class Room:
         self.end_challenge("failed")
         off = res.get("mean_abs_ms")
         self.say(f"OUT OF SYNC ({score}{f', off by {off} ms' if off is not None else ''}): PENALTY!")
-        penalty = None
-        if FAKE_RM in self.manifest and random.random() < FAKE_RM_CHANCE and self.fits(FAKE_RM):
-            penalty = FAKE_RM
-        else:
-            options = [e for e in self.manifest if e not in NEVER_ESCALATE and self.fits(e)]
-            penalty = random.choice(options) if options else None
-        ch["penalty"] = self.name_of(penalty) if penalty else None
-        if penalty:
-            await self.fire(penalty, "Penalty")
+        # The fake rm -rf sometimes, otherwise a random troll that fits. An effect can refuse to start
+        # (the fake rm -rf needs a terminal at a prompt), so try the next one until something lands.
+        options = [e for e in self.manifest if e not in NEVER_ESCALATE]
+        random.shuffle(options)
+        if FAKE_RM in self.manifest and random.random() < FAKE_RM_CHANCE:
+            options.insert(0, FAKE_RM)
+        ch["penalty"] = None
+        for effect in options[:6]:
+            if self.fits(effect) and await self.fire(effect, "Penalty") == "ok":
+                ch["penalty"] = self.name_of(effect)
+                break
 
     # ---- views -------------------------------------------------------------
     def snapshot(self, role: str, sid: Optional[str]) -> dict:
