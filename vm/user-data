@@ -97,6 +97,17 @@ packages:
   - wmctrl
   - x11-xserver-utils
   - xclip
+  # the same packages effects use in the Docker desktop (docker/Dockerfile), e.g. Pillow for the
+  # fake rm -rf's panic screen, faketime for time trolls, picom for display trolls
+  - python3-pil
+  - python3-websockets
+  - faketime
+  - picom
+  - imagemagick
+  - xinput
+  - python3-tk
+  - galculator
+  - libnotify-bin
   # looking at input devices
   - evtest
   - libinput-tools
