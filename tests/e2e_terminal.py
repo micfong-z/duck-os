@@ -19,6 +19,7 @@ import os
 import pty
 import pwd
 import select
+import socket
 import subprocess
 import sys
 import termios
@@ -31,6 +32,19 @@ ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
 TERMINAL = (540, 415, 700, 260)          # inside the desktop's terminal window, default layout
 SENTINEL = "/home/demo/oos-sentinel.txt"
 HAND = (200, 650)                         # empty black desktop in the default layout
+FRESH = f"Terminal - demo@{socket.gethostname()}: ~"   # the window the effect opens for the scare
+
+
+def x(*argv):
+    return subprocess.run(argv, env=ENV, capture_output=True, text=True).stdout.strip()
+
+
+def fresh_windows():
+    return [w for w in x("xdotool", "search", "--name", "^" + FRESH.replace(".", "\\.") + "$").split() if w]
+
+
+def front_name():
+    return x("xdotool", "getactivewindow", "getwindowname")
 
 
 def wait_for(predicate, timeout):
@@ -127,6 +141,8 @@ async def run():
               b"/tmp\x1b[00m$ " in drain(idle, 0.3))
         check("busy terminal: left alone", drain(busy, 0.2) == b"")
         check("desktop terminal: shows the scare", before and during and before != during)
+        check("fresh terminal: opened, in front", len(fresh_windows()) == 1 and front_name() == FRESH,
+              f"{len(fresh_windows())} open, front is {front_name()!r}")
 
         crashed = wait_for(lambda: find_window("oos-picture") != "", 11)
         calm = time.monotonic() - joked
@@ -154,6 +170,7 @@ async def run():
         check("reboot: idle terminal gets its own screen back", LEAVE_ALT in seen)
         check("reboot: desktop terminal looks exactly as before", crop(*TERMINAL) == before)
         check("reboot: the real pointer is back", pointer_lit() > 10, f"{pointer_lit()} lit pixels")
+        check("reboot: the fresh terminal is closed", fresh_windows() == [])
         dt, sym = tap(rfb, "w")
         check("reboot: keys arrive again", sym == "w" and dt is not None and dt < 0.3, f"{sym!r}")
         try:                                            # the long screen watch above never read the
@@ -176,9 +193,32 @@ async def run():
         check("stop mid-crash: idle terminal gets its own screen back", LEAVE_ALT in drain(idle, 0.5))
         check("stop mid-crash: the real pointer is back", pointer_lit() > 10, f"{pointer_lit()} lit pixels")
         check("stop mid-crash: desktop terminal looks exactly as before", crop(*TERMINAL) == before)
-        check("nothing was deleted", os.path.exists(SENTINEL) and os.path.exists("/usr/bin/bash"))
+        check("stop mid-crash: the fresh terminal is closed", wait_for(lambda: fresh_windows() == [], 3))
+
         os.write(idle, b"echo alive\n")
         check("undo: the idle shell still works", b"alive" in drain(idle, 1.0))
+
+        # Every terminal busy: no idle shell anywhere. It must still land, in front.
+        idle_proc.kill()
+        desk = x("xdotool", "search", "--name", "^Terminal - demo@.*: /$").split()
+        if desk:
+            x("xdotool", "windowactivate", "--sync", desk[-1])
+            x("xdotool", "type", "--delay", "20", "sleep 120")
+            x("xdotool", "key", "Return")
+            time.sleep(0.8)
+        await op.call(t="op.reset_round")
+        drain(busy, 0.2)
+        check("all busy: it still fires", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=50000) == "ok")
+        check("all busy: the fresh terminal is in front", wait_for(lambda: front_name() == FRESH, 6), front_name())
+        time.sleep(1.5)
+        check("all busy: busy terminals are left alone", drain(busy, 0.2) == b"")
+        await op.clear()
+        check("all busy: the fresh terminal closes on stop", wait_for(lambda: fresh_windows() == [], 3))
+        if desk:
+            x("xdotool", "windowactivate", "--sync", desk[-1])
+            x("xdotool", "key", "ctrl+c")
+
+        check("nothing was deleted", os.path.exists(SENTINEL) and os.path.exists("/usr/bin/bash"))
     finally:
         for proc in (idle_proc, busy_proc):
             proc.kill()
