@@ -165,6 +165,17 @@ class Overlay:
         pix.free()                                      # the window keeps its own reference
         return self._show(layer)
 
+    def grab(self, x: int = 0, y: int = 0, w: int = 0, h: int = 0):
+        """What the screen shows now, as a Pillow RGB image (never the pointer). Our own layers are
+        part of the picture, so grab before showing any. Needs a 24-bit screen, like picture()."""
+        from PIL import Image
+        sw, sh = self.size()
+        w, h = (w or sw - x), (h or sh - y)
+        if self.screen.root_depth != 24:
+            raise RuntimeError(f"grab needs a 24-bit screen, not {self.screen.root_depth}")
+        reply = self.root.get_image(x, y, w, h, X.ZPixmap, 0xFFFFFFFF)
+        return Image.frombytes("RGB", (w, h), reply.data, "raw", "BGRX")
+
     def picture(self, image, x: int = 0, y: int = 0, z: int = 30) -> Layer:
         """Show a Pillow RGB image in a layer at (x, y). The pixels are sent once, into a pixmap the
         X server paints the layer from. Needs a 24-bit TrueColor screen (Xvnc and Xorg both are)."""

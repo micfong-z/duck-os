@@ -8,7 +8,7 @@ user) and reads exactly what reaches their screens:
     screen back when the effect stops;
   * one is busy running a command: it must get nothing.
 It says "jk we got you", leaves a few calm seconds, then the whole screen "crashes" into a kernel
-panic for a few seconds anyway, and comes back by itself.
+panic anyway, fakes a restart (BIOS, GRUB, boot lines, login) and comes back by itself.
 It also crops the desktop's own terminal off the screen before, during and after, reads the
 pointer pixels a VNC viewer gets, and checks that a file the scare "removes" is still there.
 """
@@ -111,7 +111,7 @@ async def run():
         drain(busy, 1.0)
         before = crop(*TERMINAL)
 
-        check("fire rm -rf /", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=30000) == "ok")
+        check("fire rm -rf /", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=50000) == "ok")
         time.sleep(3)
         during = crop(*TERMINAL)
         seen = drain_until(idle, b"jk we got you", 12)
@@ -136,13 +136,26 @@ async def run():
         seen = drain(idle, 0.2)
         check("crash: the terminals are still on the scare", LEAVE_ALT not in seen)
         shown = time.monotonic()
-        check("reboot: the panic clears by itself", wait_for(lambda: find_window("oos-picture") == "", 11))
+        time.sleep(12)                                  # well into the fake restart
+        x0, y0, w, h = TERMINAL
+        check("restart: still covered, terminals still on the scare", find_window("oos-picture") != ""
+              and LEAVE_ALT not in drain(idle, 0.2))
+        check("restart: the pointer is still hidden", pointer_lit() == 0, f"{pointer_lit()} lit pixels at the hand")
+        # The restart's last step gives the terminals their screens back; wait for that, not for the
+        # window search (pictures are swapped as the restart runs, which can briefly fool it).
+        seen += drain_until(idle, LEAVE_ALT, 25)
         lasted = time.monotonic() - shown
-        check("crash: it lasts several seconds", lasted >= 6.5, f"{lasted + 0.3:.1f} s on screen")
-        seen += drain(idle, 0.5)
+        check("reboot: the restart ends by itself", wait_for(lambda: find_window("oos-picture") == "", 3))
+        check("crash and restart: on screen 18 to 30 s", 18 <= lasted <= 30, f"{lasted + 0.3:.1f} s")
+        time.sleep(0.3)
         check("reboot: idle terminal gets its own screen back", LEAVE_ALT in seen)
         check("reboot: desktop terminal looks exactly as before", crop(*TERMINAL) == before)
         check("reboot: the real pointer is back", pointer_lit() > 10, f"{pointer_lit()} lit pixels")
+        try:                                            # the long screen watch above never read the
+            await op.close()                            # socket, so the server may have dropped it
+        except Exception:
+            pass
+        op = await operator()
         snap = await op.until(lambda s: True, 2)
         check("the effect stays on until it is stopped", any(a["effect"] == "terminal.fake_rm" for a in snap["active"]))
         await op.clear()
@@ -150,7 +163,7 @@ async def run():
         # Stopped in the middle of the crash: everything must come back at once.
         await op.call(t="op.reset_round")
         drain(idle, 0.3)
-        check("fire again", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=30000) == "ok")
+        check("fire again", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=50000) == "ok")
         check("crash again", wait_for(lambda: find_window("oos-picture") != "", 28))
         await op.clear()
         time.sleep(0.5)
