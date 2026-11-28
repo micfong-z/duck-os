@@ -25,7 +25,7 @@ import termios
 import time
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import ENV, Rfb, check, find_window, operator, results  # noqa: E402
+from e2e import ENV, Rfb, check, find_window, keylog_window, operator, results, tap  # noqa: E402
 
 ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
 TERMINAL = (540, 415, 700, 260)          # inside the desktop's terminal window, default layout
@@ -106,6 +106,7 @@ async def run():
     def pointer_lit():
         return rfb.lit_pixels(HAND[0] - 2, HAND[1] - 2)[0]
     try:
+        keylog_window()                           # keys typed by the test land here
         drain(idle, 1.0)
         os.write(busy, b"sleep 60\n")             # the shell now waits on a foreground command
         drain(busy, 1.0)
@@ -141,6 +142,8 @@ async def run():
         check("restart: still covered, terminals still on the scare", find_window("oos-picture") != ""
               and LEAVE_ALT not in drain(idle, 0.2))
         check("restart: the pointer is still hidden", pointer_lit() == 0, f"{pointer_lit()} lit pixels at the hand")
+        dt, sym = tap(rfb, "q", timeout=1.0)
+        check("restart: keys are ignored", sym is None, f"{sym!r} arrived" if sym else "nothing arrived")
         # The restart's last step gives the terminals their screens back; wait for that, not for the
         # window search (pictures are swapped as the restart runs, which can briefly fool it).
         seen += drain_until(idle, LEAVE_ALT, 25)
@@ -151,6 +154,8 @@ async def run():
         check("reboot: idle terminal gets its own screen back", LEAVE_ALT in seen)
         check("reboot: desktop terminal looks exactly as before", crop(*TERMINAL) == before)
         check("reboot: the real pointer is back", pointer_lit() > 10, f"{pointer_lit()} lit pixels")
+        dt, sym = tap(rfb, "w")
+        check("reboot: keys arrive again", sym == "w" and dt is not None and dt < 0.3, f"{sym!r}")
         try:                                            # the long screen watch above never read the
             await op.close()                            # socket, so the server may have dropped it
         except Exception:
@@ -178,6 +183,7 @@ async def run():
         for proc in (idle_proc, busy_proc):
             proc.kill()
         subprocess.run(["pkill", "-u", "demo", "-x", "sleep"])
+        subprocess.run(["pkill", "-f", "tests/keylog.py"])
         os.remove(SENTINEL)
         await op.clear()
         await op.close()
