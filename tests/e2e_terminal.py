@@ -111,7 +111,7 @@ async def run():
         drain(busy, 1.0)
         before = crop(*TERMINAL)
 
-        check("fire rm -rf /", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=35000) == "ok")
+        check("fire rm -rf /", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=30000) == "ok")
         time.sleep(3)
         during = crop(*TERMINAL)
         seen = drain_until(idle, b"jk we got you", 12)
@@ -129,7 +129,7 @@ async def run():
 
         crashed = wait_for(lambda: find_window("oos-picture") != "", 11)
         calm = time.monotonic() - joked
-        check("peace: a few calm seconds before the crash", crashed and calm >= 6.0, f"{calm:.1f} s")
+        check("peace: a few calm seconds before the crash", crashed and 2.5 <= calm <= 5.0, f"{calm:.1f} s")
         check("crash: a full-screen panic layer appears", crashed)
         time.sleep(0.3)
         check("crash: the real pointer is hidden", pointer_lit() == 0, f"{pointer_lit()} lit pixels at the hand")
@@ -150,7 +150,7 @@ async def run():
         # Stopped in the middle of the crash: everything must come back at once.
         await op.call(t="op.reset_round")
         drain(idle, 0.3)
-        check("fire again", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=35000) == "ok")
+        check("fire again", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=30000) == "ok")
         check("crash again", wait_for(lambda: find_window("oos-picture") != "", 28))
         await op.clear()
         time.sleep(0.5)

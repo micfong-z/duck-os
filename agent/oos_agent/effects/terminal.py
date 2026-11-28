@@ -197,14 +197,14 @@ class FakeRm(Effect):
     id, name = "terminal.fake_rm", "rm -rf /"
     description = "The terminal deletes everything, says it was joking, then the machine crashes anyway. (Nothing is deleted.)"
     category, group, tier = "terminal", "terminal-screen", 3
-    default_duration_ms = 30_000
-    max_duration_ms = 35_000
+    default_duration_ms = 25_000
+    max_duration_ms = 30_000
     cooldown_ms = 60_000
 
     LINES_PER_S = 45
     SCARE_S = 4.0           # "removed" lines
     PAUSE_S = 3.0           # the error line sits there before the joke
-    PEACE_S = 7.0           # "jk we got you" and a calm prompt
+    PEACE_S = 3.0           # "jk we got you" and a calm prompt
     CRASH_S = 8.0           # the kernel panic screen
 
     def __init__(self, overlay: Overlay = OVERLAY):
