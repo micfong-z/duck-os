@@ -60,8 +60,26 @@ def clock_ticks():
     return bool(a and b) and a != b
 
 
+async def settle(op, rfb):
+    """Start from a clean desktop whatever ran before: no round, no test mode, no effect, and a key
+    typed now arrives promptly. Retries for a while, because an effect left by an earlier test file
+    can still be on its way out."""
+    await op.call(t="op.round", on=False)
+    await op.call(t="op.test_mode", on=False)
+    dt = None
+    for _ in range(10):
+        await op.clear()
+        dt, _sym = tap(rfb, "z")
+        if dt is not None and dt < 0.2:
+            return True, dt
+        time.sleep(1)
+    return False, dt
+
+
 async def freeze_checks(op, rfb):
     keylog = keylog_window()
+    ok, dt = await settle(op, rfb)
+    check("baseline: keys arrive promptly (nothing left on)", ok, f"last key after {dt and dt * 1000:.0f} ms")
     if not clock_window():
         check("test clock started", False)
         return

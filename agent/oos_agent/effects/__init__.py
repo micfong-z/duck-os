@@ -11,6 +11,7 @@ from .display import CursorLag, CursorMirror, ScreenFreeze, WindowDrift
 from .input import (BackspaceBetrayal, DrunkCursor, KeyLag, KeyShift, LayoutDrift, MouseLag,
                     MouseMirror, StaleClick)
 from .system import AppStutter
+from .terminal import FakeRm
 
 
 def build(state: InputState, screen) -> list:
@@ -21,4 +22,5 @@ def build(state: InputState, screen) -> list:
           DrunkCursor(state), LayoutDrift(state), BackspaceBetrayal(state)],     # input.py
         *[WindowDrift(screen), ScreenFreeze(), CursorLag(), CursorMirror()],      # display.py
         *[AppStutter()],                                                          # system.py
+        *[FakeRm()],                                                              # terminal.py
     ]

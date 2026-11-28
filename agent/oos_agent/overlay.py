@@ -165,6 +165,25 @@ class Overlay:
         pix.free()                                      # the window keeps its own reference
         return self._show(layer)
 
+    def picture(self, image, x: int = 0, y: int = 0, z: int = 30) -> Layer:
+        """Show a Pillow RGB image in a layer at (x, y). The pixels are sent once, into a pixmap the
+        X server paints the layer from. Needs a 24-bit TrueColor screen (Xvnc and Xorg both are)."""
+        self._conn()
+        if self.screen.root_depth != 24:
+            raise RuntimeError(f"picture layers need a 24-bit screen, not {self.screen.root_depth}")
+        w, h = image.size
+        data = image.convert("RGB").tobytes("raw", "BGRX")       # 32 bits per pixel, LSB first
+        pix = self.root.create_pixmap(w, h, 24)
+        gc = pix.create_gc()
+        rows = max(1, 200_000 // (w * 4))                         # stay under the request size limit
+        for top in range(0, h, rows):
+            n = min(rows, h - top)
+            pix.put_image(gc, 0, top, w, n, X.ZPixmap, 24, 0, data[top * w * 4:(top + n) * w * 4])
+        gc.free()
+        layer = self._window(x, y, w, h, "picture", z, background_pixmap=pix)
+        pix.free()
+        return self._show(layer)
+
     def sprite(self, z: int = 20) -> Layer:
         """A pointer-shaped layer: a white arrow with a black outline, shaped so only the arrow
         exists. Its hotspot is its top-left corner, so move(x, y) puts the tip at (x, y)."""
