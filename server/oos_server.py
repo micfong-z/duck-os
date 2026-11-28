@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+"""Out of Sync control server: MVP reference implementation of contract/protocol.md.
+
+One process, state in memory. It implements layer 1 of the game in docs/PLAN.md:
+wallets of fake credits, outright purchases, cooldowns and a concurrency cap.
+
+Phones send an effect id and nothing else. Parameters and durations come from
+the agent's manifest, and the agent clamps them again.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import io
+import json
+import os
+import random
+import secrets
+import time
+from pathlib import Path
+from typing import Optional
+
+import segno
+from aiohttp import WSMsgType, web
+
+WEB = Path(os.environ.get("OOS_WEB_DIR") or Path(__file__).resolve().parent.parent / "web")
+AGENT_TOKEN = os.environ.get("OOS_AGENT_TOKEN", "")
+OPERATOR_TOKEN = os.environ.get("OOS_OPERATOR_TOKEN", "")
+COOKIE_SECRET = (os.environ.get("OOS_COOKIE_SECRET") or secrets.token_hex(16)).encode()
+PUBLIC_URL = os.environ.get("OOS_PUBLIC_URL", "").rstrip("/")
+
+PRICES = {1: 20, 2: 40, 3: 80}
+FIX_PRICE = 30
+WALLET_START, WALLET_CAP, REGEN_PER_S = 50, 100, 1.0
+MIN_ON_S = 3.0                 # an effect cannot be fixed before it has been visible this long
+AGENT_TIMEOUT_S = 10.0
+MAX_SESSIONS = 600
+MAX_CONCURRENT_DEFAULT = 3
+
+ADJECTIVES = ("Wobbly Calm Laggy Sleepy Jumpy Dizzy Brave Quiet Fuzzy Rapid Mellow Sneaky "
+              "Jolly Drifty Bouncy Patient Giddy Loopy Nimble Soggy").split()
+ANIMALS = ("Otter Heron Badger Newt Lynx Puffin Gecko Walrus Finch Tapir Marmot Ibis "
+           "Lemur Stoat Wombat Pika Dugong Quokka Raven Vole").split()
+
+
+def sign(value: str) -> str:
+    return value + "." + hmac.new(COOKIE_SECRET, value.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def unsign(cookie: Optional[str]) -> Optional[str]:
+    if not cookie or "." not in cookie:
+        return None
+    value = cookie.rsplit(".", 1)[0]
+    return value if hmac.compare_digest(sign(value), cookie) else None
+
+
+class Room:
+    def __init__(self) -> None:
+        self.sessions: dict = {}        # sid -> {nick, credits, at, tokens, tokens_at}
+        self.sockets: dict = {}         # ws -> {role, sid}
+        self.agent = None
+        self.agent_seen = 0.0
+        self.manifest: dict = {}        # effect id -> manifest entry
+        self.active: list = []          # [{activation, effect, remaining_ms, seen}]
+        self.by: dict = {}              # activation -> nickname
+        self.started: dict = {}         # activation -> monotonic start
+        self.cooldown: dict = {}        # effect id -> monotonic time it is available again
+        self.pending: dict = {}         # command id -> future for its ack
+        self.feed: list = []
+        self.feed_n = 0
+        self.epoch = 0
+        self.paused = False
+        self.held = False
+        self.max_concurrent = MAX_CONCURRENT_DEFAULT
+        self.n = 0
+        self.dirty = asyncio.Event()
+        self.lock = asyncio.Lock()
+
+    # ---- helpers -----------------------------------------------------------
+    def online(self) -> bool:
+        return self.agent is not None and time.monotonic() - self.agent_seen < AGENT_TIMEOUT_S
+
+    def say(self, text: str) -> None:
+        self.feed_n += 1
+        self.feed.append({"n": self.feed_n, "text": text})
+        del self.feed[:-20]
+        self.dirty.set()
+
+    def credits(self, sess: dict) -> float:
+        now = time.monotonic()
+        sess["credits"] = min(WALLET_CAP, sess["credits"] + (now - sess["at"]) * REGEN_PER_S)
+        sess["at"] = now
+        return sess["credits"]
+
+    @staticmethod
+    def allow(sess: dict) -> bool:
+        """Token bucket per session: 5 actions a second, burst 10."""
+        now = time.monotonic()
+        sess["tokens"] = min(10.0, sess.get("tokens", 10.0) + (now - sess.get("tokens_at", now)) * 5)
+        sess["tokens_at"] = now
+        if sess["tokens"] < 1:
+            return False
+        sess["tokens"] -= 1
+        return True
+
+    def name_of(self, effect_id: str) -> str:
+        return self.manifest.get(effect_id, {}).get("name", effect_id)
+
+    # ---- agent link --------------------------------------------------------
+    async def command(self, body: dict) -> dict:
+        if not self.online():
+            return {"ok": False, "code": "agent_offline"}
+        self.n += 1
+        cid = f"c_{self.n}_{secrets.token_hex(3)}"
+        future = asyncio.get_running_loop().create_future()
+        self.pending[cid] = future
+        try:
+            await self.agent.send_json({"v": 1, "id": cid, "ts": int(time.time() * 1000), **body})
+            return await asyncio.wait_for(future, 3.0)
+        except (asyncio.TimeoutError, ConnectionError):
+            return {"ok": False, "code": "agent_timeout"}
+        finally:
+            self.pending.pop(cid, None)
+
+    def adopt(self, state: dict) -> None:
+        """The agent's report of what is running always wins."""
+        now = time.monotonic()
+        self.active = [{**a, "seen": now} for a in state.get("active", []) if isinstance(a, dict)]
+        self.epoch = max(self.epoch, int(state.get("min_epoch", 0)))
+        held = bool(state.get("held"))
+        if held and not self.held:
+            self.say("PANIC: everything stopped and held")
+        self.held = held
+        self.dirty.set()
+
+    def ended(self, event: dict) -> None:
+        effect = self.manifest.get(event.get("effect"), {})
+        if effect:
+            self.cooldown[effect["id"]] = time.monotonic() + effect.get("cooldown_ms", 20000) / 1000
+        self.by.pop(event.get("activation"), None)
+        self.started.pop(event.get("activation"), None)
+        if event.get("reason") == "deadman":
+            self.say(f"Dead-man switch ended {effect.get('name', 'an effect')}")
+        self.dirty.set()
+
+    # ---- game --------------------------------------------------------------
+    # fire and fix check the caps and then wait for the agent, so they run one at a
+    # time: two purchases arriving together cannot both pass the same check.
+    async def fire(self, effect_id, by: str, sess: Optional[dict] = None, params=None, ttl_ms=None) -> str:
+        async with self.lock:
+            return await self._fire(effect_id, by, sess, params, ttl_ms)
+
+    async def fix(self, sess: dict) -> str:
+        async with self.lock:
+            return await self._fix(sess)
+
+    async def _fire(self, effect_id, by: str, sess: Optional[dict] = None, params=None, ttl_ms=None) -> str:
+        effect = self.manifest.get(effect_id)
+        now = time.monotonic()
+        if effect is None:
+            return "not_available"
+        if not self.online():
+            return "agent_offline"
+        if self.held:
+            return "held"
+        if sess is not None and self.paused:
+            return "paused"
+        if any(a["effect"] == effect_id for a in self.active):
+            return "already_active"
+        if sess is not None and self.cooldown.get(effect_id, 0) > now:
+            return "cooldown"                                 # the operator may skip cooldowns
+        if len(self.active) >= self.max_concurrent:
+            return "busy"
+        group = effect.get("exclusive_group")
+        if any(self.manifest.get(a["effect"], {}).get("exclusive_group") == group for a in self.active):
+            return "exclusive_conflict"
+        price = PRICES.get(effect.get("tier"), max(PRICES.values()))
+        if sess is not None:
+            if self.credits(sess) < price:
+                return "insufficient_credits"
+            sess["credits"] -= price
+        self.n += 1
+        activation = f"a_{self.n}"
+        ack = await self.command({"t": "enable", "epoch": self.epoch, "activation": activation,
+                                  "effect": effect_id, "params": params if isinstance(params, dict) else {},
+                                  "ttl_ms": ttl_ms or effect.get("default_duration_ms", 15000)})
+        if not ack.get("ok"):
+            if sess is not None:
+                sess["credits"] += price                      # never charge for something that did not happen
+            return str(ack.get("code", "agent_error"))
+        self.by[activation] = by
+        self.started[activation] = now
+        if not any(a["activation"] == activation for a in self.active):
+            self.active.append({"activation": activation, "effect": effect_id,
+                                "remaining_ms": ack.get("remaining_ms", 0), "seen": time.monotonic()})
+        self.say(f"{by} unleashed {effect['name'].upper()} ({ack.get('remaining_ms', 0) // 1000} s)")
+        return "ok"
+
+    async def _fix(self, sess: dict) -> str:
+        now = time.monotonic()
+        ready = [a for a in self.active if now - self.started.get(a["activation"], 0) >= MIN_ON_S]
+        if not ready:
+            return "nothing_to_fix"
+        if self.credits(sess) < FIX_PRICE:
+            return "insufficient_credits"
+        target = min(ready, key=lambda a: self.started.get(a["activation"], 0))
+        sess["credits"] -= FIX_PRICE
+        ack = await self.command({"t": "disable", "epoch": self.epoch, "activation": target["activation"]})
+        if not ack.get("ok"):
+            sess["credits"] += FIX_PRICE
+            return str(ack.get("code", "agent_error"))
+        self.say(f"{sess['nick']} re-synced {self.name_of(target['effect'])}")
+        return "ok"
+
+    async def stop_all(self, who: str) -> None:
+        self.epoch += 1
+        self.held = True
+        self.say(f"{who}: STOP ALL")
+        await self.command({"t": "stop_all", "epoch": self.epoch, "hold": True})
+
+    # ---- views -------------------------------------------------------------
+    def snapshot(self, role: str, sid: Optional[str]) -> dict:
+        now = time.monotonic()
+        active_ids = {a["effect"] for a in self.active}
+        menu = [{
+            "effect": e["id"], "name": e["name"], "description": e.get("description", ""),
+            "category": e.get("category", ""), "tier": e.get("tier", 1),
+            "price": PRICES.get(e.get("tier"), max(PRICES.values())),
+            "duration_ms": e.get("default_duration_ms", 0),
+            "cooldown_ms": max(0, int((self.cooldown.get(e["id"], 0) - now) * 1000)),
+            "active": e["id"] in active_ids,
+        } for e in self.manifest.values()]
+        active = [{
+            "activation": a["activation"], "effect": a["effect"], "name": self.name_of(a["effect"]),
+            "by": self.by.get(a["activation"], "Operator"),
+            "remaining_ms": max(0, int(a.get("remaining_ms", 0) - (now - a["seen"]) * 1000)),
+        } for a in self.active]
+        snap = {"v": 1, "t": "snapshot",
+                "room": {"agent_online": self.online(), "paused": self.paused, "held": self.held,
+                         "max_concurrent": self.max_concurrent, "fix_price": FIX_PRICE,
+                         "players": sum(1 for s in self.sockets.values() if s["role"] == "player")},
+                "menu": menu, "active": active, "feed": self.feed[-8:]}
+        sess = self.sessions.get(sid) if sid else None
+        if sess:
+            snap["you"] = {"nick": sess["nick"], "credits": int(self.credits(sess))}
+        return snap
+
+    async def broadcaster(self) -> None:
+        while True:
+            try:
+                await asyncio.wait_for(self.dirty.wait(), 0.5 if self.active else 2.0)
+            except asyncio.TimeoutError:
+                pass
+            self.dirty.clear()
+            for ws, meta in list(self.sockets.items()):
+                try:
+                    await ws.send_json(self.snapshot(meta["role"], meta["sid"]))
+                except (ConnectionError, RuntimeError):
+                    self.sockets.pop(ws, None)
+            await asyncio.sleep(0.25)                          # at most 4 snapshots a second
+
+
+room: Room
+
+
+def is_operator(request: web.Request) -> bool:
+    if not OPERATOR_TOKEN:
+        return False
+    bearer = request.headers.get("Authorization", "")
+    if hmac.compare_digest(bearer, f"Bearer {OPERATOR_TOKEN}"):
+        return True
+    return unsign(request.cookies.get("oos_op")) == "operator"
+
+
+def join_url(request: web.Request) -> str:
+    return PUBLIC_URL or f"{request.scheme}://{request.host}"
+
+
+# ---- HTTP ------------------------------------------------------------------
+
+def page(name: str):
+    async def handler(_request: web.Request) -> web.StreamResponse:
+        return web.FileResponse(WEB / name, headers={"Cache-Control": "no-store"})
+    return handler
+
+
+async def api_join(request: web.Request) -> web.Response:
+    sid = unsign(request.cookies.get("oos_sid"))
+    if sid not in room.sessions:
+        if len(room.sessions) >= MAX_SESSIONS:
+            return web.json_response({"error": "room_full"}, status=429)
+        sid = secrets.token_urlsafe(12)
+        now = time.monotonic()
+        room.sessions[sid] = {"nick": f"{random.choice(ADJECTIVES)} {random.choice(ANIMALS)}",
+                              "credits": float(WALLET_START), "at": now}
+    sess = room.sessions[sid]
+    response = web.json_response({"you": {"nick": sess["nick"], "credits": int(room.credits(sess))}})
+    # No Secure flag: the MVP is served over plain http on localhost or the LAN.
+    response.set_cookie("oos_sid", sign(sid), httponly=True, samesite="Strict", max_age=14400)
+    return response
+
+
+async def api_info(request: web.Request) -> web.Response:
+    return web.json_response({"join_url": join_url(request)})
+
+
+async def qr_svg(request: web.Request) -> web.Response:
+    buffer = io.BytesIO()
+    segno.make(join_url(request), error="m").save(buffer, kind="svg", scale=10, border=4, dark="#111", light="#fff")
+    return web.Response(body=buffer.getvalue(), content_type="image/svg+xml",
+                        headers={"Cache-Control": "no-store"})
+
+
+async def api_op_login(request: web.Request) -> web.Response:
+    try:
+        token = str((await request.json()).get("token", ""))
+    except ValueError:
+        token = ""
+    if not OPERATOR_TOKEN or not hmac.compare_digest(token, OPERATOR_TOKEN):
+        await asyncio.sleep(0.5)
+        return web.json_response({"ok": False}, status=401)
+    response = web.json_response({"ok": True})
+    response.set_cookie("oos_op", sign("operator"), httponly=True, samesite="Strict", max_age=14400)
+    return response
+
+
+async def api_op_stop_all(request: web.Request) -> web.Response:
+    """Plain HTTP stop, so it works from curl or a phone shortcut when sockets are flaky."""
+    if not is_operator(request):
+        return web.json_response({"ok": False}, status=401)
+    await room.stop_all("Operator")
+    return web.json_response({"ok": True, "epoch": room.epoch})
+
+
+# ---- WebSockets ------------------------------------------------------------
+
+async def ws_client(request: web.Request) -> web.StreamResponse:
+    origin = request.headers.get("Origin")
+    if origin and origin.split("://", 1)[-1] != request.host:
+        return web.Response(status=403, text="cross-origin socket refused")
+    role = request.query.get("role", "player")
+    sid = None
+    if role == "operator":
+        if not is_operator(request):
+            return web.Response(status=401)
+    elif role == "player":
+        sid = unsign(request.cookies.get("oos_sid"))
+        if sid not in room.sessions:
+            return web.Response(status=401, text="join first")
+    elif role != "board":
+        return web.Response(status=400)
+    ws = web.WebSocketResponse(heartbeat=20, max_msg_size=4096)
+    await ws.prepare(request)
+    room.sockets[ws] = {"role": role, "sid": sid}
+    await ws.send_json(room.snapshot(role, sid))
+    room.dirty.set()
+    try:
+        async for frame in ws:
+            if frame.type != WSMsgType.TEXT or role == "board":
+                continue
+            try:
+                msg = json.loads(frame.data)
+            except ValueError:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            code = await (handle_operator(msg) if role == "operator" else handle_player(msg, room.sessions[sid]))
+            await ws.send_json({"v": 1, "t": "result", "cid": msg.get("cid"), "ok": code == "ok", "code": code})
+            room.dirty.set()
+    finally:
+        room.sockets.pop(ws, None)
+        room.dirty.set()
+    return ws
+
+
+async def handle_player(msg: dict, sess: dict) -> str:
+    if not room.allow(sess):
+        return "rate_limited"
+    if msg.get("t") == "buy":
+        return await room.fire(msg.get("effect"), sess["nick"], sess=sess)
+    if msg.get("t") == "fix":
+        return await room.fix(sess)
+    return "unknown_type"
+
+
+async def handle_operator(msg: dict) -> str:
+    t = msg.get("t")
+    if t == "op.stop_all":
+        await room.stop_all("Operator")
+    elif t == "op.resume":
+        room.held = False
+        await room.command({"t": "resume", "epoch": room.epoch})
+        room.say("Operator: resumed")
+    elif t == "op.pause":
+        room.paused = bool(msg.get("on"))
+        room.say("Operator: audience paused" if room.paused else "Operator: audience open")
+    elif t == "op.fire":
+        return await room.fire(msg.get("effect"), "Operator", params=msg.get("params"), ttl_ms=msg.get("ttl_ms"))
+    elif t == "op.disable":
+        ack = await room.command({"t": "disable", "epoch": room.epoch, "activation": msg.get("activation")})
+        return "ok" if ack.get("ok") else str(ack.get("code"))
+    elif t == "op.reset_round":
+        room.cooldown.clear()
+        now = time.monotonic()
+        for sess in room.sessions.values():
+            sess["credits"], sess["at"] = float(WALLET_START), now
+        room.say("Operator: new round, wallets and cooldowns reset")
+    elif t == "op.config":
+        try:
+            room.max_concurrent = max(1, min(5, int(msg.get("max_concurrent", room.max_concurrent))))
+        except (TypeError, ValueError):
+            return "bad_params"
+    else:
+        return "unknown_type"
+    return "ok"
+
+
+async def ws_agent(request: web.Request) -> web.StreamResponse:
+    if not AGENT_TOKEN or not hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {AGENT_TOKEN}"):
+        return web.Response(status=401)
+    if room.online():
+        return web.Response(status=409, text="an agent is already connected")
+    ws = web.WebSocketResponse(heartbeat=None, max_msg_size=65536)
+    await ws.prepare(request)
+    room.agent, room.agent_seen = ws, time.monotonic()
+    try:
+        async for frame in ws:
+            if frame.type != WSMsgType.TEXT:
+                continue
+            room.agent_seen = time.monotonic()
+            try:
+                msg = json.loads(frame.data)
+            except ValueError:
+                continue
+            t = msg.get("t")
+            if t == "hello":
+                effects = msg.get("manifest", {}).get("effects", [])
+                room.manifest = {e["id"]: e for e in effects if isinstance(e, dict) and "id" in e}
+                room.epoch = max(room.epoch, int(msg.get("min_epoch", 0)))
+                was_held = room.held
+                room.adopt(msg.get("state", {}))
+                await ws.send_json({"v": 1, "t": "welcome", "epoch": room.epoch,
+                                    "heartbeat_ms": 3000, "deadman_ms": int(AGENT_TIMEOUT_S * 1000)})
+                if was_held and not room.held:                 # a stop outlives an agent restart
+                    room.held = True
+                    await ws.send_json({"v": 1, "t": "stop_all", "id": f"c_hold_{room.epoch}",
+                                        "epoch": room.epoch, "hold": True})
+                room.say(f"Agent connected with {len(room.manifest)} effects")
+            elif t == "state":
+                room.adopt(msg)
+                await ws.send_json({"v": 1, "t": "pong", "re": msg.get("id")})
+            elif t == "ack":
+                future = room.pending.get(msg.get("re"))
+                if future and not future.done():
+                    future.set_result(msg)
+            elif t == "event" and msg.get("kind") == "ended":
+                room.ended(msg)
+    finally:
+        if room.agent is ws:
+            room.agent = None
+            room.active = []
+            room.say("Agent disconnected")
+    return ws
+
+
+async def on_startup(app: web.Application) -> None:
+    global room
+    room = Room()
+    app["broadcaster"] = asyncio.create_task(room.broadcaster())
+
+
+def make_app() -> web.Application:
+    app = web.Application()
+    app.on_startup.append(on_startup)
+    app.add_routes([
+        web.get("/", page("index.html")), web.get("/board", page("board.html")),
+        web.get("/operator", page("operator.html")),
+        web.post("/api/join", api_join), web.get("/api/info", api_info), web.get("/qr.svg", qr_svg),
+        web.post("/api/op/login", api_op_login), web.post("/api/op/stop_all", api_op_stop_all),
+        web.get("/ws", ws_client), web.get("/agent", ws_agent),
+    ])
+    return app
+
+
+if __name__ == "__main__":
+    if not AGENT_TOKEN or not OPERATOR_TOKEN:
+        raise SystemExit("set OOS_AGENT_TOKEN and OOS_OPERATOR_TOKEN")
+    web.run_app(make_app(), host="0.0.0.0", port=int(os.environ.get("OOS_PORT", "8080")), print=None)

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Out of Sync: operator</title>
+<style>
+  :root { --bg:#0e1116; --card:#181d26; --line:#2a3140; --ink:#eef1f6; --dim:#93a0b4; --chaos:#ff5d73; --sync:#3ddc97; --gold:#ffd166; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; padding:1rem; max-width:44rem; margin:0 auto; }
+  button { border:0; border-radius:.7rem; padding:.7rem 1rem; font:600 1rem system-ui; background:#2f3848; color:var(--ink); min-height:2.8rem; }
+  #stop { width:100%; min-height:5.5rem; background:#e5263f; color:#fff; font-size:1.7rem; font-weight:800; letter-spacing:.04em; position:sticky; top:.5rem; z-index:2; }
+  .row { display:flex; gap:.6rem; flex-wrap:wrap; align-items:center; margin:.8rem 0; }
+  .pill { padding:.25rem .7rem; border-radius:2rem; background:var(--card); color:var(--dim); font-size:.85rem; }
+  .pill.ok { background:#12382a; color:var(--sync); } .pill.bad { background:#4a1722; color:#ffb3bf; }
+  h2 { font-size:.85rem; color:var(--dim); text-transform:uppercase; letter-spacing:.08em; margin:1.4rem 0 .5rem; }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:.8rem; padding:.6rem .8rem; display:flex; justify-content:space-between; align-items:center; gap:.8rem; margin-bottom:.5rem; }
+  .item small { color:var(--dim); display:block; }
+  #login { display:none; gap:.6rem; margin-top:20vh; }
+  #login input { flex:1; padding:.8rem; border-radius:.7rem; border:1px solid var(--line); background:var(--card); color:var(--ink); font-size:1rem; }
+  #log { color:var(--dim); font-size:.85rem; list-style:none; padding:0; }
+</style>
+</head>
+<body>
+<form id="login"><input id="token" type="password" placeholder="Operator token" autocomplete="off"><button>Open panel</button></form>
+<div id="panel" hidden>
+  <button id="stop">STOP ALL</button>
+  <div class="row">
+    <span class="pill" id="agent">desktop: …</span><span class="pill" id="held"></span><span class="pill" id="players"></span>
+  </div>
+  <div class="row">
+    <button id="resume">Resume</button>
+    <button id="pause">Pause audience</button>
+    <button id="round">New round</button>
+    <label>Max at once <select id="max"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
+  </div>
+  <h2>Running</h2><div id="active"></div>
+  <h2>Fire an effect (free, default settings)</h2><div id="menu"></div>
+  <h2>Log</h2><ul id="log"></ul>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let ws, snap = null, got = 0;
+function send(body) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ v:1, cid:String(Math.random()), ...body })); }
+function item(title, sub, label, onclick, disabled) {
+  const row = document.createElement("div"); row.className = "item";
+  row.innerHTML = "<div><b></b><small></small></div><button></button>";
+  row.querySelector("b").textContent = title; row.querySelector("small").textContent = sub;
+  const button = row.querySelector("button"); button.textContent = label; button.onclick = onclick; button.disabled = !!disabled;
+  return row;
+}
+function render() {
+  if (!snap) return;
+  const age = performance.now() - got, room = snap.room;
+  $("agent").textContent = room.agent_online ? "desktop: online" : "desktop: OFFLINE"; $("agent").className = "pill " + (room.agent_online ? "ok" : "bad");
+  $("held").textContent = room.held ? "STOPPED AND HELD" : room.paused ? "audience paused" : "live"; $("held").className = "pill " + (room.held ? "bad" : "ok");
+  $("players").textContent = room.players + " phones";
+  $("pause").textContent = room.paused ? "Open audience" : "Pause audience";
+  $("max").value = room.max_concurrent;
+  $("active").replaceChildren(...(snap.active.length ? snap.active.map(a =>
+    item(a.name, `${a.by} · ${Math.ceil(Math.max(0, a.remaining_ms - age) / 1000)} s left`, "Stop", () => send({ t:"op.disable", activation:a.activation }))) :
+    [Object.assign(document.createElement("small"), { textContent:"Nothing running." })]));
+  $("menu").replaceChildren(...snap.menu.map(m => item(m.name, `tier ${m.tier} · ${m.category} · ${Math.round(m.duration_ms / 1000)} s` + (m.cooldown_ms - age > 0 ? ` · cooling ${Math.ceil((m.cooldown_ms - age) / 1000)} s` : ""),
+    "Fire", () => send({ t:"op.fire", effect:m.effect }), m.active || room.held || !room.agent_online)));
+  $("log").replaceChildren(...snap.feed.slice().reverse().map(f => Object.assign(document.createElement("li"), { textContent:f.text })));
+}
+function connect() {
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?role=operator");
+  ws.onopen = () => { $("login").style.display = "none"; $("panel").hidden = false; };
+  ws.onmessage = ev => { const msg = JSON.parse(ev.data); if (msg.t === "snapshot") { snap = msg; got = performance.now(); render(); } };
+  ws.onclose = () => { if ($("panel").hidden) { $("login").style.display = "flex"; } else setTimeout(connect, 1000); };
+}
+$("login").onsubmit = async ev => {
+  ev.preventDefault();
+  const r = await fetch("/api/op/login", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ token:$("token").value }) });
+  $("token").value = "";
+  if (r.ok) connect(); else $("token").placeholder = "Wrong token";
+};
+// The stop button uses plain HTTP, so it still works when the socket is down.
+$("stop").onclick = () => fetch("/api/op/stop_all", { method:"POST" });
+$("resume").onclick = () => send({ t:"op.resume" });
+$("pause").onclick = () => send({ t:"op.pause", on:!(snap && snap.room.paused) });
+$("round").onclick = () => send({ t:"op.reset_round" });
+$("max").onchange =() => send({ t:"op.config", max_concurrent:Number($("max").value) });
+setInterval(render, 250);
+connect();
+</script>
+</body>
+</html>

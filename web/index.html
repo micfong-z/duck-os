@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Out of Sync</title>
+<style>
+  :root { --bg:#0e1116; --card:#181d26; --line:#2a3140; --ink:#eef1f6; --dim:#93a0b4; --chaos:#ff5d73; --sync:#3ddc97; --gold:#ffd166; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; padding-bottom:5.5rem; }
+  header { position:sticky; top:0; z-index:2; background:var(--bg); border-bottom:1px solid var(--line); padding:.75rem 1rem; display:flex; justify-content:space-between; align-items:center; gap:1rem; }
+  header .nick { font-weight:700; }
+  header .who { color:var(--dim); font-size:.8rem; }
+  .wallet { text-align:right; font-variant-numeric:tabular-nums; }
+  .wallet b { font-size:1.6rem; color:var(--gold); }
+  #status { margin:.75rem 1rem 0; padding:.6rem .8rem; border-radius:.6rem; background:var(--card); color:var(--dim); font-size:.9rem; }
+  #status.bad { color:#fff; background:#7a2233; }
+  main { padding:.75rem 1rem; display:grid; gap:.75rem; }
+  .fx { background:var(--card); border:1px solid var(--line); border-radius:.9rem; padding:.8rem; display:grid; grid-template-columns:1fr auto; gap:.25rem .75rem; align-items:center; }
+  .fx h2 { margin:0; font-size:1.05rem; }
+  .fx p { margin:0; color:var(--dim); font-size:.85rem; grid-column:1; }
+  .fx .meta { grid-column:1; font-size:.75rem; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; }
+  .fx button { grid-row:1 / span 3; grid-column:2; min-width:5.5rem; min-height:3.5rem; border:0; border-radius:.8rem; background:var(--chaos); color:#fff; font:700 1.05rem system-ui; }
+  .fx button:disabled { background:#3a4252; color:var(--dim); }
+  .fx.on { border-color:var(--chaos); box-shadow:0 0 0 1px var(--chaos) inset; }
+  .t1 { color:var(--sync); } .t2 { color:var(--gold); } .t3 { color:var(--chaos); }
+  footer { position:fixed; left:0; right:0; bottom:0; background:var(--bg); border-top:1px solid var(--line); padding:.6rem 1rem calc(.6rem + env(safe-area-inset-bottom)); }
+  #fix { width:100%; min-height:3.2rem; border:0; border-radius:.8rem; background:var(--sync); color:#06281a; font:700 1.05rem system-ui; }
+  #fix:disabled { background:#3a4252; color:var(--dim); }
+  #feed { margin:0 1rem; padding:0; list-style:none; color:var(--dim); font-size:.85rem; }
+  #feed li { padding:.3rem 0; border-top:1px solid var(--line); }
+  #toast { position:fixed; left:50%; bottom:5.5rem; transform:translateX(-50%); background:#fff; color:#111; padding:.5rem .9rem; border-radius:2rem; font-size:.9rem; opacity:0; transition:opacity .2s; pointer-events:none; }
+  #toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <div><div class="who">You are</div><div class="nick" id="nick">joining…</div></div>
+  <div class="wallet"><b id="credits">0</b><div class="who">fake credits</div></div>
+</header>
+<div id="status">Connecting…</div>
+<main id="menu"></main>
+<ul id="feed"></ul>
+<footer><button id="fix" disabled>Re-sync the oldest effect</button></footer>
+<div id="toast"></div>
+<script>
+const $ = id => document.getElementById(id);
+const WHY = { insufficient_credits:"Not enough credits yet", cooldown:"Cooling down", busy:"Too much chaos already: wait for a slot",
+  already_active:"Already running", exclusive_conflict:"Something similar is running", paused:"The operator paused the audience",
+  held:"Everything is stopped for now", agent_offline:"The desktop is offline", rate_limited:"Slow down a little",
+  nothing_to_fix:"Nothing to fix yet", not_available:"Not available", agent_timeout:"The desktop did not answer" };
+let ws, snap = null, got = 0, retry = 500;
+
+function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("show"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 1800); }
+function send(body) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ v:1, cid:crypto.randomUUID ? crypto.randomUUID() : String(Math.random()), ...body })); }
+
+function render() {
+  if (!snap) return;
+  const age = performance.now() - got, room = snap.room, you = snap.you || { nick:"?", credits:0 };
+  const credits = Math.min(100, you.credits + Math.floor(age / 1000));
+  $("nick").textContent = you.nick; $("credits").textContent = credits;
+  const status = $("status");
+  const blocked = !room.agent_online ? "The desktop is offline. Hold on." : room.held ? "Everything is stopped. Back in a moment." : room.paused ? "The operator has paused the audience." : "";
+  status.textContent = blocked || `${snap.active.length} of ${room.max_concurrent} effects running. Spend credits to knock the desktop out of sync.`;
+  status.className = blocked ? "bad" : "";
+  const full = snap.active.length >= room.max_concurrent;
+  $("menu").replaceChildren(...snap.menu.map(m => {
+    const cool = Math.max(0, m.cooldown_ms - age), run = snap.active.find(a => a.effect === m.effect);
+    const left = run ? Math.max(0, run.remaining_ms - age) : 0;
+    const card = document.createElement("section"); card.className = "fx" + (run ? " on" : "");
+    const label = run ? `ON ${Math.ceil(left / 1000)}s` : cool > 0 ? `${Math.ceil(cool / 1000)}s` : `${m.price}`;
+    card.innerHTML = `<h2></h2><p></p><div class="meta"><span class="t${m.tier}">tier ${m.tier}</span> · ${m.category} · ${Math.round(m.duration_ms / 1000)} s</div><button></button>`;
+    card.querySelector("h2").textContent = m.name; card.querySelector("p").textContent = m.description;
+    const button = card.querySelector("button"); button.textContent = label;
+    button.disabled = !!blocked || !!run || cool > 0 || full || credits < m.price;
+    button.onclick = () => send({ t:"buy", effect:m.effect });
+    return card;
+  }));
+  const fix = $("fix"); fix.textContent = `Re-sync the oldest effect (${room.fix_price})`;
+  fix.disabled = !!blocked || !snap.active.length || credits < room.fix_price;
+  $("feed").replaceChildren(...snap.feed.slice().reverse().map(f => Object.assign(document.createElement("li"), { textContent:f.text })));
+}
+
+async function connect() {
+  try {
+    const joined = await fetch("/api/join", { method:"POST" });
+    if (!joined.ok) throw new Error("join failed");
+  } catch (e) { $("status").textContent = "Cannot reach the server. Retrying…"; return setTimeout(connect, 2000); }
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?role=player");
+  ws.onopen = () => { retry = 500; };
+  ws.onmessage = ev => {
+    const msg = JSON.parse(ev.data);
+    if (msg.t === "snapshot") { snap = msg; got = performance.now(); render(); }
+    else if (msg.t === "result" && !msg.ok) toast(WHY[msg.code] || msg.code);
+  };
+  ws.onclose = () => { $("status").textContent = "Reconnecting…"; setTimeout(connect, retry); retry = Math.min(5000, retry * 2); };
+}
+$("fix").onclick = () => send({ t:"fix" });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && (!ws || ws.readyState > 1)) connect(); });
+setInterval(render, 250);
+connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,188 @@
+"""Effect registry and runtime: the safety core of the agent.
+
+The registry in this process is the only allow-list that matters. A command is
+an effect id plus numbers; ids are looked up here, numbers are clamped here, and
+every activation has a time limit that runs on the monotonic clock whether or
+not the control server is still reachable.
+"""
+from __future__ import annotations
+
+import asyncio
+import itertools
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional
+
+log = logging.getLogger("oos.core")
+
+GLOBAL_MAX_TTL_MS = 60_000
+
+
+@dataclass
+class Param:
+    min: int
+    max: int
+    default: int
+    unit: str = ""
+
+    def clamp(self, value) -> int:
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            value = self.default
+        return max(self.min, min(self.max, value))
+
+
+class Effect:
+    """Subclass, fill in the class attributes, implement start and stop.
+    stop must be safe to call twice and must fully undo start."""
+    id = ""
+    name = ""
+    description = ""
+    category = "misc"
+    group = ""                      # effects sharing a group never run together
+    tier = 1                        # 1 nudge, 2 glitch, 3 meltdown
+    params: Dict[str, Param] = {}
+    default_duration_ms = 15_000
+    max_duration_ms = 30_000
+    cooldown_ms = 20_000
+
+    async def start(self, params: Dict[str, int]) -> None:
+        raise NotImplementedError
+
+    async def stop(self) -> None:
+        raise NotImplementedError
+
+    def manifest(self) -> dict:
+        return {
+            "id": self.id, "name": self.name, "description": self.description,
+            "category": self.category, "exclusive_group": self.group or self.id, "tier": self.tier,
+            "params": {k: vars(p) for k, p in self.params.items()},
+            "default_duration_ms": self.default_duration_ms,
+            "max_duration_ms": self.max_duration_ms, "cooldown_ms": self.cooldown_ms,
+        }
+
+
+@dataclass
+class Activation:
+    id: str
+    effect: Effect
+    params: Dict[str, int]
+    expires: float                  # time.monotonic()
+
+    def remaining_ms(self) -> int:
+        return max(0, int((self.expires - time.monotonic()) * 1000))
+
+
+@dataclass
+class Runtime:
+    effects: List[Effect]
+    active: Dict[str, Activation] = field(default_factory=dict)
+    min_epoch: int = 0
+    held: bool = False
+    seq: int = 0
+    on_change: Optional[Callable[[], None]] = None
+    on_event: Optional[Callable[[dict], None]] = None
+
+    def __post_init__(self) -> None:
+        self.registry = {e.id: e for e in self.effects}
+        self._ids = itertools.count(1)
+        self._lock = asyncio.Lock()
+
+    def manifest(self) -> dict:
+        return {"effects": [e.manifest() for e in self.effects]}
+
+    def state(self) -> dict:
+        return {"seq": self.seq, "min_epoch": self.min_epoch, "held": self.held,
+                "active": [{"activation": a.id, "effect": a.effect.id, "params": a.params,
+                            "remaining_ms": a.remaining_ms()} for a in self.active.values()]}
+
+    def _changed(self) -> None:
+        self.seq += 1
+        if self.on_change:
+            self.on_change()
+
+    async def enable(self, effect_id, params=None, ttl_ms=None, epoch=0, activation=None) -> dict:
+        async with self._lock:
+            effect = self.registry.get(effect_id)
+            if effect is None:
+                return {"ok": False, "code": "unknown_effect"}
+            if self.held:
+                return {"ok": False, "code": "held"}
+            if int(epoch or 0) < self.min_epoch:
+                return {"ok": False, "code": "stale_epoch"}
+            group = effect.group or effect.id
+            if any((a.effect.group or a.effect.id) == group for a in self.active.values()):
+                return {"ok": False, "code": "exclusive_conflict"}
+            params = params if isinstance(params, dict) else {}
+            applied = {k: p.clamp(params.get(k, p.default)) for k, p in effect.params.items()}
+            try:
+                ttl = int(ttl_ms)
+            except (TypeError, ValueError):
+                ttl = effect.default_duration_ms
+            ttl = max(1000, min(ttl, effect.max_duration_ms, GLOBAL_MAX_TTL_MS))
+            try:
+                await effect.start(applied)
+            except Exception as exc:                                  # a plugin must never take the agent down
+                log.exception("start failed for %s", effect_id)
+                try:
+                    await effect.stop()
+                except Exception:
+                    pass
+                return {"ok": False, "code": "plugin_error", "msg": str(exc)[:200]}
+            act = Activation(str(activation or f"a_{next(self._ids)}"), effect, applied,
+                             time.monotonic() + ttl / 1000)
+            self.active[act.id] = act
+            log.info("ON  %s %s for %d ms", effect_id, applied, ttl)
+            self._changed()
+            return {"ok": True, "activation": act.id, "applied": applied, "remaining_ms": ttl}
+
+    async def _end(self, act: Activation, reason: str) -> None:
+        self.active.pop(act.id, None)
+        try:
+            await act.effect.stop()
+        except Exception:
+            log.exception("stop failed for %s", act.effect.id)
+        log.info("OFF %s (%s)", act.effect.id, reason)
+        if self.on_event:
+            self.on_event({"kind": "ended", "activation": act.id, "effect": act.effect.id, "reason": reason})
+
+    async def disable(self, activation: str, reason: str = "disabled") -> dict:
+        async with self._lock:
+            act = self.active.get(str(activation))
+            if act is None:
+                return {"ok": True, "code": "not_active"}
+            await self._end(act, reason)
+            self._changed()
+            return {"ok": True}
+
+    async def stop_all(self, reason: str, epoch: Optional[int] = None, hold: bool = False) -> dict:
+        async with self._lock:
+            if epoch is not None:
+                self.min_epoch = max(self.min_epoch, int(epoch))
+            if hold:
+                self.held = True
+            for act in list(self.active.values()):
+                await self._end(act, reason)
+            self._changed()
+            return {"ok": True}
+
+    async def resume(self, epoch: Optional[int] = None) -> dict:
+        if epoch is not None:
+            self.min_epoch = max(self.min_epoch, int(epoch))
+        self.held = False
+        self._changed()
+        return {"ok": True}
+
+    async def ttl_loop(self) -> None:
+        while True:
+            await asyncio.sleep(0.2)
+            now = time.monotonic()
+            expired = [a for a in self.active.values() if a.expires <= now]
+            if expired:
+                async with self._lock:
+                    for act in expired:
+                        if act.id in self.active:
+                            await self._end(act, "ttl")
+                    self._changed()
