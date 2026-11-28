@@ -7,8 +7,9 @@ user) and reads exactly what reaches their screens:
   * one sits at its prompt: it must get the scare, on the alternate screen, and get its own
     screen back when the effect stops;
   * one is busy running a command: it must get nothing.
-It also crops the desktop's own terminal off the screen before, during and after, and checks that
-a file the scare "removes" is still there.
+Then the whole screen "crashes" into a kernel panic for a few seconds and comes back by itself.
+It also crops the desktop's own terminal off the screen before, during and after, reads the
+pointer pixels a VNC viewer gets, and checks that a file the scare "removes" is still there.
 """
 import asyncio
 import fcntl
@@ -23,11 +24,21 @@ import termios
 import time
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import ENV, check, operator, results  # noqa: E402
+from e2e import ENV, Rfb, check, find_window, operator, results  # noqa: E402
 
 ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
 TERMINAL = (540, 415, 700, 260)          # inside the desktop's terminal window, default layout
 SENTINEL = "/home/demo/oos-sentinel.txt"
+HAND = (200, 650)                         # empty black desktop in the default layout
+
+
+def wait_for(predicate, timeout):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def crop(x0, y0, w, h):
@@ -80,6 +91,11 @@ async def run():
         fh.write("still here\n")
     idle, idle_proc = shell("/tmp")
     busy, busy_proc = shell("/tmp")
+    rfb = Rfb()
+    rfb.pointer(*HAND)
+
+    def pointer_lit():
+        return rfb.lit_pixels(HAND[0] - 2, HAND[1] - 2)[0]
     try:
         drain(idle, 1.0)
         os.write(busy, b"sleep 60\n")             # the shell now waits on a foreground command
@@ -94,14 +110,35 @@ async def run():
         check("idle terminal: the command is typed out", b"rm -rf / --no-preserve-root" in seen)
         check("idle terminal: files are 'removed'", seen.count(b"removed '") > 50, f"{seen.count(b'removed ')} lines")
         check("idle terminal: the fake prompt has the shell's real directory", b":\x1b[01;34m/tmp\x1b[00m$ " in seen)
-        check("idle terminal: it owns up", b"just kidding" in seen)
+        check("idle terminal: no confession", b"kidding" not in seen)
         check("busy terminal: left alone", drain(busy, 0.2) == b"")
         check("desktop terminal: shows the scare", before and during and before != during)
 
+        check("crash: a full-screen panic layer appears", wait_for(lambda: find_window("oos-picture") != "", 3))
+        time.sleep(0.3)
+        check("crash: the real pointer is hidden", pointer_lit() == 0, f"{pointer_lit()} lit pixels at the hand")
+        seen = drain(idle, 0.2)
+        check("crash: the terminals are still on the scare", LEAVE_ALT not in seen)
+        check("reboot: the panic clears by itself", wait_for(lambda: find_window("oos-picture") == "", 6))
+        seen += drain(idle, 0.5)
+        check("reboot: idle terminal gets its own screen back", LEAVE_ALT in seen)
+        check("reboot: desktop terminal looks exactly as before", crop(*TERMINAL) == before)
+        check("reboot: the real pointer is back", pointer_lit() > 10, f"{pointer_lit()} lit pixels")
+        snap = await op.until(lambda s: True, 2)
+        check("the effect stays on until it is stopped", any(a["effect"] == "terminal.fake_rm" for a in snap["active"]))
+        await op.clear()
+
+        # Stopped in the middle of the crash: everything must come back at once.
+        await op.call(t="op.reset_round")
+        drain(idle, 0.3)
+        check("fire again", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=15000) == "ok")
+        check("crash again", wait_for(lambda: find_window("oos-picture") != "", 12))
         await op.clear()
         time.sleep(0.5)
-        check("undo: idle terminal gets its own screen back", LEAVE_ALT in drain(idle, 0.5))
-        check("undo: desktop terminal looks exactly as before", crop(*TERMINAL) == before)
+        check("stop mid-crash: the panic layer is gone", find_window("oos-picture") == "")
+        check("stop mid-crash: idle terminal gets its own screen back", LEAVE_ALT in drain(idle, 0.5))
+        check("stop mid-crash: the real pointer is back", pointer_lit() > 10, f"{pointer_lit()} lit pixels")
+        check("stop mid-crash: desktop terminal looks exactly as before", crop(*TERMINAL) == before)
         check("nothing was deleted", os.path.exists(SENTINEL) and os.path.exists("/usr/bin/bash"))
         os.write(idle, b"echo alive\n")
         check("undo: the idle shell still works", b"alive" in drain(idle, 1.0))

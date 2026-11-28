@@ -5,7 +5,8 @@ device are displayed, not run. Nothing typed, nothing executed, nothing deleted.
 
 Every effect here draws on the terminal's alternate screen (the one full-screen programs such as
 less and vim use). Leaving it puts back the user's screen exactly as it was, scrollback included,
-so stop() is an exact undo however much was printed.
+so stop() is an exact undo however much was printed. Anything drawn over the desktop is an overlay
+layer (agent/oos_agent/overlay.py), which stop() destroys.
 """
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ import socket
 from typing import Dict, List, Optional
 
 from ..core import Effect
+from ..overlay import Layer, Overlay
+from .display import OVERLAY
 
 log = logging.getLogger("oos.terminal")
 
@@ -108,22 +111,69 @@ class _Screen:
             pass
 
 
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+TRACE = ["dump_stack_lvl+0x48/0x70", "panic+0x346/0x3a0", "do_exit+0x9b1/0xb20",
+         "do_group_exit+0x35/0x90", "get_signal+0x8ff/0x950", "arch_do_signal_or_restart+0x39/0x120",
+         "irqentry_exit_to_user_mode+0x18c/0x1e0", "asm_exc_page_fault+0x27/0x30"]
+
+
+def crash_screen(width: int, height: int):
+    """A kernel panic on the text console, as an Ubuntu machine shows it when init is gone: light
+    grey monospace on black, timestamps from the real uptime. Text only: no logos."""
+    from PIL import Image, ImageDraw, ImageFont
+    try:
+        with open("/proc/uptime") as fh:
+            up = float(fh.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        up = 1873.0
+    why = "Attempted to kill init! exitcode=0x00000100"
+    body = [
+        "systemd[1]: Failed to execute /sbin/init: No such file or directory",
+        "Kernel panic - not syncing: " + why,
+        "CPU: 2 PID: 1 Comm: systemd Not tainted 6.8.0-51-generic #52-Ubuntu",
+        "Hardware name: QEMU Standard PC (Q35 + ICH9, 2009), BIOS 1.16.3-debian-1.16.3-2 04/01/2014",
+        "Call Trace:", " <TASK>", *("  " + t for t in TRACE), " </TASK>",
+        "Kernel Offset: 0x2a600000 from 0xffffffff81000000 (relocation range: 0xffffffff80000000-0xffffffffbfffffff)",
+    ]
+    lines = [f"[{up + i * 0.000231:12.6f}] {text}" for i, text in enumerate(body)]
+    lines.append(f"---[ end Kernel panic - not syncing: {why} ]---")
+    img = Image.new("RGB", (width, height), (0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype(FONT, 15)
+    except OSError:
+        font = ImageFont.load_default()
+    y = 8
+    for line in lines:
+        draw.text((8, y), line, font=font, fill=(170, 170, 170))
+        y += 19
+    draw.rectangle((8, y + 3, 16, y + 18), fill=(170, 170, 170))     # the console cursor, not blinking
+    return img
+
+
 class FakeRm(Effect):
     """The fake rm -rf scare: the volunteer's terminal shows `sudo rm -rf /` running, file after
-    real file "removed", then admits it was a joke. Also fired as a penalty by the resync challenge."""
+    real file "removed", then the whole machine "crashes" into a kernel panic screen for a few
+    seconds. Then the screen and the terminals come back as they were, as if after a reboot, and
+    the effect sits idle until it ends: during a round a penalty troll stays on, and a crash screen
+    that never left would make the desktop unusable. Also fired as a penalty by the resync challenge."""
     id, name = "terminal.fake_rm", "rm -rf /"
-    description = "The terminal starts deleting everything. (It deletes nothing.)"
+    description = "The terminal deletes everything and the machine crashes. (Nothing is deleted.)"
     category, group, tier = "terminal", "terminal-screen", 3
-    default_duration_ms = 9_000
-    max_duration_ms = 12_000
+    default_duration_ms = 12_000
+    max_duration_ms = 15_000
     cooldown_ms = 60_000
 
     LINES_PER_S = 45
-    SCARE_S = 5.0
+    SCARE_S = 4.0
+    CRASH_S = 4.0
 
-    def __init__(self):
+    def __init__(self, overlay: Overlay = OVERLAY):
+        self.overlay = overlay
         self.screens: List[_Screen] = []
         self.task: Optional[asyncio.Task] = None
+        self.crash: Optional[Layer] = None
+        self.hidden = False
 
     async def start(self, params: Dict[str, int]):
         await self.stop()
@@ -166,14 +216,29 @@ class FakeRm(Effect):
                     self._all(f"removed directory '{os.path.dirname(path)}'\r\n".encode())
                 await asyncio.sleep(step)
             self._all(b"rm: cannot remove '/proc/1/mem': Operation not permitted\r\n")
-            await asyncio.sleep(0.8)
-            self._all(b"\r\n\x1b[1;33m  just kidding. nothing was deleted.\x1b[0m\r\n\r\n")
-            for s in self.screens:
-                s.write(s.prompt)
+            await asyncio.sleep(0.6)
+            width, height = self.overlay.size()
+            image = await asyncio.to_thread(crash_screen, width, height)
+            self.crash = self.overlay.picture(image)
+            self.overlay.hide_cursor()
+            self.hidden = True
+            await asyncio.sleep(self.CRASH_S)
+            self._restore()                         # "rebooted": everything back as it was
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("fake rm stopped drawing")
+
+    def _restore(self) -> None:
+        if self.crash:
+            self.crash.destroy()
+            self.crash = None
+        if self.hidden:
+            self.hidden = False
+            self.overlay.show_cursor()
+        for s in self.screens:
+            s.close()
+        self.screens = []
 
     async def stop(self):
         if self.task:
@@ -183,6 +248,4 @@ class FakeRm(Effect):
             except (asyncio.CancelledError, Exception):
                 pass
             self.task = None
-        for s in self.screens:
-            s.close()
-        self.screens = []
+        self._restore()
