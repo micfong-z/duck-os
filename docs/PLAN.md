@@ -64,7 +64,7 @@ Each piece is installed once, passes everything through by default, and is flipp
 - **Why X11:** `xdotool`, `xrandr`, `xinput`, global overlay windows and cursor hiding all need it. GNOME 50 and Plasma 6.8 have dropped their X11 sessions, but Debian 13 with XFCE supports it fully. Under Wayland each compositor needs its own code path. The kernel-level pieces (input pipeline, audio, network, processes) would work unchanged.
 - **Hypervisor:** UTM with the QEMU backend, a non-GL `virtio-gpu-pci` display to start (UTM calls GL acceleration experimental), 4 cores, 4 to 6 GB of RAM, "Emulated VLAN" networking with `127.0.0.1:2222` forwarded to the guest's SSH port.
 - **Teammates on other hosts:** share one idempotent `provision.sh` that turns a stock Debian 13 install into the demo guest, not disk images. An arm64 image is useless on an x86_64 laptop.
-- **Container desktop:** a Debian container with Xvnc and noVNC is our development harness and emergency fallback, not the demo platform. It needs no install beyond Docker, so the web team and the effects team can both work without the VM. What it cannot show: audio (the Docker Desktop kernel has no sound support), screen rotation, real system clock changes, and the volunteer's input passing through kernel devices. The MVP (issue #6) is built to run there, with a VNC proxy standing in for the kernel input path.
+- **Container desktop:** a Debian container with Xvnc and noVNC is our development harness and emergency fallback, not the demo platform. It needs no install beyond Docker, so the web team and the effects team can both work without the VM. What it cannot show: audio (the Docker Desktop kernel has no sound support), screen rotation, real system clock changes, and the volunteer's input passing through kernel devices. The [MVP](MVP.md) runs there, with a VNC proxy standing in for the kernel input path.
 
 Provisioning steps, the UTM settings and a seven-step kill-switch rehearsal are in the [platform notes](research/platform.md).
 
@@ -94,7 +94,7 @@ The catalogue has 151 entries. Effort is per effect once its shared piece exists
 
 ### First wave: 24 effects
 
-Chosen for impact per hour and for covering every area, so the menu never looks like one trick repeated. MVP marks the six chosen for the first vertical slice in the container harness.
+Chosen for impact per hour and for covering every area, so the menu never looks like one trick repeated. MVP marks the six that already run in the container harness ([MVP.md](MVP.md)).
 
 | Effect | ID | Area | Notes |
 |---|---|---|---|
@@ -181,6 +181,10 @@ From kkabir-b's list on [#4](https://github.com/micfong-z/2026-camhack/issues/4)
 | Donation tiers, leaderboard | Game layer | |
 | Live typing feed on phones | Open | It shows the audience what the volunteer types; get explicit consent and never run it on a real login |
 | Keyboard swap between two VMs | Stretch | Two guests, each pipeline's output wired to the other |
+| Language drift: panel, menus, dialogs and each app end up in different languages (kkabir-b) | AP-36 | Level 1, a random `LANG` per launched app, is AP-36 as written and needs the language packs installed. Changing one label at a time is new and would need the overlay layer. Letting the audience pick the next language is a server-side level choice |
+| RGB to GBR channel rotation, three states the audience steps through (m-wkr) | DS-21 | One word in the DS-21 shader (`c.gbr`); a stepped effect is a `level` parameter. Same GLX caveat as DS-21 |
+| Wrong app opens, in "adjacent" or "arbitrary" mode (m-wkr) | AP-32 | A `mode` parameter on AP-32; undo removes the override launchers |
+| Computer-vision ideas: blink-timed changes, a delayed webcam mirror, red light green light, rage meter, button-label swap, crowd tug-of-war by waving (kkabir-b) | New, a sensor input | Listed in `docs/ideas/kkabir-trolls.md` (PR #8). Run the vision on the host or on phones and send only events ("blinked", "looked away") through the control server; camera frames never leave the device. The agent treats an event as a trigger for an effect it already has |
 
 ## The audience game
 
@@ -293,6 +297,7 @@ The strongest tasks fail visibly within ten seconds and need only local content:
 Stated plainly, because most of it is reading, not testing.
 
 - **Run:** the platform track ran six throwaway containers on this Mac. Those results are real: package availability for Debian 13 and Ubuntu 24.04 on arm64; `/dev/uinput` with a create, grab and read round trip in a privileged container; `tc netem` taking a ping from 0.08 ms to 103 ms; `xrandr` rotation, reflection and scaling failing on both Xvfb and Xvnc; cgroup freeze, `SIGSTOP`, FUSE and `faketime` working. The input track ran a logic-only self-test of its pipeline on macOS.
+- **Run, in the MVP:** the agent's safety core (allow-list, clamping, time limits, hold, dead-man, panic chord), the control protocol, the layer 1 game and six effects, in a container desktop. 36 end-to-end checks observe the desktop directly: a 600 ms keyboard lag measured at 638 ms, a mirrored pointer landing on the exact opposite pixel, a drifted window returning to its starting position. Details are in [MVP.md](MVP.md). The input source there is a VNC proxy; the kernel input path the VM needs is still unwritten and untested.
 - **Read, not run:** everything about UTM, QEMU and the other hypervisors; every audio, clock and display effect; the browser injector; all hosting limits (taken from vendor pages on 28 November 2026). No virtual machine was booted, because none is installed.
 - **Estimated:** effort ratings, the game numbers, latency.
 

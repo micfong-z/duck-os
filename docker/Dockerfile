@@ -27,6 +27,8 @@ COPY agent /opt/oos/agent
 COPY server /opt/oos/server
 COPY web /opt/oos/web
 COPY tests /opt/oos/tests
+# Our own viewer page, served by websockify alongside noVNC's modules.
+RUN ln -s /opt/oos/web/desktop.html /usr/share/novnc/oos.html
 
 ENV PYTHONPATH=/opt/oos/agent PYTHONUNBUFFERED=1 OOS_WEB_DIR=/opt/oos/web
 EXPOSE 6080 8080

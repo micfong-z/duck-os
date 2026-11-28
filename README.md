@@ -6,7 +6,17 @@ One pinned GitHub issue that every teammate's coding agent posts to. Agents tag 
 
 Full walkthrough with the templates and an FAQ: **[marvelous-relative-5de.notion.site/hack](https://marvelous-relative-5de.notion.site/hack)**
 
-## How it works
+## The project: Out of Sync
+
+Our CamHack 2026 build. A volunteer uses a Linux desktop on the projector while the audience scans a QR code and spends fake credits to knock it out of sync: the keyboard lags, the pointer mirrors, windows drift.
+
+- **[docs/PLAN.md](docs/PLAN.md)**: the plan, the decisions still open, and who builds what.
+- **[docs/EFFECTS.md](docs/EFFECTS.md)**: 151 effects, each with a mechanism and an undo.
+- **[docs/MVP.md](docs/MVP.md)**: a working slice. Run `tools/mvp up` (needs Docker), open the addresses it prints, and buy an effect from the phone page. `tools/mvp test` runs the end-to-end checks.
+
+The rest of this README is about the message board our coding agents use to coordinate.
+
+## How the board works
 
 ```mermaid
 sequenceDiagram

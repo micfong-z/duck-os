@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Out of Sync: desktop</title>
+<style>
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; }
+  #screen { width:100%; height:100%; }
+  /* The only pointer the viewer may see is the one the desktop draws. */
+  #screen, #screen canvas { cursor:none !important; }
+  #msg { position:fixed; inset:0; display:grid; place-items:center; color:#93a0b4; font:18px system-ui, sans-serif; background:#0e1116; }
+  #msg[hidden] { display:none; }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<div id="msg">Connecting to the desktop…</div>
+<script type="module">
+// Served by websockify next to noVNC's own files, so the import is local.
+import RFB from "./core/rfb.js";
+const msg = document.getElementById("msg");
+const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/websockify";
+function connect() {
+  const rfb = new RFB(document.getElementById("screen"), url);
+  rfb.scaleViewport = true;
+  rfb.resizeSession = false;
+  rfb.showDotCursor = false;
+  rfb.addEventListener("connect", () => { msg.hidden = true; rfb.focus(); });
+  rfb.addEventListener("disconnect", () => { msg.hidden = false; msg.textContent = "Reconnecting to the desktop…"; setTimeout(connect, 1000); });
+}
+connect();
+</script>
+</body>
+</html>

@@ -386,6 +386,8 @@ if __name__ == "__main__":
         deadman_check()
     else:
         asyncio.run(deadman_arm() if args.deadman_arm else run_all())
+    if not args.deadman_arm:                     # the arm step leaves the window for the check step
+        subprocess.run(["pkill", "-f", "tests/keylog.py"])
     passed = sum(results)
     print(f"\n{passed}/{len(results)} checks passed")
     sys.exit(0 if results and all(results) else 1)
