@@ -11,7 +11,7 @@ Every check observes the desktop:
     effect puts it and nothing where the hidden real pointer is.
 
 The cursor checks assume the default layout, like e2e.py: the empty desktop is black at
-(1000, 150), (900, 250) and (200, 650), and the empty terminal is black at (1079, 650).
+(1000, 150), (900, 250), (200, 650) and (1079, 69).
 """
 import asyncio
 import hashlib
@@ -111,16 +111,16 @@ async def cursor_checks(op, rfb):
     check("undo: the sprite is gone", find_window("oos-cursor") == "")
     check("undo: the real pointer is painted again", lit(b) > 10, f"{lit(b)} lit pixels")
 
-    # Two spots that mirror each other and are both black in the default layout: empty desktop
-    # bottom left, the empty terminal bottom right.
+    # Two spots that are each other's opposite point (flipped left-right and up-down) and are
+    # both empty black desktop in the default layout: bottom left and top right.
     hand = (200, 650)
-    a = (rfb.width - 1 - hand[0], hand[1])
+    a = (rfb.width - 1 - hand[0], rfb.height - 1 - hand[1])
     rfb.pointer(*hand)
     time.sleep(0.3)
     check("baseline: the mirror spot is dark", lit(a) == 0 and lit(hand) > 10, f"{lit(a)} at the mirror spot, {lit(hand)} at the hand")
     check("fire wrong-side cursor", await op.call(t="op.fire", effect="display.cursor_mirror", ttl_ms=10000) == "ok")
     time.sleep(0.4)
-    check("mirror: arrow on the other side, nothing at the hand", lit(a) > 10 and lit(hand) == 0,
+    check("mirror: arrow at the opposite point, nothing at the hand", lit(a) > 10 and lit(hand) == 0,
           f"{lit(a)} at the mirrored spot, {lit(hand)} at the hand")
     await op.clear()
     time.sleep(0.3)

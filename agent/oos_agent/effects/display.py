@@ -175,14 +175,15 @@ class CursorLag(_FakeCursor):
 
 class CursorMirror(_FakeCursor):
     id, name = "display.cursor_mirror", "Wrong-side cursor"
-    description = "The arrow you see is on the other side of the screen. Clicks land where the hand really is."
+    description = ("The arrow you see is at the opposite point of the screen, flipped left-right and "
+                   "up-down. Clicks land where the hand really is.")
     tier = 3
     default_duration_ms = 12_000
     max_duration_ms = 15_000
 
     async def start(self, params):
-        self.width = self.overlay.size()[0]
+        self.width, self.height = self.overlay.size()
         await super().start(params)
 
     def target(self, now, x, y, params):
-        return self.width - 1 - x, y
+        return self.width - 1 - x, self.height - 1 - y
