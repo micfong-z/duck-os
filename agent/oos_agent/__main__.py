@@ -79,6 +79,8 @@ class Control:
                 ack = await self.rt.stop_all("stop_all", msg.get("epoch"), bool(msg.get("hold")))
             elif t == "resume":
                 ack = await self.rt.resume(msg.get("epoch"))
+            elif t == "test_mode":                                   # TEMPORARY (test mode)
+                ack = await self.rt.set_test_mode(bool(msg.get("on")))
             else:
                 ack = {"ok": False, "code": "unknown_type"}
             if mid:
@@ -142,7 +144,8 @@ class Control:
 
 async def amain(args) -> None:
     state = InputState()
-    rt = Runtime(effects.build(state, screen_size))
+    rt = Runtime(effects.build(state, screen_size),
+                 allow_test_mode=os.environ.get("OOS_ALLOW_TEST_MODE") == "1")   # TEMPORARY (test mode)
     loop = asyncio.get_running_loop()
     state.on_panic = lambda: loop.create_task(rt.stop_all("panic", hold=True))
     control = Control(rt, args.server, args.token)

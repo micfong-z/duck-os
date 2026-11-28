@@ -69,6 +69,7 @@ case "${1:-help}" in
     ;;
   test)
     load_env
+    dc exec -T desktop python3 /opt/oos/tests/test_core.py
     dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e.py
     echo "--- dead-man: freezing the control server while an effect is on"
     dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e.py --deadman-arm

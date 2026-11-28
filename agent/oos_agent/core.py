@@ -17,6 +17,7 @@ from typing import Callable, Dict, List, Optional
 log = logging.getLogger("oos.core")
 
 GLOBAL_MAX_TTL_MS = 60_000
+TEST_MAX_TTL_MS = 3_600_000         # TEMPORARY (test mode): the limit while test mode is on
 
 
 @dataclass
@@ -84,6 +85,10 @@ class Runtime:
     seq: int = 0
     on_change: Optional[Callable[[], None]] = None
     on_event: Optional[Callable[[dict], None]] = None
+    # TEMPORARY (test mode): lets a tester keep effects on for up to TEST_MAX_TTL_MS.
+    # The server can only switch it on if the agent was started with OOS_ALLOW_TEST_MODE=1.
+    allow_test_mode: bool = False
+    test_mode: bool = False
 
     def __post_init__(self) -> None:
         self.registry = {e.id: e for e in self.effects}
@@ -95,6 +100,7 @@ class Runtime:
 
     def state(self) -> dict:
         return {"seq": self.seq, "min_epoch": self.min_epoch, "held": self.held,
+                "test_mode": self.test_mode,
                 "active": [{"activation": a.id, "effect": a.effect.id, "params": a.params,
                             "remaining_ms": a.remaining_ms()} for a in self.active.values()]}
 
@@ -102,6 +108,27 @@ class Runtime:
         self.seq += 1
         if self.on_change:
             self.on_change()
+
+    def _ttl_cap(self, effect: Effect) -> int:
+        if self.test_mode:
+            return TEST_MAX_TTL_MS
+        return min(effect.max_duration_ms, GLOBAL_MAX_TTL_MS)
+
+    async def set_test_mode(self, on: bool) -> dict:
+        """TEMPORARY (test mode). Even here nothing is forever: the limit becomes one hour,
+        and stop-all, the panic chord and the dead-man are untouched. Switching it off
+        brings anything still running back under its normal limit."""
+        async with self._lock:
+            if on and not self.allow_test_mode:
+                return {"ok": False, "code": "test_mode_not_allowed"}
+            self.test_mode = bool(on)
+            if not self.test_mode:
+                now = time.monotonic()
+                for act in self.active.values():
+                    act.expires = min(act.expires, now + self._ttl_cap(act.effect) / 1000)
+            log.warning("test mode %s", "ON: effects may run for up to an hour" if self.test_mode else "off")
+            self._changed()
+            return {"ok": True, "test_mode": self.test_mode}
 
     async def enable(self, effect_id, params=None, ttl_ms=None, epoch=0, activation=None) -> dict:
         async with self._lock:
@@ -121,7 +148,7 @@ class Runtime:
                 ttl = int(ttl_ms)
             except (TypeError, ValueError):
                 ttl = effect.default_duration_ms
-            ttl = max(1000, min(ttl, effect.max_duration_ms, GLOBAL_MAX_TTL_MS))
+            ttl = max(1000, min(ttl, self._ttl_cap(effect)))
             try:
                 await effect.start(applied)
             except Exception as exc:                                  # a plugin must never take the agent down

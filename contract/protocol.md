@@ -34,6 +34,7 @@ A manifest entry:
 | `stop_all` | `id`, `epoch`, `hold` | Stop everything. The agent raises its `min_epoch` to `epoch` and rejects any later `enable` with a lower one. With `hold`, every `enable` is refused until `resume` |
 | `resume` | `id`, `epoch` | Release a hold |
 | `pong` | `re` | Answer to a `state` heartbeat |
+| `test_mode` | `id`, `on` | Temporary. Raises the agent's time limit to one hour. Refused with `test_mode_not_allowed` unless the agent was started with `OOS_ALLOW_TEST_MODE=1`. Off cuts running effects back to their normal limit. The agent reports `test_mode` in every `state` |
 
 The agent repeats the stored `ack` for a command `id` it has already seen and does nothing else. With no frame from the server for 10 s it stops everything (`reason: "deadman"`) and keeps reconnecting.
 
@@ -52,7 +53,7 @@ Times in a `snapshot` are relative (`remaining_ms`, `cooldown_ms`), measured whe
 
 ## Operator (`POST /api/op/login`, then `GET /ws?role=operator`; or a bearer token)
 
-`op.stop_all`, `op.resume`, `op.pause {on}`, `op.fire {effect, params?, ttl_ms?}`, `op.disable {activation}`, `op.reset_round`, `op.config {max_concurrent}`. `POST /api/op/stop_all` does the same as `op.stop_all` over plain HTTP.
+`op.stop_all`, `op.resume`, `op.pause {on}`, `op.fire {effect, params?, ttl_ms?}`, `op.disable {activation}`, `op.reset_round`, `op.config {max_concurrent}`, and the temporary `op.test_mode {on}` (free purchases and re-syncs; effects stay on if the agent allows it). A `snapshot`'s `room` carries `test_mode` and `no_expiry`. `POST /api/op/stop_all` does the same as `op.stop_all` over plain HTTP.
 
 ## Board (`GET /ws?role=board`)
 

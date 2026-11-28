@@ -19,6 +19,8 @@
   #login { display:none; gap:.6rem; margin-top:20vh; }
   #login input { flex:1; padding:.8rem; border-radius:.7rem; border:1px solid var(--line); background:var(--card); color:var(--ink); font-size:1rem; }
   #log { color:var(--dim); font-size:.85rem; list-style:none; padding:0; }
+  button.temp { border:2px dashed var(--gold); background:transparent; color:var(--gold); }
+  button.temp.on { background:var(--gold); color:#221a00; }
 </style>
 </head>
 <body>
@@ -32,6 +34,8 @@
     <button id="resume">Resume</button>
     <button id="pause">Pause audience</button>
     <button id="round">New round</button>
+    <!-- TEMPORARY (test mode): remove with op.test_mode in the server -->
+    <button id="test" class="temp">Test mode: off</button>
     <label>Max at once <select id="max"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
   </div>
   <h2>Running</h2><div id="active"></div>
@@ -57,8 +61,10 @@ function render() {
   $("players").textContent = room.players + " phones";
   $("pause").textContent = room.paused ? "Open audience" : "Pause audience";
   $("max").value = room.max_concurrent;
+  $("test").textContent = !room.test_mode ? "Test mode: off" : room.no_expiry ? "Test mode: ON (free, no expiry)" : "Test mode: ON (free; time limits kept)";
+  $("test").className = "temp" + (room.test_mode ? " on" : "");
   $("active").replaceChildren(...(snap.active.length ? snap.active.map(a =>
-    item(a.name, `${a.by} · ${Math.ceil(Math.max(0, a.remaining_ms - age) / 1000)} s left`, "Stop", () => send({ t:"op.disable", activation:a.activation }))) :
+    item(a.name, `${a.by} · ` + (a.remaining_ms > 300000 ? "until stopped" : `${Math.ceil(Math.max(0, a.remaining_ms - age) / 1000)} s left`), "Stop", () => send({ t:"op.disable", activation:a.activation }))) :
     [Object.assign(document.createElement("small"), { textContent:"Nothing running." })]));
   $("menu").replaceChildren(...snap.menu.map(m => item(m.name, `tier ${m.tier} · ${m.category} · ${Math.round(m.duration_ms / 1000)} s` + (m.cooldown_ms - age > 0 ? ` · cooling ${Math.ceil((m.cooldown_ms - age) / 1000)} s` : ""),
     "Fire", () => send({ t:"op.fire", effect:m.effect }), m.active || room.held || !room.agent_online)));
@@ -81,6 +87,7 @@ $("stop").onclick = () => fetch("/api/op/stop_all", { method:"POST" });
 $("resume").onclick = () => send({ t:"op.resume" });
 $("pause").onclick = () => send({ t:"op.pause", on:!(snap && snap.room.paused) });
 $("round").onclick = () => send({ t:"op.reset_round" });
+$("test").onclick = () => send({ t:"op.test_mode", on:!(snap && snap.room.test_mode) });
 $("max").onchange =() => send({ t:"op.config", max_concurrent:Number($("max").value) });
 setInterval(render, 250);
 connect();

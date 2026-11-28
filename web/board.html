@@ -20,6 +20,7 @@
   .join .url { font:700 1.15rem ui-monospace, Menlo, monospace; word-break:break-all; }
   .pill { display:inline-block; padding:.2rem .7rem; border-radius:2rem; font-size:.85rem; background:var(--card); color:var(--dim); }
   .pill.ok { background:#12382a; color:var(--sync); } .pill.bad { background:#4a1722; color:#ffb3bf; }
+  .pill.test { background:var(--gold); color:#221a00; font-weight:700; }
   h2 { margin:0; font-size:.85rem; color:var(--dim); text-transform:uppercase; letter-spacing:.08em; }
   #active { display:grid; gap:.6rem; }
   .run { background:var(--card); border-radius:.8rem; padding:.7rem .9rem; position:relative; overflow:hidden; }
@@ -60,8 +61,8 @@ function render() {
   $("agent").textContent = room.agent_online ? "desktop: online" : "desktop: OFFLINE";
   $("agent").className = "pill " + (room.agent_online ? "ok" : "bad");
   $("players").textContent = `${room.players} phone${room.players === 1 ? "" : "s"}`;
-  $("mode").textContent = room.held ? "STOPPED" : room.paused ? "audience paused" : "";
-  $("mode").className = "pill" + (room.held ? " bad" : "");
+  $("mode").textContent = room.held ? "STOPPED" : room.paused ? "audience paused" : room.test_mode ? "TEST MODE: free" + (room.no_expiry ? ", no expiry" : "") : "";
+  $("mode").className = "pill" + (room.held ? " bad" : room.test_mode ? " test" : "");
   const active = $("active");
   if (!snap.active.length) { active.innerHTML = '<div class="calm">Everything is in sync.</div>'; }
   else active.replaceChildren(...snap.active.map(a => {
@@ -70,8 +71,9 @@ function render() {
     const row = document.createElement("div"); row.className = "run";
     row.innerHTML = '<b></b><small></small><span class="secs"></span><div class="bar"></div>';
     row.querySelector("b").textContent = a.name; row.querySelector("small").textContent = a.by;
-    row.querySelector(".secs").textContent = Math.ceil(left / 1000) + "s";
-    row.querySelector(".bar").style.width = (100 * left / totals[a.activation]) + "%";
+    const endless = a.remaining_ms > 300000;      // TEMPORARY (test mode): shown as on until stopped
+    row.querySelector(".secs").textContent = endless ? "ON" : Math.ceil(left / 1000) + "s";
+    row.querySelector(".bar").style.width = endless ? "100%" : (100 * left / totals[a.activation]) + "%";
     return row;
   }));
   $("feed").replaceChildren(...snap.feed.slice().reverse().slice(0, 6).map(f => Object.assign(document.createElement("li"), { textContent:f.text })));

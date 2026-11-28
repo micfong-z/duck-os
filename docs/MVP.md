@@ -49,6 +49,18 @@ This is layer 1 of the game in the plan. Pools, teams and the Desync meter are n
 
 *After buying keyboard lag on the phone page: the board names the buyer and counts the effect down.*
 
+## Test mode (temporary)
+
+The operator panel has a dashed yellow **Test mode** button for trying effects without waiting. While it is on:
+
+- Buying an effect and re-syncing cost nothing. Wallets are not touched.
+- Effects stay on until someone stops them, with the operator's Stop, a phone's re-sync, STOP ALL or the panic chord. The board shows "ON" in place of a countdown and a yellow TEST MODE pill; the phone page says so too.
+- Cooldowns, the cap of three at once and exclusive groups still apply. "New round" clears cooldowns.
+
+"Stay on" is a one-hour limit, not none. The agent only accepts it if it was started with `OOS_ALLOW_TEST_MODE=1`, which `compose.yaml` sets for this harness. Without that setting the button still makes things free but time limits stay as they are. The dead-man still applies. Switching test mode off cuts anything still running back to its normal limit.
+
+It is marked `TEMPORARY (test mode)` wherever it touches the code, so it can be found and removed: `grep -rn "TEMPORARY (test mode)" .`
+
 ## Stopping it
 
 Five ways, each independent of the ones above it.
@@ -63,7 +75,7 @@ Five ways, each independent of the ones above it.
 
 ## What was checked, and how
 
-`tools/mvp test` runs 36 checks plus the dead-man check. None of them trusts an exit code. Keys are typed through the same VNC connection a browser uses, and a logging window records when each one arrives and as what. Pointer positions are read back from the X server. Window positions come from the window manager, process states from `/proc`.
+`tools/mvp test` runs 7 checks on the agent's safety core, 44 end-to-end checks and the dead-man check. None of them trusts an exit code. Keys are typed through the same VNC connection a browser uses, and a logging window records when each one arrives and as what. Pointer positions are read back from the X server. Window positions come from the window manager, process states from `/proc`.
 
 Results from the run on 28 November 2026 (Docker Desktop on an Apple M4 Pro):
 
@@ -81,6 +93,7 @@ Results from the run on 28 November 2026 (Docker Desktop on an Apple M4 Pro):
 | Phone | Joins with 50 credits; refused a tier 3 effect it cannot afford; buys keyboard lag; the board credits it; an unknown effect id with parameters is refused |
 | STOP ALL, hold, resume | Everything off; nothing can start while held |
 | Panic chord | Everything off and held; the next key is prompt |
+| Test mode | A phone with 50 credits buys an 80-credit effect and keeps its 50; the effect shows 3,599 s left; re-sync is free; switching it off cuts a running effect to 29 s and prices apply again. An agent started without `OOS_ALLOW_TEST_MODE=1` refuses it |
 | Dead-man | With the server frozen and an effect holding 30 s, input is back to normal within 13 s |
 
 Checked by hand in Chrome, on the same day:
