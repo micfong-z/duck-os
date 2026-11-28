@@ -39,6 +39,8 @@ write_files:
     permissions: "0755"
     content: |
       #!/bin/sh
+      # Never blank or power down the screen: an idle stage must not go dark.
+      xset s off s noblank -dpms 2>/dev/null
       out=$(xrandr | awk '/ connected/{print $1; exit}')
       xrandr --output "$out" --mode 1280x720 2>/dev/null || {
         xrandr --newmode 1280x720 74.48 1280 1336 1472 1664 720 721 724 746 -hsync +vsync 2>/dev/null
@@ -60,6 +62,10 @@ write_files:
     permissions: "0755"
     content: |
       #!/bin/sh
+      # The session's power manager would turn blanking back on: switch it off for this user.
+      xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -n -t bool -s false 2>/dev/null
+      xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/blank-on-ac -n -t int -s 0 2>/dev/null
+      xset s off s noblank -dpms 2>/dev/null
       [ -f "$HOME/notes.txt" ] || printf 'Type this sentence while the audience plays:\n\nthe quick brown fox jumps over the lazy dog\n' > "$HOME/notes.txt"
       sleep 3
       mousepad "$HOME/notes.txt" &
