@@ -75,6 +75,7 @@ class Room:
         self.max_concurrent = MAX_CONCURRENT_DEFAULT
         self.n = 0
         self.dirty = asyncio.Event()
+        self.lock = asyncio.Lock()
 
     # ---- helpers -----------------------------------------------------------
     def online(self) -> bool:
@@ -144,7 +145,17 @@ class Room:
         self.dirty.set()
 
     # ---- game --------------------------------------------------------------
+    # fire and fix check the caps and then wait for the agent, so they run one at a
+    # time: two purchases arriving together cannot both pass the same check.
     async def fire(self, effect_id, by: str, sess: Optional[dict] = None, params=None, ttl_ms=None) -> str:
+        async with self.lock:
+            return await self._fire(effect_id, by, sess, params, ttl_ms)
+
+    async def fix(self, sess: dict) -> str:
+        async with self.lock:
+            return await self._fix(sess)
+
+    async def _fire(self, effect_id, by: str, sess: Optional[dict] = None, params=None, ttl_ms=None) -> str:
         effect = self.manifest.get(effect_id)
         now = time.monotonic()
         if effect is None:
@@ -186,7 +197,7 @@ class Room:
         self.say(f"{by} unleashed {effect['name'].upper()} ({ack.get('remaining_ms', 0) // 1000} s)")
         return "ok"
 
-    async def fix(self, sess: dict) -> str:
+    async def _fix(self, sess: dict) -> str:
         now = time.monotonic()
         ready = [a for a in self.active if now - self.started.get(a["activation"], 0) >= MIN_ON_S]
         if not ready:

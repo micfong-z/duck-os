@@ -46,9 +46,10 @@
 </aside>
 <script>
 const $ = id => document.getElementById(id);
-// ?desktop=http://localhost:6080/vnc.html?autoconnect=1... shows the desktop beside the rail.
+// ?desktop=http://localhost:6080/oos.html shows the desktop beside the rail.
+// Only http(s) addresses are accepted, so a crafted link cannot run script on this origin.
 const desktop = new URLSearchParams(location.search).get("desktop");
-if (desktop) { $("desktop").src = desktop; document.body.classList.remove("solo"); }
+if (desktop && /^https?:\/\//i.test(desktop)) { $("desktop").src = desktop; document.body.classList.remove("solo"); }
 let snap = null, got = 0, totals = {};
 
 fetch("/api/info").then(r => r.json()).then(info => { $("url").textContent = info.join_url.replace(/^https?:\/\//, ""); $("qr").src = "/qr.svg"; });

@@ -45,6 +45,10 @@ Around them:
 
 This is layer 1 of the game in the plan. Pools, teams and the Desync meter are not built.
 
+![The board after a purchase from the phone page](img/mvp-phone-purchase.jpg)
+
+*After buying keyboard lag on the phone page: the board names the buyer and counts the effect down.*
+
 ## Stopping it
 
 Five ways, each independent of the ones above it.
@@ -55,7 +59,7 @@ Five ways, each independent of the ones above it.
 | Operator STOP ALL | The red button, or `POST /api/op/stop_all`. Everything stops and stays stopped until Resume | `tools/mvp test` |
 | Panic chord | Both Shift keys and Esc inside the desktop. The agent reads the chord before any effect touches the keys | `tools/mvp test` |
 | Dead-man | No word from the server for 10 seconds and the agent undoes everything | `tools/mvp test` freezes the server to prove it |
-| `tools/mvp panic` | The HTTP stop, then `oos-reset` inside the container, which stops the agent and resumes any frozen process without involving the server | Run by hand |
+| `tools/mvp panic` | The HTTP stop, then `oos-reset` inside the container, which stops the agent and resumes any frozen process without involving the server | Run by hand with keyboard lag and stuttering app on: no process left frozen, the next key arrived in 2 ms, the agent restarted and reconnected, and the browser viewer reconnected unaided |
 
 ## What was checked, and how
 
@@ -79,7 +83,13 @@ Results from the run on 28 November 2026 (Docker Desktop on an Apple M4 Pro):
 | Panic chord | Everything off and held; the next key is prompt |
 | Dead-man | With the server frozen and an effect holding 30 s, input is back to normal within 13 s |
 
-The stage page, phone page and a purchase were also checked by hand in Chrome; the screenshot above is from that.
+Checked by hand in Chrome, on the same day:
+
+- The stage page with the mirror effect on (the screenshot at the top), and a purchase from the phone page.
+- The operator panel: token login, firing an effect, STOP ALL (the board showed STOPPED and nothing could start), then Resume.
+- LAN mode: `tools/mvp up --lan` put this machine's network address in the join address, and the phone page joined and bought through that address. Going back to `tools/mvp up` returned port 8080 to `127.0.0.1`.
+
+Not checked: no real phone scanned the QR code, and nothing here has run in a virtual machine.
 
 ## What a container cannot show
 
