@@ -2,7 +2,7 @@
 """Checks for the overlay layer (agent/oos_agent/overlay.py) and the effects built on it.
 Runs inside the desktop container, like e2e.py, and reuses its helpers:
 
-    docker compose -p oos-mvp exec -T -e OOS_OPERATOR_TOKEN=... desktop python3 /opt/oos/tests/overlay_check.py
+    docker compose -p oos-mvp exec -T -e OOS_OPERATOR_TOKEN=... desktop python3 /opt/oos/tests/e2e_overlay.py
 
 Every check observes the desktop:
   * screen freeze: a live clock is cropped out of the screen twice; frozen means the two crops
