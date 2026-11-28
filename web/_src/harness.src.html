@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>OUT OF SYNC: interaction harness (not a deliverable)</title>
+<style>
+body { margin:0; background:#101010; color:#eee; font:13px/1.4 ui-monospace, Menlo, monospace; }
+#frames { display:flex; gap:14px; padding:10px; align-items:flex-start; flex-wrap:wrap; }
+.f { background:#000; } .f iframe { display:block; border:0; background:#fff; } .f div { box-sizing:border-box; padding:4px 6px; max-width:var(--w); word-break:break-all; white-space:pre-wrap; }
+</style></head><body><div id="frames"></div>
+<script>
+// Screenshot aid only. Loads a page in a frame of the asked size, plays a scripted sequence of taps and
+// pointer moves against it, freezes it, and prints what the page tried to send.
+//   _harness.html?w=390&h=844&u=phone.html%3Ffixture%3Didle&do=<steps>[&u2=...&do2=...]
+// steps, separated by ";":  click:<css>@<ms>   down:<css>@<ms>   up@<ms>   move:<x>,<y>@<ms>
+//                           scroll:<y>@<ms>   js:<code>@<ms>   freeze@<ms>
+const Q = new URLSearchParams(location.search), W = Number(Q.get("w")) || 390, H = Number(Q.get("h")) || 844;
+function run(u, steps, label) {
+  const box = document.createElement("div"); box.className = "f"; box.style.setProperty("--w", W + "px");
+  const f = document.createElement("iframe"); f.width = W; f.height = H; f.src = u;
+  const log = document.createElement("div"); log.textContent = label + "\nloading";
+  box.append(f, log); document.getElementById("frames").append(box);
+  f.onload = () => {
+    const w = f.contentWindow, d = f.contentDocument, timers = [];
+    let known = new Set(), lastAt = 0;                       // animations that were already running before the last action
+    const st = w.setTimeout.bind(w), si = w.setInterval.bind(w);
+    w.setTimeout = (fn, ms) => { const id = st(fn, ms); timers.push(id); return id; };
+    w.setInterval = (fn, ms) => { const id = si(fn, ms); timers.push(id); return id; };
+    const at = sel => { const el = d.querySelector(sel); if (!el) { log.textContent += "\nMISSING " + sel; return null; } return el; };
+    const pe = (type, el, x, y) => { const r = el.getBoundingClientRect(); (el || d).dispatchEvent(new w.PointerEvent(type, { bubbles:true, clientX:x == null ? r.left + r.width / 2 : x, clientY:y == null ? r.top + r.height / 2 : y, pointerId:1 })); };
+    for (const step of steps.split(";").filter(Boolean)) {
+      const cut = step.lastIndexOf("@"), ms = Number(step.slice(cut + 1)) || 0, body = step.slice(0, cut), colon = body.indexOf(":");
+      const op = colon < 0 ? body : body.slice(0, colon), arg = colon < 0 ? "" : body.slice(colon + 1);
+      setTimeout(() => {
+        if (op !== "freeze") { known = new Set(d.getAnimations()); lastAt = ms; }
+        if (op === "click") { const el = at(arg); if (el) { pe("pointerdown", el); pe("pointerup", el); el.click(); } }
+        else if (op === "down") { const el = at(arg); if (el) pe("pointerdown", el); }
+        else if (op === "up") w.dispatchEvent(new w.PointerEvent("pointerup", { bubbles:true }));
+        else if (op === "move") { const [x, y] = arg.split(",").map(Number); w.dispatchEvent(new w.PointerEvent("pointermove", { bubbles:true, clientX:x, clientY:y })); }
+        else if (op === "scroll") { const el = at(".card .buy"); if (el) { pe("pointerdown", el); w.dispatchEvent(new w.PointerEvent("pointercancel", { bubbles:true })); } w.scrollTo(0, Number(arg)); }
+        else if (op === "js") w.eval(arg);
+        else if (op === "freeze") {
+          // Headless virtual time paints few frames, so a fresh animation may not have started yet: seek it by hand.
+          d.body.getBoundingClientRect();
+          // A transition may only have begun at the last forced style flush (so it would be paused at its start,
+          // which is how an armed-then-fired console came out looking closed): show every transition where it ends.
+          for (const a of d.getAnimations()) { if (a instanceof w.CSSTransition) { a.finish(); continue; } a.pause(); if (!known.has(a)) a.currentTime = ms - lastAt; }
+          for (const id of timers) { w.clearTimeout(id); w.clearInterval(id); }
+        }
+        log.textContent = label + "\nsent: " + JSON.stringify(w.__sent || []) + "\ntoast: " + ((d.querySelector(".toast.show") || {}).textContent || "none") + "\nnuke: " + ((d.querySelector(".nuke") || {}).className || "-") + " @" + ms;
+      }, ms);
+    }
+  };
+}
+for (const n of ["", "2", "3", "4"]) if (Q.get("u" + n)) run(Q.get("u" + n), Q.get("do" + n) || "", (Q.get("u" + n) + " :: " + (Q.get("do" + n) || "")));
+</script></body></html>

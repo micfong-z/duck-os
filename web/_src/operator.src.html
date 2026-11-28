@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a2452">
+<title>Out of Sync: operator</title>
+<style>
+/*@shared.css*/
+
+/* ================= operator: sober and fast. Red is STOP ALL and nothing else. ================= */
+html { background:var(--denim-deep); }
+#app { width:var(--page-w, 100%); min-height:100vh; min-height:100dvh; container:app / inline-size; }
+.dk *, .con * { animation:none !important; }                       /* small status icons only: nothing moves here */
+.btn { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:52px; padding:6px 14px; border:2px solid transparent; border-radius:13px; background:var(--ink); color:var(--linen);
+  font-size:17px; font-weight:700; line-height:1.12; text-align:center; box-shadow:0 3px 0 #0b1030; margin-bottom:3px; }
+.btn small { display:block; margin-top:2px; font-size:13.5px; font-weight:500; line-height:1.15; }
+.btn:active:not(:disabled) { transform:translateY(2px); box-shadow:0 1px 0 #0b1030; }
+.btn.bread { background:var(--bread); color:var(--ink); box-shadow:0 3px 0 var(--crust); }
+.btn.mint { background:var(--mint); color:var(--ink); box-shadow:0 3px 0 var(--mint-deep); }
+.btn.soft { background:var(--linen-shade); color:var(--ink); box-shadow:0 3px 0 var(--linen-edge); }
+.btn.stopone { background:var(--coral-soft); color:var(--ink); box-shadow:0 3px 0 #d9897f; }
+.btn.quiet, .btn:disabled { background:transparent; color:var(--ink-soft); border:2px dashed var(--thread); box-shadow:none; }
+.btn:disabled { cursor:default; font-weight:600; }
+
+/* STOP ALL: the largest control, pinned, no confirmation */
+.stopbar { position:sticky; top:0; z-index:20; padding:calc(8px + env(safe-area-inset-top)) 10px 9px; background:var(--denim-deep); }
+.stopbar::after { content:""; position:absolute; left:0; right:0; bottom:-3px; height:5px; border-top:2px dashed var(--stitch); border-bottom:2px dashed var(--stitch); opacity:.85; }
+#stop { display:block; width:100%; min-height:88px; border:0; border-radius:16px; background:var(--red); color:#fff; font-size:38px; font-weight:700; line-height:1; letter-spacing:.03em; box-shadow:0 5px 0 var(--red-deep); }
+#stop small { display:block; margin-top:5px; font-size:15px; font-weight:500; letter-spacing:0; }
+#stop:active { transform:translateY(3px); box-shadow:0 2px 0 var(--red-deep); }
+
+.top2 { padding:14px 10px 0; display:grid; gap:10px; }
+.health { display:flex; flex-wrap:wrap; gap:8px; }
+.pill { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:0 13px; border-radius:999px; background:var(--linen); color:var(--ink); font-size:16px; font-weight:600; white-space:nowrap; }
+.pill .ic { width:19px; height:19px; }
+.pill.ok { background:var(--denim); color:var(--linen); box-shadow:inset 0 0 0 2px var(--denim-hi); } .pill.ok i { width:12px; height:12px; border-radius:50%; background:var(--mint); }
+.pill.bad { background:var(--coral-soft); font-weight:700; }
+.pill.round { background:var(--mint); } .pill.test { background:var(--butter); border:2px dashed var(--ink); font-weight:700; }
+.statebar { display:flex; align-items:center; gap:12px; padding:10px 12px 10px 14px; border-radius:16px; background:var(--denim); box-shadow:inset 0 0 0 2px var(--denim-hi); }
+.statebar .s { flex:1; min-width:0; }
+.statebar b { display:block; font-size:19px; font-weight:700; line-height:1.15; } .statebar span { display:block; font-size:14.5px; line-height:1.25; color:var(--peri); }
+.statebar .btn { flex:none; min-width:112px; }
+.statebar .btn.quiet { color:var(--peri); border-color:#5a6bb5; }
+.statebar.held { background:var(--butter); color:var(--ink); box-shadow:0 3px 0 #c9a93a; }                 /* held is loud, Resume right next to it */
+.statebar.held b { font-size:26px; } .statebar.held span { color:var(--ink); font-size:15.5px; }
+.statebar.held .btn { min-height:64px; min-width:128px; font-size:23px; }
+.statebar.paused { background:var(--sky); color:var(--ink); box-shadow:none; } .statebar.paused span { color:var(--ink); }
+.statebar.paused .btn.quiet, .statebar.offline .btn.quiet { color:var(--ink-soft); border-color:var(--ink-soft); }
+.statebar.offline { background:var(--coral-soft); color:var(--ink); box-shadow:none; } .statebar.offline span { color:var(--ink); }
+
+.cols { padding:10px 10px 28px; display:grid; gap:10px; align-items:start; }
+.col { display:grid; gap:10px; min-width:0; }
+@container app (min-width: 900px) { .cols { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:14px; padding:14px 14px 28px; } .top2 { grid-template-columns:auto minmax(0, 1fr); align-items:center; padding:16px 14px 0; } .stopbar { padding-left:14px; padding-right:14px; } }
+.card { padding:12px 12px 12px; border-radius:16px; }
+.card h2 { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:8px; font-size:14px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--ink-soft); }
+.card h2 small { font-size:13.5px; font-weight:600; letter-spacing:0; text-transform:none; }
+.list { display:grid; }
+.it { display:grid; grid-template-columns:auto minmax(0, 1fr) auto; gap:10px; align-items:center; padding:7px 0; border-top:2px dashed var(--thread); }
+.it:first-child { border-top:0; }
+.it .dk, .it .nki { width:46px; height:46px; } .it .nki { padding:5px; }
+.it b { display:block; font-size:17px; font-weight:700; line-height:1.15; } .it.nuke b { font-family:var(--mono); }
+.it .m { display:flex; flex-wrap:wrap; gap:1px 9px; align-items:center; font-size:14px; line-height:1.3; color:var(--ink-soft); }
+.it .m .hot { font-size:16.5px; font-weight:700; color:var(--ink); } .it .m .cool { font-weight:700; color:#1f5fa8; }
+.it .thread { height:7px; margin-top:4px; color:var(--ink); }
+.it .btn { min-width:82px; min-height:48px; }
+.none { padding:10px 0 4px; font-size:15.5px; color:var(--ink-soft); }
+.pips { display:inline-flex; gap:3px; } .pips i { width:8px; height:8px; border-radius:50%; box-shadow:inset 0 0 0 1.5px currentColor; opacity:.55; }
+.pips.t1 i:nth-child(-n+1) { background:#2fb893; box-shadow:none; opacity:1; } .pips.t2 i:nth-child(-n+2) { background:#f09a1a; box-shadow:none; opacity:1; } .pips.t3 i:nth-child(-n+3) { background:#ef4a3c; box-shadow:none; opacity:1; }
+
+.ctl { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:9px; }
+.ctl .wide { grid-column:1 / -1; }
+.info { display:flex; align-items:center; min-height:52px; padding:6px 12px; border-radius:13px; background:var(--linen-shade); font-size:15px; line-height:1.25; color:var(--ink); }
+.info b { font-weight:700; } .info.pass { background:var(--mint); } .info.fail { background:var(--coral-soft); }
+.field span { display:block; margin:2px 0 5px; font-size:15px; font-weight:600; color:var(--ink); }
+.seg { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:6px; }
+.seg button { min-height:46px; border:2px solid var(--thread); border-radius:12px; background:var(--linen); color:var(--ink); font-size:18px; font-weight:700; font-variant-numeric:tabular-nums; }
+.seg button.sel { background:var(--ink); border-color:var(--ink); color:var(--bread); }
+.btn.reset { background:var(--linen); color:var(--ink); border:2px solid var(--ink); box-shadow:0 3px 0 var(--ink); margin-top:8px; }       /* resets every wallet: set apart from the rest */
+.btn.temp { background:var(--linen); color:var(--ink); border:2.5px dashed var(--ink-soft); box-shadow:none; }
+.btn.temp.on { background:var(--butter); border-color:var(--ink); }
+.log li { padding:6px 0; border-top:2px dashed var(--thread); font-size:14.5px; line-height:1.3; color:var(--ink); } .log li:first-child { border-top:0; }
+
+.login { width:min(92%, 380px); margin:9vh auto 0; padding:22px 20px 20px; display:grid; gap:12px; justify-items:stretch; text-align:center; }
+.login .dk { width:120px; height:120px; margin:0 auto -4px; }
+.login h1 { font-size:26px; font-weight:700; line-height:1.1; } .login p { font-size:15.5px; color:var(--ink-soft); }
+.login input { min-height:52px; padding:0 14px; border:2px solid var(--thread); border-radius:13px; background:#fff; color:var(--ink); font-size:18px; }
+.login .err { padding:9px 12px; border-radius:12px; background:var(--coral-soft); color:var(--ink); font-size:15.5px; font-weight:600; }
+</style>
+</head>
+<body>
+<div id="defs"></div>
+<div id="app">
+  <form id="login" class="login patch sewn" hidden>
+    <span id="ldk"></span>
+    <h1>Out of Sync<br>operator panel</h1>
+    <p>Ask the team lead for the operator token.</p>
+    <input id="token" type="password" placeholder="Operator token" autocomplete="off" aria-label="Operator token">
+    <div id="err" class="err" role="alert" hidden>Wrong token. Try again.</div>
+    <button class="btn bread">Open panel</button>
+  </form>
+  <div id="panel" hidden>
+    <div class="stopbar"><button id="stop" type="button">STOP ALL<small>stops everything now and holds the room</small></button></div>
+    <div class="top2">
+      <div id="health" class="health"></div>
+      <div id="statebar" class="statebar"></div>
+    </div>
+    <div class="cols">
+      <div class="col">
+        <section class="card patch"><h2>Running now <small id="runcount" class="num"></small></h2><div id="active" class="list"></div></section>
+        <section class="card patch"><h2>Show controls</h2>
+          <div class="ctl">
+            <button id="escalate" class="btn mint" type="button"></button>
+            <div id="roundinfo" class="info"></div>
+            <div class="field wide"><span>New troll every <b id="stepv" class="num"></b></span><div id="step" class="seg"></div></div>
+            <button id="challenge" class="btn" type="button"></button>
+            <div id="chinfo" class="info"></div>
+            <button id="pause" class="btn soft wide" type="button"></button>
+            <div class="field wide"><span>Max at once: <b id="maxv" class="num"></b></span><div id="max" class="seg"></div></div>
+            <button id="test" class="btn temp wide" type="button"></button>
+            <button id="newround" class="btn reset wide" type="button">New round<small>resets every wallet and every cooldown</small></button>
+          </div>
+        </section>
+      </div>
+      <div class="col">
+        <section class="card patch"><h2>Fire an effect <small>free, default settings</small></h2><div id="menu" class="list"></div></section>
+        <section class="card patch"><h2>Log</h2><ul id="log" class="log"></ul></section>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+/*@shared.js*/
+/*@ducks.js*/
+
+// ================= operator: data =================
+const $ = id => document.getElementById(id);
+$("defs").innerHTML = DUCK_DEFS;
+let state = { snap:null, age:0 };
+
+// The one place a message leaves the page. Fixture mode sends nothing and records it instead.
+// The live page keeps every one of these: POST /api/op/login, POST /api/op/stop_all (plain HTTP, so it
+// works when the socket is down), and over the socket op.resume, op.pause {on}, op.reset_round,
+// op.test_mode {on}, op.config {max_concurrent}, op.config {round_step_s}, op.round {on} (Start round
+// sends op.reset_round first), op.challenge, op.fire {effect}, op.disable {activation}.
+const SENT = window.__sent = [];
+function send(msg) { SENT.push(msg); }
+function stopAll() { SENT.push({ http:"POST /api/op/stop_all" }); }      // live: fetch("/api/op/stop_all", { method:"POST" }), no confirmation
+
+const STEPS = [10, 20, 30, 45, 60], MAXES = [1, 2, 3, 4, 5];
+$("step").innerHTML = STEPS.map(v => `<button type="button" data-v="${v}">${v}</button>`).join("");
+$("max").innerHTML = MAXES.map(v => `<button type="button" data-v="${v}">${v}</button>`).join("");
+const pips = tier => { const t = Math.max(1, Math.min(3, tier | 0)); return `<span class="pips t${t}" role="img" aria-label="tier ${t} of 3"><i></i><i></i><i></i></span>`; };
+const rows = new Map();          // keyed rows: built once, updated in place
+function row(key, effect, name, onclick) {
+  let el = rows.get(key);
+  if (el) return el;
+  el = document.createElement("div");
+  el.className = "it" + (effect === NUKE ? " nuke" : "");
+  el.innerHTML = (effect === NUKE ? nukeIcon() : duckFor(effect, "", rows.size)) + `<div><b>${esc(name)}</b><div class="m"></div></div><button class="btn" type="button"></button>`;
+  el.querySelector("button").onclick = onclick;
+  rows.set(key, el);
+  return el;
+}
+const setHtml = (el, html) => { if (el.dataset.k !== html) { el.innerHTML = html; el.dataset.k = html; } };
+
+// ================= operator: render(snapshot, ageMs) =================
+function render(snap, age) {
+  state.snap = snap; state.age = age;
+  const room = snap.room, rnd = room.round || {}, ch = room.challenge, n = snap.active.length;
+  const blocked = room.held ? "held: resume first" : !room.agent_online ? "desktop offline" : "";
+
+  // health, then the room state. Held is loud, with Resume right next to it.
+  setHtml($("health"), (room.agent_online ? '<span class="pill ok"><i></i>Desktop online</span>' : `<span class="pill bad">${icon("monitor")}DESKTOP OFFLINE</span>`) +
+    `<span class="pill">${icon("phone")}<span><span class="num">${room.players}</span> phone${room.players === 1 ? "" : "s"}</span></span>` +
+    (rnd.on ? '<span class="pill round">Round on</span>' : "") + (room.test_mode ? '<span class="pill test">TEST MODE</span>' : ""));
+  const sb = $("statebar");
+  sb.className = "statebar" + (room.held ? " held" : !room.agent_online ? " offline" : room.paused ? " paused" : "");
+  const title = room.held ? "HELD: everything is stopped" : !room.agent_online ? "Waiting for the desktop" : room.paused ? "Audience paused" : "Live";
+  const sub = room.held ? "Nothing can start until you resume." : !room.agent_online ? "The agent in the desktop is not connected. Nothing to do here but wait."
+    : room.paused ? "No new purchases. Running effects finish on their own." : "The audience can buy. STOP ALL holds the room until Resume.";
+  // The button beside the state is the one that undoes it. Held: a loud Resume (op.resume). Paused and not
+  // held: Open audience (op.pause off), because Resume would not reopen the audience. Otherwise a quiet Resume.
+  const reopen = room.paused && !room.held && room.agent_online;
+  setHtml(sb, `<div class="s"><b>${title}</b><span>${sub}</span></div>` + (reopen ? '<button id="reopen" class="btn mint" type="button">Open audience<small>let phones buy again</small></button>'
+    : `<button id="resume" class="btn${room.held ? "" : " quiet"}" type="button">Resume${room.held ? "" : "<small>nothing is held</small>"}</button>`));
+
+  // running now
+  $("runcount").textContent = `${n} of ${room.max_concurrent}`;
+  const act = snap.active.map(a => {
+    const el = row("a:" + a.activation, a.effect, a.name, () => send({ t:"op.disable", activation:a.activation }));
+    const m = snap.menu.find(x => x.effect === a.effect), left = Math.max(0, a.remaining_ms - age);
+    el.querySelector(".m").innerHTML = `<span>by ${esc(a.by)}</span><span class="hot num">${isEndless(a) ? "until stopped" : secs(left) + " s left"}</span>`;
+    let th = el.querySelector(".thread");
+    if (!th) { th = document.createElement("div"); th.className = "thread"; th.innerHTML = "<i></i>"; el.children[1].appendChild(th); }
+    th.style.setProperty("--frac", isEndless(a) ? 1 : clamp01(left / ((m && m.duration_ms) || a.remaining_ms || 1)));
+    const b = el.querySelector("button"); b.className = "btn stopone"; b.textContent = "Stop";
+    return el;
+  });
+  const ak = snap.active.map(a => a.activation).join(",") || "none";
+  if ($("active").dataset.k !== ak) { if (act.length) $("active").replaceChildren(...act); else $("active").innerHTML = '<div class="none">Nothing running.</div>'; $("active").dataset.k = ak; }
+
+  // show controls. Start round and Resync challenge stay available, but say so when they cannot do anything.
+  setHtml($("escalate"), rnd.on ? "End round<small>stops every troll</small>" : `Start round<small>${blocked || "escalating trolls"}</small>`);
+  $("escalate").className = "btn " + (rnd.on ? "stopone" : blocked ? "quiet" : "mint");
+  setHtml($("roundinfo"), rnd.on ? `<span>Next troll in <b class="num">${rnd.next_troll_ms == null ? "?" : secs(rnd.next_troll_ms - age) + " s"}</b></span>` : "<span>No round running</span>");
+  const step = rnd.step_s || 30;
+  $("stepv").textContent = step + " s";
+  for (const b of $("step").children) b.className = Number(b.dataset.v) === step ? "sel" : "";
+  $("maxv").textContent = room.max_concurrent;
+  for (const b of $("max").children) b.className = Number(b.dataset.v) === room.max_concurrent ? "sel" : "";
+  const chRun = ch && ch.state === "running", chWait = ch && ch.ready_in_ms - age > 0 ? "ready in " + secs(ch.ready_in_ms - age) + " s" : "";
+  setHtml($("challenge"), `Resync challenge<small>${blocked || (chRun ? "one is running" : chWait || "same as the volunteer pressing F9")}</small>`);
+  $("challenge").className = "btn" + (blocked || chRun || chWait ? " quiet" : "");
+  const ci = $("chinfo");
+  ci.className = "info" + (ch && ch.state === "passed" ? " pass" : ch && ch.state === "failed" ? " fail" : "");
+  setHtml(ci, !ch ? "<span>No challenge</span>" : chRun ? `<span><b>Running</b> on ${esc(ch.target)}</span>`
+    : `<span><b>${ch.state === "passed" ? "Passed" : ch.state === "failed" ? "Failed" : ch.state === "lost" ? "Lost" : esc(ch.state)}</b>` +
+      (ch.score != null ? ` <span class="num">${ch.score}/${ch.beats}</span>, needed <span class="num">${ch.need}</span>` : "") + (ch.penalty ? `, penalty: <b>${esc(ch.penalty)}</b>` : "") + "</span>");
+  setHtml($("pause"), room.paused ? "Open audience<small>let phones buy again</small>" : "Pause audience<small>no new purchases</small>");
+  $("pause").className = "btn wide " + (room.paused ? "mint" : "soft");
+  $("test").className = "btn temp wide" + (room.test_mode ? " on" : "");
+  setHtml($("test"), !room.test_mode ? "Test mode: off<small>temporary: free, for rehearsal only</small>"
+    : room.no_expiry ? "Test mode: ON<small>free, effects stay on until stopped. Turn off before the show.</small>" : "Test mode: ON<small>free, time limits kept. Turn off before the show.</small>");
+
+  // fire an effect: every effect, one Fire each. The button says why when it cannot fire.
+  const items = snap.menu.map(m => {
+    const el = row("m:" + m.effect, m.effect, m.name, () => send({ t:"op.fire", effect:m.effect }));
+    const cool = m.cooldown_ms - age;
+    el.querySelector(".m").innerHTML = `${pips(m.tier)}<span>tier ${m.tier}</span><span>${esc(m.category)}</span><span class="num">${Math.round(m.duration_ms / 1000)} s</span>` +
+      (cool > 0 ? `<span class="cool num">cooling ${secs(cool)} s</span>` : "");
+    const b = el.querySelector("button"), running = m.active || snap.active.some(a => a.effect === m.effect);
+    b.className = "btn bread"; b.disabled = running || room.held || !room.agent_online;
+    b.textContent = running ? "running" : room.held ? "held" : !room.agent_online ? "offline" : "Fire";
+    return el;
+  });
+  const mk = snap.menu.map(m => m.effect).join(",");
+  if ($("menu").dataset.k !== mk) { $("menu").replaceChildren(...items); $("menu").dataset.k = mk; }
+
+  // log
+  const lines = snap.feed.slice().reverse();
+  setHtml($("log"), lines.length ? lines.map(f => `<li>${esc(feedText(f.text, snap.menu))}</li>`).join("") : "<li>Nothing yet.</li>");
+}
+
+// ================= operator: interaction (every tap sends at once; there is no animation to wait for) =================
+$("stop").onclick = stopAll;
+$("statebar").onclick = ev => { if (ev.target.closest("#resume")) send({ t:"op.resume" }); else if (ev.target.closest("#reopen")) send({ t:"op.pause", on:false }); };
+$("step").onclick = ev => { const v = ev.target.dataset.v; if (v) send({ t:"op.config", round_step_s:Number(v) }); };
+$("max").onclick = ev => { const v = ev.target.dataset.v; if (v) send({ t:"op.config", max_concurrent:Number(v) }); };
+$("pause").onclick = () => send({ t:"op.pause", on:!(state.snap && state.snap.room.paused) });
+$("newround").onclick = () => send({ t:"op.reset_round" });
+$("test").onclick = () => send({ t:"op.test_mode", on:!(state.snap && state.snap.room.test_mode) });
+$("challenge").onclick = () => send({ t:"op.challenge" });
+$("escalate").onclick = () => {
+  const on = !(state.snap && state.snap.room.round && state.snap.room.round.on);
+  if (on) send({ t:"op.reset_round" });
+  send({ t:"op.round", on });
+};
+// login: one field and one button. A wrong token says so. (Fixture: nothing is posted.)
+$("ldk").innerHTML = duckSvg("general", "", 1);
+$("login").onsubmit = ev => { ev.preventDefault(); $("token").value = ""; $("err").hidden = false; };
+
+// ================= operator: driver =================
+// Fixture mode is the only mode in this design build: the panel, or the login form when fixture=login.
+// A live page would call render(snapshot, performance.now() - receivedAt) four times a second.
+pinPageWidth(() => 430);                           // screenshot aid, see shared.js
+if (FIXTURE === "login") $("login").hidden = false;
+else loadFixture(FIXTURE).then(fx => { $("panel").hidden = false; fixtureClock(age => render(fx.snapshot, age)); })
+  .catch(() => { $("login").hidden = false; $("err").hidden = false; $("err").textContent = "Fixture not found: " + FIXTURE; });
+</script>
+</body>
+</html>

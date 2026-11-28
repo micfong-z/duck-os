@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Out of Sync: board</title>
+<style>
+/*@shared.css*/
+
+/* ================= board: one 1920 x 1080 stage, scaled to fit the window ================= */
+html, body { height:100%; overflow:hidden; }
+#stage { position:absolute; left:0; top:0; width:1920px; height:1080px; transform-origin:0 0; overflow:hidden; }
+#stage.test::after { content:""; position:absolute; inset:8px; border:6px dashed var(--butter); border-radius:26px; pointer-events:none; z-index:50; }
+.live-only, .join-only { display:none; }
+#stage.live .live-only, #stage.join .join-only { display:block; }
+
+.pill { display:inline-flex; align-items:center; gap:12px; height:64px; padding:0 26px; border-radius:999px; background:var(--linen); color:var(--ink); font-size:32px; font-weight:600; white-space:nowrap; box-shadow:0 4px 0 var(--linen-edge); }
+.pill .ic { width:34px; height:34px; }
+.pill.ok { background:var(--denim-deep); color:var(--linen); box-shadow:inset 0 0 0 3px var(--denim-hi); }
+.pill.ok i { width:20px; height:20px; border-radius:50%; background:var(--mint); }
+.pill.bad { background:var(--coral-soft); box-shadow:0 4px 0 #d9897f; font-weight:700; }
+.pill.note { background:var(--lilac); box-shadow:0 4px 0 #9c8be0; }
+/* rehearsal: the one state nobody may present in. The biggest chip on the stage, right beside the wordmark */
+.reh { flex:none; display:inline-flex; flex-direction:column; justify-content:center; min-height:84px; padding:8px 26px; border:4px dashed var(--ink); border-radius:18px; background:var(--butter); color:var(--ink); font-size:44px; font-weight:700; line-height:1; letter-spacing:.04em; white-space:nowrap; }
+.reh small { font-size:22px; font-weight:600; line-height:1.1; letter-spacing:0; margin-top:4px; }
+.hdr .reh { margin-left:20px; }
+.logo text { font-family:var(--font); font-weight:700; }
+.eyebrow { font-weight:600; letter-spacing:.07em; text-transform:uppercase; white-space:nowrap; }
+.nw { white-space:nowrap; }
+
+/* ---------------- Live ---------------- */
+.hdr { position:absolute; z-index:5; left:44px; right:44px; top:24px; height:100px; display:flex; align-items:center; gap:16px; }
+.hdr .logo { width:600px; height:100px; flex:none; overflow:visible; }
+.hdr .sp { flex:1; }
+.main { position:absolute; left:44px; top:138px; width:1236px; bottom:28px; display:flex; flex-direction:column; gap:12px; }
+.rail { position:absolute; left:1324px; top:138px; width:552px; bottom:28px; display:flex; flex-direction:column; gap:14px; }
+
+/* the latest event: a linen banner carried in by a flying duck */
+.ribbon { position:relative; flex:none; height:112px; display:flex; align-items:center; }
+.ribbon .ban { position:relative; flex:1; min-width:0; height:100%; display:flex; align-items:center; gap:18px; padding:0 30px 0 56px; background:var(--linen); color:var(--ink); border-radius:6px 18px 18px 6px;
+  clip-path:polygon(0 0, 100% 0, 100% 100%, 0 100%, 34px 50%); box-shadow:inset 0 -5px 0 var(--linen-edge); }
+.ribbon .ban::after { content:""; position:absolute; left:48px; right:10px; top:8px; bottom:12px; border:3px dashed var(--thread); border-left:0; border-radius:0 12px 12px 0; pointer-events:none; }
+.ribbon .ann { flex:1; min-width:0; font-size:54px; font-weight:600; line-height:1.04; white-space:nowrap; }
+.ribbon .ann.long { font-size:40px; white-space:normal; }
+.ribbon mark { padding:0 12px; border-radius:12px; background:var(--bread); color:var(--ink); font-weight:700; }
+.ribbon mark.calm { background:var(--mint); } .ribbon mark.nuke { background:var(--soot); color:var(--hazard); font-family:var(--mono); }
+.ribbon .nki { width:76px; height:76px; flex:none; }
+.ribbon .tag { position:absolute; left:70px; top:-16px; z-index:2; padding:3px 14px; border-radius:9px; background:var(--coral); color:var(--ink); font-size:22px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; transform:rotate(-2deg); }
+.ribbon .cord { flex:none; width:38px; height:6px; margin:0 -4px; background:repeating-linear-gradient(90deg, var(--stitch) 0 8px, transparent 8px 12px); }
+.ribbon .fly { flex:none; width:150px; height:150px; margin:-30px -8px -8px -6px; transform:rotate(-7deg); }
+.ribbon.in { animation:fly-in 1s cubic-bezier(.2, .9, .3, 1) backwards; }
+.ribbon.out { animation:fly-out .7s ease-in forwards; }
+@keyframes fly-in { from { transform:translateX(-112%); } }
+@keyframes fly-out { to { transform:translateX(125%); } }
+
+.runhead { flex:none; display:flex; align-items:center; gap:18px; height:34px; font-size:28px; color:var(--peri); }
+.runhead b { color:var(--bread); font-weight:700; letter-spacing:0; }
+.runhead i { flex:1; border-top:3px dashed var(--stitch); opacity:.5; }
+#rows { flex:1; min-height:0; display:flex; flex-direction:column; gap:12px; }
+.row { flex:1 1 0; min-height:96px; max-height:236px; container-type:size; }
+.row-in { height:100%; display:grid; grid-template-columns:auto minmax(0, 1fr) auto; column-gap:28px; align-items:center; padding:11px 34px 13px 11px; border-radius:22px; }
+.row-in::after { inset:6px !important; border-width:3px !important; border-radius:17px !important; }
+.rart { position:relative; height:calc(100cqh - 24px); aspect-ratio:1; border-radius:15px; background:var(--tint, #e6e2d6); overflow:hidden; }
+.rart .dk { position:absolute; left:5%; top:1%; width:90%; height:90%; }
+.rart .water { position:absolute; left:-20%; width:140%; bottom:0; height:17%; }
+.rart .water path { animation:a-wave 2.6s linear var(--clk) infinite; }
+.who { min-width:0; }
+.who .name { font-size:clamp(38px, 35cqh, 76px); font-weight:700; line-height:1.02; white-space:nowrap; }
+.who .by { font-size:clamp(30px, 17cqh, 40px); line-height:1.15; color:var(--ink-soft); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.who .by b { color:var(--ink); font-weight:700; }
+.row .thread { height:clamp(8px, 7cqh, 14px); margin:clamp(3px, 4cqh, 10px) 0 0; color:var(--ink); }
+.row .thread .ndl { position:absolute; left:calc(var(--frac) * 100% - 4px); top:50%; width:86px; height:16px; transform:translateY(-50%); transition:left .25s linear; }
+.time { font-size:clamp(60px, 60cqh, 128px); font-weight:700; line-height:.9; text-align:right; min-width:1.9ch; }
+.time span { font-size:.4em; margin-left:.08em; color:var(--ink-soft); }
+.time.endless { display:flex; align-items:center; gap:14px; font-size:clamp(36px, 20cqh, 46px); line-height:1.02; text-align:left; min-width:0; }
+.time.endless .ic { width:2.1em; height:1.6em; color:var(--crust); }
+.row.forever .ndl { display:none; }
+.row.enter .row-in { animation:row-in .5s cubic-bezier(.2, 1.3, .4, 1) backwards; }
+.row.enter .rart .dk { animation:leap-in 1s cubic-bezier(.3, 1.5, .5, 1) backwards; }            /* a new purchase: the duck leaps in */
+@keyframes row-in { from { transform:translateY(26px) scale(.97); opacity:0; } }
+@keyframes leap-in { 0% { transform:translate(-150%, -90%) rotate(-40deg); } 60% { transform:translate(6%, 4%) rotate(8deg) scale(1.06, .92); } 100% { transform:none; } }
+.slot { flex:0 0 74px; display:flex; align-items:center; gap:16px; padding:0 28px; border:3px dashed var(--stitch); border-radius:22px; font-size:30px; color:var(--linen); }
+.slot .ic { width:30px; height:30px; color:var(--stitch); } .slot b { color:var(--bread); }
+.empty { flex:1; min-height:0; container-type:size; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; border:4px dashed var(--stitch); border-radius:28px; text-align:center; }
+.empty b { font-size:clamp(60px, 13cqh, 104px); font-weight:700; line-height:1; white-space:nowrap; } .empty span { font-size:clamp(30px, 5.6cqh, 46px); line-height:1.15; color:var(--peri); }
+.empty .parade { display:flex; gap:28px; margin-top:clamp(8px, 3cqh, 30px); } .empty .parade .dk { width:min(280px, 38cqh); height:min(280px, 38cqh); }
+
+/* held and offline */
+.roomcard { flex:none; display:flex; align-items:center; gap:34px; padding:22px 40px; border-radius:26px; color:var(--ink); }
+.roomcard > div:last-child { min-width:0; max-width:100%; }
+.roomcard b { display:block; font-size:92px; font-weight:700; line-height:1; white-space:nowrap; } .roomcard span { display:block; margin-top:8px; font-size:40px; line-height:1.15; }
+.roomcard.held { flex:1; flex-direction:column; justify-content:center; text-align:center; background:var(--lilac); box-shadow:0 5px 0 #9c8be0; }
+.roomcard.held b { font-size:104px; } .roomcard.held .naps { display:flex; gap:34px; } .roomcard.held .naps .dk { width:230px; height:230px; }
+.roomcard.held.enter { animation:held-in .6s ease-out backwards; }                 /* opacity only; reduced motion shows it at once */
+@keyframes held-in { from { opacity:0; } }
+.roomcard.offline { background:var(--coral-soft); box-shadow:0 5px 0 #d9897f; } .roomcard.offline .dk { width:170px; height:170px; flex:none; }
+
+/* the resync challenge */
+.chal { flex:none; position:relative; display:grid; grid-template-columns:auto minmax(0, 1fr) auto; column-gap:28px; align-items:center; min-height:196px; padding:16px 26px; border-radius:26px; }
+.chal > .dk { width:164px; height:164px; }
+.chal .eyebrow { font-size:30px; color:var(--ink-soft); }
+.chal .title { font-size:78px; font-weight:700; line-height:1; white-space:nowrap; }
+.chal .sub { display:flex; flex-wrap:wrap; align-items:center; gap:8px 20px; margin-top:8px; font-size:34px; line-height:1.1; }
+.chal.passed { background:var(--mint); box-shadow:0 5px 0 var(--mint-deep); } .chal.failed { background:var(--coral-soft); box-shadow:0 5px 0 #d9897f; }
+.chal.passed .title, .chal.failed .title { font-size:112px; letter-spacing:.01em; }
+.chal .pen { display:inline-flex; align-items:center; gap:12px; padding:4px 18px 4px 6px; border-radius:14px; background:var(--soot); color:#fff; font-weight:700; white-space:nowrap; }
+.chal .pen .nki { width:46px; height:46px; } .chal .pen em { font-style:normal; font-family:var(--mono); color:var(--hazard); }
+.score { display:grid; justify-items:center; min-width:250px; padding:12px 22px; border-radius:20px; background:var(--ink); color:var(--linen); text-align:center; }
+.score b { font-size:104px; font-weight:700; line-height:.92; color:var(--bread); } .score span { font-size:32px; font-weight:600; line-height:1.1; } .score small { font-size:32px; color:var(--peri); line-height:1.15; }
+.beats { position:relative; display:flex; align-items:flex-end; gap:4px; padding:0 14px 26px; }
+.beats::before { content:""; position:absolute; left:0; right:0; bottom:0; height:44px; border-radius:22px; background:var(--bread); box-shadow:inset 0 0 0 4px var(--crust), inset 0 -10px 0 rgba(180,102,29,.25); }   /* the ducklings sit on a baguette */
+.beats::after { content:""; position:absolute; left:40px; right:40px; bottom:18px; height:10px; background:repeating-linear-gradient(110deg, transparent 0 46px, var(--crust) 46px 52px); opacity:.6; }
+.beat { position:relative; z-index:1; width:60px; height:72px; display:flex; align-items:flex-end; justify-content:center; }
+.beat .egg { width:42px; height:50px; opacity:.85; } .beat .dk { width:70px; height:70px; margin:0 -5px -3px; }
+/* A metronome, never a score: one duckling on the beat being played, and a dull empty shell for every
+   beat that has gone by. A shell does not move and is the same whether the volunteer hit it or not. */
+.beat .shell { width:42px; height:50px; opacity:.45; }
+.beat.now .dk { animation:beat-hop var(--beat, .6s) cubic-bezier(.3, 0, .3, 1) var(--clk) infinite; }                      /* decorative: the beat reaches the board late */
+@keyframes beat-hop { 0%, 100% { transform:translateY(0) scale(1.04, .94); } 45% { transform:translateY(-22px) scale(.97, 1.05); } }
+.beatbox { display:grid; justify-items:center; row-gap:6px; }
+.beatcap { font-size:32px; font-weight:600; line-height:1; color:var(--ink-soft); white-space:nowrap; } .beatcap b { color:var(--ink); font-weight:700; }
+
+/* doomsday: rm -rf / is running */
+.doom { flex:none; position:relative; height:292px; display:grid; grid-template-columns:auto minmax(0, 1fr) 244px; column-gap:22px; align-items:center; padding:20px 18px 14px; border:4px solid #23280f; border-radius:26px; color:var(--stencil);
+  background:radial-gradient(circle at 18px 34px, #c9d0d4 0 4px, #2b3118 4.2px 6px, transparent 6.2px), radial-gradient(circle at calc(100% - 18px) calc(100% - 16px), #c9d0d4 0 4px, #2b3118 4.2px 6px, transparent 6.2px), linear-gradient(#5e693d, var(--olive)); box-shadow:0 6px 0 #23280f; }
+.doom::before { content:""; position:absolute; left:0; right:0; top:0; height:14px; border-radius:20px 20px 0 0; background:repeating-linear-gradient(-45deg, var(--hazard) 0 16px, var(--soot) 16px 32px); border-bottom:3px solid var(--soot); }
+.doom .con { height:calc(100% - 4px); width:auto; aspect-ratio:250 / 150; margin-top:6px; }
+.doom .dtxt { min-width:0; align-self:center; }
+.doom .dtxt .plates { display:flex; gap:14px; } .doom .dtxt .plate { width:230px; display:block; }
+.doom .name { font:700 86px/1 var(--mono); white-space:nowrap; margin-top:8px; }
+.doom .by { font-size:36px; line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .doom .by b { color:var(--stencil); font-weight:700; }
+.doom .thread { height:14px; margin-top:10px; color:var(--stencil); --ya:var(--hazard); --yb:#c8281e; }
+.doom .disp { position:relative; z-index:2; align-self:end; padding:8px 14px 12px; border:4px solid #23280f; border-radius:16px; background:var(--soot); text-align:center; box-shadow:inset 0 0 0 3px #3a3d32; }
+.doom .disp small { display:block; font-size:24px; font-weight:700; letter-spacing:.16em; color:var(--stencil); }
+.doom .disp b { display:block; font-size:124px; font-weight:700; line-height:.9; color:var(--hazard); } .doom .disp b span { font-size:.4em; margin-left:.06em; }
+.doom .disp b.endless { font-size:38px; line-height:1.05; padding:14px 0; } .doom .disp b.endless .ic { display:block; width:90px; height:60px; margin:0 auto 4px; }
+.doom .cloud { position:absolute; z-index:1; right:-8px; bottom:86px; width:286px; height:334px; transform-origin:50% 100%; animation:cl-rise 7s ease-in-out var(--clk) infinite alternate; }      /* rises out of the panel into the header gap */
+.doom.tight { height:236px; } .doom.tight .name { font-size:70px; } .doom.tight .disp b { font-size:96px; } .doom.tight .cloud { bottom:74px; width:250px; height:292px; }
+.main.xd .doom { height:190px; padding-top:18px; } .main.xd .doom .dtxt .plates { display:none; } .main.xd .doom .disp small { display:none; } .main.xd .doom .cloud { bottom:40px; }
+.main.xd .chal { min-height:150px; padding:10px 22px; } .main.xd .chal > .dk { width:128px; height:128px; } .main.xd .chal .title { font-size:60px; }
+.main.xd { gap:9px; } .main.xd #rows { gap:8px; } .main.xd .chal .eyebrow { font-size:24px; } .main.xd .chal.passed .title, .main.xd .chal.failed .title { font-size:70px; } .main.xd .chal .sub { font-size:28px; margin-top:4px; }
+.main.xd .chal .pen .nki { width:36px; height:36px; } .main.xd .score { min-width:210px; padding:6px 16px; } .main.xd .score span, .main.xd .score small { font-size:26px; } .main.xd .score b { font-size:62px; } .main.xd .ribbon { height:84px; } .main.xd .ribbon .ann { font-size:42px; } .main.xd .ribbon .fly { width:116px; height:116px; margin-top:-22px; } .main.xd .row { min-height:86px; }
+/* the worst case (console, a challenge and three or more rows): the by-line moves up beside the name, which buys the height for a 44 px name */
+.main.xd .who { display:grid; grid-template-columns:auto minmax(0, 1fr); column-gap:22px; align-items:baseline; }
+.main.xd .who .name { font-size:clamp(44px, 50cqh, 58px); } .main.xd .who .by { font-size:32px; } .main.xd .who .thread { grid-column:1 / -1; }
+.main.xd .beatcap { font-size:26px; }
+.doom.enter { animation:row-in .6s cubic-bezier(.2, 1.3, .4, 1) backwards; }
+.doom.enter .cloud { animation:cl-grow 2.4s cubic-bezier(.2, .8, .3, 1) backwards, cl-rise 7s ease-in-out calc(var(--clk) + 2.4s) infinite alternate; }
+@keyframes cl-grow { from { transform:scale(.25, .1); } }
+@keyframes cl-rise { from { transform:scale(1) translateY(0); } to { transform:scale(1.05, 1.03) translateY(-6px); } }
+.cloud .cl-d { transform-box:fill-box; transform-origin:50% 50%; animation:cl-bob 3.2s ease-in-out calc(var(--i) * -.37s + var(--clk)) infinite alternate; }
+@keyframes cl-bob { from { transform:translateY(2px) rotate(-7deg); } to { transform:translateY(-3px) rotate(7deg); } }
+.cloud .cl-up { animation:cl-up 6.5s linear var(--clk) infinite; }
+@keyframes cl-up { 0% { transform:translateY(34px); opacity:0; } 20%, 70% { opacity:1; } 100% { transform:translateY(-30px); opacity:0; } }
+
+/* the rail: round, join, feed */
+.round { flex:none; padding:16px 24px 18px; border:3px dashed var(--stitch); border-radius:24px; background:var(--denim-deep); }
+.round .eyebrow { font-size:30px; color:var(--bread); }
+.round .l { display:flex; align-items:flex-end; justify-content:space-between; }
+.round .what { font-size:46px; font-weight:700; line-height:1; padding-bottom:16px; }
+.round .in { font-size:112px; font-weight:700; line-height:.9; color:var(--bread); } .round .in span { font-size:.42em; margin-left:.06em; }
+.round .thread { margin-top:8px; color:var(--linen); }
+.qr { flex:none; padding:18px 18px 14px; text-align:center; border-radius:24px; }
+.qr img { display:block; width:300px; height:300px; margin:0 auto; background:#fff; }
+.qr .hint { margin-top:8px; font-size:30px; font-weight:500; color:var(--ink-soft); }
+.qr .url { font-size:42px; font-weight:700; line-height:1.15; white-space:nowrap; }
+.feedwrap { flex:1; min-height:0; display:flex; flex-direction:column; }
+.feedwrap .eyebrow { flex:none; display:flex; align-items:center; gap:16px; font-size:26px; color:var(--peri); }
+.feedwrap .eyebrow i { flex:1; border-top:3px dashed var(--stitch); opacity:.5; }
+#feed { flex:1; min-height:0; overflow:hidden; }
+#feed li { display:flex; gap:14px; align-items:baseline; padding:9px 0; border-bottom:3px dashed rgba(188,198,240,.25); font-size:27px; line-height:1.2; }
+#feed li .ic { width:20px; height:20px; flex:none; color:var(--stitch); }
+#feed li.none { color:var(--peri); }
+
+/* ---------------- Join ---------------- */
+/* The pond patch: a pond sewn into the denim, like a pocket. A darker denim hem with amber topstitch and
+   four copper jeans rivets, a stream with ripples that the ducks swim round, and plain white cloth for the code. */
+.pond { position:absolute; left:40px; top:24px; width:1004px; height:1004px; }
+.pond .hem { position:absolute; inset:0; border-radius:122px; background:var(--denim-deep); box-shadow:inset 0 0 0 3px #111a44, 0 7px 0 rgba(8,12,40,.4); }
+.pond .hem::after { content:""; position:absolute; inset:7px; border:4px dashed var(--stitch); border-radius:115px; }
+.pond .moat { position:absolute; inset:20px; border-radius:102px; box-shadow:inset 0 0 0 3px #2f7fb8; overflow:hidden;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='150' height='58'%3E%3Cpath d='M12 17q7 -6 14 0t14 0' fill='none' stroke='%23fff' stroke-opacity='.6' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M88 42q7 -6 14 0t14 0' fill='none' stroke='%23fff' stroke-opacity='.42' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E"), linear-gradient(#8fd1f6, #62b6ea); }
+.pond .cloth { position:absolute; inset:78px; border-radius:20px; background:var(--linen); box-shadow:inset 0 0 0 3px #2f7fb8; }
+.pond .cloth img { position:absolute; left:14px; top:14px; width:820px; height:820px; background:#fff; }
+.pond .cloth::before { content:""; position:absolute; inset:8px; background:#fff; }
+.pond .rv { position:absolute; width:20px; height:20px; margin:-10px 0 0 -10px; border-radius:50%; background:radial-gradient(circle at 38% 34%, #ffd9a8 0 2.5px, #d98445 3px 6.5px, #8f4a1c 7px); box-shadow:0 0 0 2.5px #111a44; }
+.swim { position:absolute; left:0; top:0; width:70px; height:70px; margin:-38px 0 0 -35px; animation:swim 84s linear calc(var(--o) * -84s + var(--clk)) infinite; }
+.swim .dk { width:70px; height:70px; animation:swim-face 84s steps(1, end) calc(var(--o) * -84s + var(--clk)) infinite; }
+/* one lap round the middle of the stream; along the bottom the ducks pass fully behind the address label */
+@keyframes swim { 0% { transform:translate(164px, 73px); } 21.93% { transform:translate(920px, 73px); } 25% { transform:translate(995px, 148px); } 46.93% { transform:translate(995px, 904px); } 50% { transform:translate(920px, 979px); }
+  71.93% { transform:translate(164px, 979px); } 75% { transform:translate(89px, 904px); } 96.93% { transform:translate(89px, 148px); } 100% { transform:translate(164px, 73px); } }
+@keyframes swim-face { 0% { transform:scaleX(1); } 48% { transform:scaleX(-1); } 98% { transform:scaleX(1); } }
+.addr { position:absolute; left:162px; top:940px; width:760px; height:112px; display:flex; flex-direction:column; align-items:center; justify-content:center; border-radius:20px; z-index:3; }
+.addr small { font-size:30px; font-weight:500; line-height:1; color:var(--ink-soft); }
+.addr b { width:100%; padding:0 24px; text-align:center; font-size:66px; font-weight:700; line-height:1.05; white-space:nowrap; }
+.jside { position:absolute; left:1094px; top:40px; width:786px; bottom:36px; display:flex; flex-direction:column; }
+.jside .logo { width:786px; height:430px; flex:none; overflow:visible; }
+.jside .tag { margin-top:12px; font-size:46px; font-weight:500; line-height:1.2; } .jside .tag b { color:var(--bread); font-weight:700; }
+.jside .count { display:inline-flex; align-items:center; gap:22px; align-self:flex-start; margin-top:26px; padding:10px 32px 12px 26px; border-radius:24px; transform:rotate(-1.5deg); }
+.jside .count b { font-size:124px; font-weight:700; line-height:.9; } .jside .count span { font-size:46px; font-weight:600; line-height:1.05; }
+.jside .pills { display:flex; flex-wrap:wrap; align-items:center; gap:14px; margin-top:24px; }
+.jside .cast { display:flex; align-items:flex-end; gap:6px; margin-top:auto; padding-bottom:8px; border-bottom:4px dashed var(--stitch); }
+.jside .cast .dk { width:186px; height:186px; }
+</style>
+</head>
+<body>
+<div id="defs"></div>
+<div id="stage" class="live">
+  <!-- ============ Live ============ -->
+  <div class="live-only">
+    <div class="hdr">
+      <svg class="logo" viewBox="0 0 600 100" aria-label="Out of Sync" role="img"><text x="0" y="80" font-size="88" fill="#fff6e4" textLength="322" lengthAdjust="spacingAndGlyphs">OUT OF</text>
+        <g transform="rotate(-4 470 60)"><text x="342" y="75" font-size="100" fill="none" stroke="#fff6e4" stroke-width="2.6" stroke-dasharray="9 8" stroke-linecap="round" textLength="240" lengthAdjust="spacingAndGlyphs">SYNC</text>
+        <text x="357" y="89" font-size="100" fill="#ff6b5e" textLength="240" lengthAdjust="spacingAndGlyphs">SYNC</text><text x="349" y="81" font-size="100" fill="#f8b840" stroke="#1a2452" stroke-width="5" paint-order="stroke" textLength="240" lengthAdjust="spacingAndGlyphs">SYNC</text></g></svg>
+      <span id="reh1" class="reh" hidden></span>
+      <span class="sp"></span>
+      <span id="note1" class="pill note" hidden></span><span id="phones1" class="pill"></span><span id="agent1" class="pill"></span>
+    </div>
+    <div class="main">
+      <div id="doom" class="doom" hidden></div>
+      <div id="roomcard" class="roomcard" hidden></div>
+      <div id="chal" class="chal patch" hidden></div>
+      <div id="ribbon" class="ribbon" hidden></div>
+      <div id="running">
+        <div class="runhead eyebrow">Running now <b id="count" class="num"></b><i></i></div>
+      </div>
+      <div id="rows"></div>
+    </div>
+    <div class="rail">
+      <div id="round" class="round" hidden></div>
+      <div class="qr patch"><img id="qr1" alt="QR code to join"><div class="hint">Scan to join, or open</div><div id="url1" class="url mono"></div></div>
+      <div class="feedwrap"><div class="eyebrow">Latest<i></i></div><ul id="feed"></ul></div>
+    </div>
+  </div>
+  <!-- ============ Join ============ -->
+  <div class="join-only">
+    <div class="pond"><div class="hem"></div><div class="moat"></div><div class="cloth"><img id="qr2" alt="QR code to join"></div>
+      <i class="rv" style="left:43px;top:43px"></i><i class="rv" style="left:961px;top:43px"></i><i class="rv" style="left:43px;top:961px"></i><i class="rv" style="left:961px;top:961px"></i></div>
+    <div id="swimmers"></div>
+    <div class="addr patch sewn"><small>No camera? Open</small><b id="url2" class="mono"></b></div>
+    <div class="jside">
+      <svg class="logo" viewBox="0 0 786 430" aria-label="Out of Sync" role="img"><text x="0" y="170" font-size="200" fill="#fff6e4" textLength="740" lengthAdjust="spacingAndGlyphs">OUT OF</text>
+        <g transform="rotate(-4 380 320)"><text x="2" y="374" font-size="262" fill="none" stroke="#fff6e4" stroke-width="4.5" stroke-dasharray="17 14" stroke-linecap="round" textLength="640" lengthAdjust="spacingAndGlyphs">SYNC</text>
+        <text x="36" y="408" font-size="262" fill="#ff6b5e" textLength="640" lengthAdjust="spacingAndGlyphs">SYNC</text><text x="18" y="390" font-size="262" fill="#f8b840" stroke="#1a2452" stroke-width="10" paint-order="stroke" textLength="640" lengthAdjust="spacingAndGlyphs">SYNC</text></g></svg>
+      <p class="tag">Scan the code, spend <b>bread</b>,<br>knock the desktop out of sync.</p>
+      <div class="count patch sewn"><b id="jn" class="num">0</b><span id="jl"></span></div>
+      <div class="pills"><span id="agent2" class="pill"></span><span id="note2" class="pill note" hidden></span><span id="reh2" class="reh" hidden></span></div>
+      <div class="cast" id="jcast"></div>
+    </div>
+  </div>
+</div>
+<script>
+/*@shared.js*/
+/*@ducks.js*/
+
+// ================= board: data =================
+const $ = id => document.getElementById(id);
+$("defs").innerHTML = DUCK_DEFS;
+const stage = $("stage");
+let forced = ["join", "live"].includes(QS.get("layout")) ? QS.get("layout") : "";
+// fixture: the recorded state is all there is. live: wall-clock bookkeeping for the 20 s Join switch and the 3 s announcement.
+// lastBusy starts at -Infinity: a board that connects to a quiet room opens on Join at once, not after 20 s of an empty Live.
+const state = { snap:null, age:0, joinUrl:"", live:false, lastBusy:-Infinity, annMax:null, ann:null, seenRows:new Set(), wasHeld:false };
+
+function fit() {
+  const s = Math.min(innerWidth / 1920, innerHeight / 1080);
+  stage.style.transform = `translate(${(innerWidth - 1920 * s) / 2}px, ${(innerHeight - 1080 * s) / 2}px) scale(${s})`;
+}
+addEventListener("resize", fit); fit();
+
+const PARADE = ["window_drift", "key_lag", "mouse_mirror", "stutter", "backspace_betrayal", "cursor_lag", "layout_drift", "drunk_cursor", "key_shift"];
+const WATER = `<svg class="water" viewBox="0 0 168 20" preserveAspectRatio="none" aria-hidden="true"><path d="M0 8Q7 2 14 8T28 8T42 8T56 8T70 8T84 8T98 8T112 8T126 8T140 8T154 8T168 8V20H0Z" fill="#5aa9f0" fill-opacity=".62"/><path d="M0 8Q7 2 14 8T28 8T42 8T56 8T70 8T84 8T98 8T112 8T126 8T140 8T154 8T168 8" fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="2"/></svg>`;
+const NEEDLE = `<svg class="ndl" viewBox="0 0 86 16" aria-hidden="true"><path d="M2 8C20 3 50 3 84 8C50 13 20 13 2 8Z" fill="#dfe4ea" stroke="#3a4046" stroke-width="2" stroke-linejoin="round"/><ellipse cx="14" cy="8" rx="6" ry="2.4" fill="#3a4046"/></svg>`;
+$("swimmers").innerHTML = ["window_drift", "duckling", "key_lag", "duckling", "stutter", "backspace_betrayal", "duckling", "mouse_mirror"].map((k, i, a) =>
+  `<div class="swim" style="--o:${((i + 0.2) / a.length).toFixed(4)}">${duckSvg(k, "paddle", i, { noProps:true })}</div>`).join("");
+if (REDUCED) {                                              // no lap of the pond: the swimmers just sit at their places on it
+  const pts = [[0, 164, 73], [21.93, 920, 73], [25, 995, 148], [46.93, 995, 904], [50, 920, 979], [71.93, 164, 979], [75, 89, 904], [96.93, 89, 148], [100, 164, 73]];
+  document.querySelectorAll(".swim").forEach(el => {
+    const o = Number(el.style.getPropertyValue("--o")) * 100, i = pts.findIndex(p => p[0] > o), a = pts[i - 1], b = pts[i], k = (o - a[0]) / (b[0] - a[0]);
+    el.style.transform = `translate(${a[1] + (b[1] - a[1]) * k}px, ${a[2] + (b[2] - a[2]) * k}px)`;
+    if (o >= 48 && o < 98) el.firstChild.style.transform = "scaleX(-1)";
+  });
+}
+$("jcast").innerHTML = ["cursor_lag", "layout_drift", "drunk_cursor", "key_shift"].map((k, i) => duckSvg(k, "big", i + 2)).join("");
+
+// "Wobbly Otter unleashed KEYBOARD LAG (15 s)": find the effect in a feed line and highlight it.
+function announce(text, menu) {
+  let best = null;
+  for (const m of menu) for (const [needle, calm] of [[m.name.toUpperCase(), false], [m.name, true]]) {
+    const at = text.indexOf(needle);
+    if (at >= 0 && (!best || needle.length > best.needle.length)) best = { m, needle, at, calm };
+  }
+  if (!best) return esc(text);
+  const nuke = best.m.effect === NUKE;
+  return esc(text.slice(0, best.at)) + `<mark class="${nuke ? "nuke" : best.calm ? "calm" : ""}">${esc(nuke ? best.m.name : best.needle)}</mark>` + esc(text.slice(best.at + best.needle.length));
+}
+// Which feed line, if any, is the big announcement right now. It holds about 3 s, then joins the feed.
+function currentAnnouncement(snap, age, busy) {
+  const latest = snap.feed[snap.feed.length - 1];
+  if (!latest) return null;
+  const ch = snap.room.challenge;
+  if (ch && ch.state === "running" && /^RESYNC ATTEMPT/i.test(latest.text)) return null;   // never put "tap on the beat" in big type: the beat is late here
+  if (!state.live) return busy && age < 3200 ? latest : null;                               // fixture: the newest line "just arrived"
+  const now = performance.now();
+  if (state.annMax == null) state.annMax = latest.n;                                         // lines that were there on connect are old news
+  if (latest.n > state.annMax) { state.annMax = latest.n; state.ann = { line:latest, at:now }; }
+  return state.ann && now - state.ann.at < 3200 ? state.ann.line : null;
+}
+
+// A frozen fixture shows the settled state, so a still never catches an arrival half way. Arrivals play
+// in the live page, with &run=1, and whenever the team presses E.
+const playArrivals = () => state.live || RUN;
+// An arrival plays once: the class comes off again, so nothing replays when the list changes later.
+function arrive(el) { el.classList.add("enter"); setTimeout(() => el.classList.remove("enter"), el.classList.contains("doom") ? 2600 : 1200); }
+// Makes parent's children equal to want, touching only what changed (moving a node restarts its animations).
+function syncChildren(parent, want) {
+  for (const c of [...parent.children]) if (!want.includes(c)) c.remove();
+  want.forEach((el, i) => { if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] || null); });
+}
+const slotEl = document.createElement("div"); slotEl.className = "slot";
+const rowEls = new Map();        // activation -> element, so a repaint never restarts a duck
+function rowFor(a, i) {
+  let el = rowEls.get(a.activation);
+  if (el) return el;
+  el = document.createElement("div");
+  el.className = "row";
+  if (!state.seenRows.has(a.activation) && playArrivals()) arrive(el);
+  state.seenRows.add(a.activation);
+  el.innerHTML = `<div class="row-in patch sewn"><div class="rart" style="--tint:${tintFor(a.effect)}">${duckFor(a.effect, "big paddle", i)}${WATER}</div>` +
+    `<div class="who"><div class="name">${esc(a.name)}</div><div class="by"></div><div class="thread"><i></i>${NEEDLE}</div></div><div class="time num"></div></div>`;
+  rowEls.set(a.activation, el);
+  return el;
+}
+function pillsFor(room, phones, agent, note, reh) {
+  const n = room.players;
+  if (phones) phones.innerHTML = icon("phone") + `<span><span class="num">${n}</span> phone${n === 1 ? "" : "s"}</span>`;
+  agent.className = "pill " + (room.agent_online ? "ok" : "bad");
+  agent.innerHTML = room.agent_online ? "<i></i>Desktop online" : icon("monitor") + "DESKTOP OFFLINE";
+  note.hidden = !(room.paused || room.held);
+  note.textContent = room.held ? "Paused for a moment" : "Buying is paused";
+  reh.hidden = !room.test_mode;
+  reh.innerHTML = "REHEARSAL<small>free" + (room.no_expiry ? ", stays on until stopped" : "") + "</small>";
+}
+const setHtml = (el, html, key) => { if (el.dataset.k !== (key == null ? html : key)) { el.innerHTML = html; el.dataset.k = key == null ? html : key; return true; } return false; };
+
+// ================= board: render(snapshot, ageMs) =================
+function render(snap, age) {
+  state.snap = snap; state.age = age;
+  const room = snap.room, rnd = room.round || {}, ch = room.challenge && room.challenge.state !== "cancelled" ? room.challenge : null, n = snap.active.length;
+
+  // layout: Live as soon as anything runs; Join when nothing has happened for 20 s
+  const busy = n > 0 || !!rnd.on || !!ch;
+  if (busy) state.lastBusy = performance.now();
+  const auto = busy || room.held || !room.agent_online ? "live" : !state.live ? "join" : performance.now() - state.lastBusy > 20000 ? "join" : "live";
+  stage.className = (forced || auto) + (room.test_mode ? " test" : "");
+
+  // ---- Join
+  const url = state.joinUrl.replace(/^https?:\/\//, "");
+  $("url1").textContent = url; $("url2").textContent = url;
+  $("jn").textContent = room.players;
+  $("jl").innerHTML = room.players === 1 ? "phone<br>joined" : room.players ? "phones<br>joined" : "phones yet:<br>be the first";
+  pillsFor(room, null, $("agent2"), $("note2"), $("reh2"));
+  pillsFor(room, $("phones1"), $("agent1"), $("note1"), $("reh1"));
+
+  // ---- Live: doomsday first, when rm -rf / is running
+  const nuke = snap.active.find(a => a.effect === NUKE), others = snap.active.filter(a => a.effect !== NUKE);
+  const doom = $("doom"), dense = (nuke ? 2 : 0) + (ch ? 2 : 0) + others.length >= 5;
+  document.querySelector(".main").classList.toggle("xd", !!nuke && !!ch && others.length >= 3);
+  doom.hidden = !nuke;
+  if (nuke) {
+    const fresh = !state.seenRows.has(nuke.activation); state.seenRows.add(nuke.activation);
+    if (setHtml(doom, consoleSvg("") + `<div class="dtxt"><div class="plates">${plateSvg("ОПАСНО", "hazard")}${plateSvg("ПЕРИМЕТР")}</div><div class="name">${esc(nuke.name)}</div><div class="by"></div><div class="thread"><i></i></div></div>` +
+      `<div class="disp"><small>T MINUS</small><b class="num"></b></div>` + duckCloudSvg(""), nuke.activation) && fresh && playArrivals()) arrive(doom);
+    doom.className = "doom unlocked open on" + (dense ? " tight" : "") + (doom.classList.contains("enter") ? " enter" : "");
+    const m = snap.menu.find(x => x.effect === NUKE), left = Math.max(0, nuke.remaining_ms - age), d = doom.querySelector(".disp b");
+    doom.querySelector(".by").innerHTML = "by <b>" + esc(nuke.by) + "</b>";
+    if (isEndless(nuke)) { d.className = "endless"; setHtml(d, icon("loop") + "until stopped", "e"); }
+    else { d.className = "num"; d.dataset.k = ""; d.innerHTML = `${secs(left)}<span>s</span>`; }
+    doom.querySelector(".thread").style.setProperty("--frac", isEndless(nuke) ? 1 : clamp01(left / ((m && m.duration_ms) || nuke.remaining_ms || 1)));
+  }
+
+  // held or offline
+  const card = $("roomcard");
+  card.hidden = !(room.held || !room.agent_online);
+  if (room.held) {
+    card.className = "roomcard held" + (card.classList.contains("enter") ? " enter" : "");
+    setHtml(card, `<div class="naps">${duckSvg("key_lag", "big", 0, { mood:"sleep" })}${duckSvg("stutter", "big", 3, { mood:"sleep" })}${duckSvg("window_drift", "big", 5, { mood:"sleep" })}</div>` +
+      "<div><b>PAUSED FOR A MOMENT</b><span>Everything is back in sync. Hang on to your bread.</span></div>", "held");
+    if (!state.wasHeld && playArrivals()) arrive(card);          // STOP ALL: the big lilac card fades in, it never snaps from dark to light
+  }
+  else if (!room.agent_online) { card.className = "roomcard offline"; setHtml(card, duckSvg("unplugged", "big", 1) + "<div><b>DESKTOP OFFLINE</b><span>Nothing can be unleashed until it is back.</span></div>", "offline"); }
+
+  state.wasHeld = !!room.held;
+
+  // the resync challenge
+  const chal = $("chal");
+  chal.hidden = !ch;
+  if (ch) {
+    const target = snap.menu.find(m => m.name === ch.target), tduck = duckFor(target ? target.effect : "", "big", 2);
+    const score = `<div class="score"><b class="num">${ch.score}</b><span>score, needed <span class="num">${ch.need}</span></span><small id="chagain"></small></div>`;
+    const wait = ch.ready_in_ms - age > 0 ? secs(ch.ready_in_ms - age) : 0;
+    chal.className = "chal patch " + ch.state;
+    // Built once per challenge state and then updated in place, so the ducks on it are never restarted.
+    if (ch.state === "running") {
+      const t = age - ch.first_beat_in_ms, beat = t < 0 ? -1 : Math.floor(t / ch.interval_ms);        // decorative: off by the network delay
+      setHtml(chal, tduck + `<div><div class="eyebrow">The volunteer is fighting back against</div><div class="title">${esc(ch.target)}</div>` +
+        `<div class="sub"><span><span class="nw"><b class="num">${ch.beats}</b> beats at <span class="num">${ch.bpm}</span> bpm,</span> <span class="nw">needs <b class="num">${ch.need}</b><span id="chstart"></span></span></span></div></div>` +
+        `<div class="beatbox"><div id="beatcap" class="beatcap num"></div><div class="beats" style="--beat:${Math.max(400, ch.interval_ms)}ms">${`<div class="beat" data-s="egg">${eggSvg()}</div>`.repeat(ch.beats)}</div></div>`, ch.id + ch.state);
+      // The row is a metronome, never a score. An egg is a beat to come, the one hopping duckling is the
+      // beat being played, and a beat that has gone by is a dull empty shell, hit or missed alike. Each
+      // cell is redrawn only when its look changes, so the hop is never restarted.
+      chal.querySelectorAll(".beat").forEach((el, i) => {
+        const s = i < beat ? "gone" : i === beat ? "now" : "egg";
+        if (el.dataset.s === s) return;
+        el.dataset.s = s; el.className = "beat" + (s === "egg" ? "" : " " + s);
+        el.innerHTML = s === "now" ? duckSvg("duckling", "", i) : s === "gone" ? shellSvg() : eggSvg();
+      });
+      setHtml($("beatcap"), beat < 0 ? `<b>${ch.beats}</b> beats to come` : beat < ch.beats ? `beat <b>${beat + 1}</b> of ${ch.beats}` : "waiting for the result");
+      setHtml($("chstart"), t < 0 ? `, starts in <b class="num">${secs(-t)}\u00a0s</b>` : "");
+    } else if (ch.state === "passed") {
+      setHtml(chal, duckSvg("happy", "big", 2) + `<div><div class="eyebrow">Resync attempt on ${esc(ch.target)}</div><div class="title">RESYNCED</div>` +
+        `<div class="sub"><span>It is gone. Off by only <b class="num">${ch.mean_abs_ms} ms</b> on average.</span></div></div>` + score, ch.id + ch.state);
+    } else if (ch.state === "failed") {
+      setHtml(chal, duckFor(target ? target.effect : "", "big", 2, { eye:"dizzy" }) + `<div><div class="eyebrow">Resync attempt on ${esc(ch.target)}</div><div class="title">OUT OF SYNC</div>` +
+        `<div class="sub"><span>Off by <b class="num">${ch.mean_abs_ms} ms</b></span>` + (ch.penalty ? `<span class="pen">${nukeIcon()}PENALTY: <em>${esc(ch.penalty)}</em></span>` : "") + "</div></div>" + score, ch.id + ch.state);
+    } else {
+      setHtml(chal, duckSvg("generic", "big", 2) + `<div><div class="eyebrow">Resync attempt on ${esc(ch.target)}</div><div class="title">Result lost</div>` +
+        `<div class="sub"><span>The result never arrived. The volunteer can press F9 to try again<span id="chagain"></span>.</span></div></div>`, ch.id + ch.state);
+    }
+    const ag = $("chagain");
+    if (ag) setHtml(ag, !wait ? "" : ch.state === "lost" ? ` in <b class="num">${wait} s</b>` : `next try in <span class="num">${wait} s</span>`);
+  }
+
+  // the latest event, carried in by a flying duck; it holds about 3 s, then joins the feed
+  const ribbon = $("ribbon"), ann = room.held ? null : currentAnnouncement(snap, age, busy);
+  if (ann) {
+    const text = feedText(ann.text, snap.menu);
+    const isNuke = /RM -RF/i.test(text) && snap.menu.some(m => m.effect === NUKE && text.toUpperCase().includes(m.name.toUpperCase()));
+    if (setHtml(ribbon, `<span class="tag">Just now</span><div class="ban">${isNuke ? nukeIcon() : ""}<div class="ann${text.length > 40 && !dense ? " long" : ""}">${announce(text, snap.menu)}</div></div><i class="cord"></i>${duckSvg("carrier", "fly", 4)}`, "a" + ann.n + dense)) ribbon.className = playArrivals() ? "ribbon in" : "ribbon";
+    ribbon.hidden = false;
+  } else if (!ribbon.hidden) {
+    if (state.live && !REDUCED && !ribbon.classList.contains("out")) { ribbon.className = "ribbon out"; setTimeout(() => { ribbon.hidden = true; ribbon.dataset.k = ""; }, 700); }
+    else if (!ribbon.classList.contains("out")) { ribbon.hidden = true; ribbon.dataset.k = ""; }
+  }
+
+  // running now
+  $("running").hidden = room.held;
+  $("count").textContent = `${n} of ${room.max_concurrent}`;
+  const rows = $("rows");
+  rows.hidden = room.held;
+  if (!others.length && !nuke) {
+    // Offline never says "in sync": the desktop is simply not there. Paused says what is paused (buying), so it cannot be taken for the held state.
+    const head = !room.agent_online ? "Waiting for the desktop" : "Everything is in sync";
+    const sub = !room.agent_online ? "The ducks are ready when it is." : room.paused ? "Buying is paused." : "Scan the code and pick a duck to change that.";
+    setHtml(rows, `<div class="empty"><b>${head}</b><span>${sub}</span>` +
+      `<div class="parade">${PARADE.slice(0, 4).map((d, i) => duckSvg(d, "big", i)).join("")}</div></div>`, "empty" + room.agent_online + room.paused);
+  } else {
+    const want = others.map((a, i) => {
+      const el = rowFor(a, i), m = snap.menu.find(x => x.effect === a.effect), left = Math.max(0, a.remaining_ms - age);
+      el.querySelector(".by").innerHTML = "by <b>" + esc(a.by) + "</b>";
+      const time = el.querySelector(".time"), th = el.querySelector(".thread");
+      el.classList.toggle("forever", isEndless(a));
+      if (isEndless(a)) { time.className = "time endless"; setHtml(time, icon("loop") + "<div>until<br>stopped</div>", "e"); th.style.setProperty("--frac", 1); }
+      else { time.className = "time num"; time.dataset.k = ""; time.innerHTML = `${secs(left)}<span>s</span>`; th.style.setProperty("--frac", clamp01(left / ((m && m.duration_ms) || a.remaining_ms || 1))); }
+      return el;
+    });
+    const free = room.max_concurrent - n;
+    if (free > 0 && !room.paused && room.agent_online && !dense && others.length + (nuke ? 2 : 0) + (ch ? 1 : 0) < 4) {       // an open slot is an invitation
+      setHtml(slotEl, icon("foot") + `<span><b class="num">${free}</b> free slot${free === 1 ? "" : "s"}: scan the code and pick a duck</span>`);
+      want.push(slotEl);
+    }
+    const key = others.map(a => a.activation).join(",") + "|" + want.length;
+    if (rows.dataset.k !== key) { syncChildren(rows, want); rows.dataset.k = key; }
+    for (const [id] of rowEls) if (!others.some(a => a.activation === id)) rowEls.delete(id);
+  }
+
+  // the round
+  const round = $("round");
+  round.hidden = !rnd.on;
+  if (rnd.on) {
+    const left = Math.max(0, (rnd.next_troll_ms || 0) - age);
+    round.innerHTML = `<div class="eyebrow">Round on: a troll every <span class="num">${rnd.step_s} s</span></div><div class="l"><div class="what">Next troll in</div>` +
+      `<div class="in num">${rnd.next_troll_ms == null ? "?" : secs(left)}<span>s</span></div></div><div class="thread" style="--frac:${clamp01(left / (rnd.step_s * 1000))}"><i></i></div>`;
+  }
+
+  // the feed: newest first; the line being announced joins it afterwards. Only the lines that fit are kept.
+  const lines = snap.feed.slice().reverse().slice(ann ? 1 : 0, 8), feed = $("feed");
+  if (setHtml(feed, lines.length ? lines.map(f => `<li>${icon("foot")}<span>${esc(feedText(f.text, snap.menu))}</span></li>`).join("") : '<li class="none">Nothing yet.</li>', lines.map(f => f.n).join(",") + "|" + !!ann + stage.className + rnd.on) || state.refit)
+    while (feed.children.length > 1 && feed.scrollHeight > feed.clientHeight + 1) feed.lastChild.remove();
+
+  // one-line text that must never leave its card, whatever font the browser falls back to
+  const fk = [stage.className, n, ch && ch.state, ch && ch.target, rnd.on, room.test_mode, dense, !!ann && ann.n, state.fontsReady, snap.active.map(a => a.activation + isEndless(a)).join()].join("|");
+  if (state.fitKey !== fk || state.refit) {
+    state.fitKey = fk; state.refit = false;
+    for (const el of document.querySelectorAll(".row .name")) fitText(el, 28);
+    fitText(doom.querySelector(".name"), 44); fitText(card.querySelector("b"), 56);
+    fitText(chal.querySelector(".title"), 44); fitText(chal.querySelector(".eyebrow"), 20);
+    const a = ribbon.querySelector(".ann"); if (a && !a.classList.contains("long")) fitText(a, 34);
+    fitText(round.querySelector(".eyebrow"), 20); fitText($("url1"), 24); fitText($("url2"), 34);
+  }
+}
+
+// ================= board: interaction (the team only; the room cannot touch it) =================
+// J forces Join, L forces Live, A returns to automatic. E replays the arrivals (handy in fixture mode).
+addEventListener("keydown", ev => {
+  const k = ev.key.toLowerCase();
+  if (k === "j") forced = "join"; else if (k === "l") forced = "live"; else if (k === "a") forced = "";
+  else if (k === "e") {
+    for (const el of document.querySelectorAll(".row, .doom:not([hidden])")) { el.classList.remove("enter"); void el.offsetWidth; arrive(el); }
+    const r = $("ribbon"); r.classList.remove("in"); void r.offsetWidth; r.classList.add("in");
+    return;
+  }
+  else return;
+  if (state.snap) { state.refit = true; render(state.snap, state.age); }
+});
+
+// ================= board: driver =================
+// Fixture mode is the only mode in this design build. A live page would read GET /api/info (join_url) and
+// GET /qr.svg, open /ws?role=board, set state.live = true, and call
+// render(snapshot, performance.now() - receivedAt) four times a second. The board sends nothing.
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { state.fontsReady = true; state.refit = true; if (state.snap) render(state.snap, state.age); });
+$("qr1").src = $("qr2").src = FIXTURE_BASE + "qr.svg";
+loadFixture(FIXTURE).then(fx => { state.joinUrl = fx.join_url || ""; fixtureClock(age => render(fx.snapshot, age)); })
+  .catch(() => { stage.className = "live"; $("rows").innerHTML = `<div class="empty"><b>Fixture not found</b><span>${esc(FIXTURE)}</span></div>`; });
+</script>
+</body>
+</html>
