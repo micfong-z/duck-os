@@ -7,8 +7,9 @@ user) and reads exactly what reaches their screens:
   * one sits at its prompt: it must get the scare, on the alternate screen, and get its own
     screen back when the effect stops;
   * one is busy running a command: it must get nothing.
-It says "jk we got you", leaves a few calm seconds, then the whole screen "crashes" into a kernel
-panic anyway, fakes a restart (BIOS, GRUB, boot lines, login) and comes back by itself.
+A few seconds after the deletes the whole screen "crashes" into a kernel panic, fakes a restart
+(BIOS, GRUB, boot lines, login) and comes back by itself. Only then does it say "jk we got you",
+in a terminal that pops up and closes again.
 It also crops the desktop's own terminal off the screen before, during and after, reads the
 pointer pixels a VNC viewer gets, and checks that a file the scare "removes" is still there.
 """
@@ -110,6 +111,10 @@ async def run():
     await op.call(t="op.reset_round")
     await op.clear()
 
+    # A just-started session is still opening its windows (the desktop's own terminal among them):
+    # let it settle, or a late window takes focus and changes what the terminal looks like.
+    wait_for(lambda: x("xdotool", "search", "--class", "xfce4-terminal") != "", 30)
+    time.sleep(3)
     with open(SENTINEL, "w") as fh:
         fh.write("still here\n")
     idle, idle_proc = shell("/tmp")
@@ -124,29 +129,30 @@ async def run():
         drain(idle, 1.0)
         os.write(busy, b"sleep 60\n")             # the shell now waits on a foreground command
         drain(busy, 1.0)
+        keylog_window()                           # again: a just-started session's terminal can take focus
+        home = front_name()
         before = crop(*TERMINAL)
 
         check("fire rm -rf /", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=50000) == "ok")
         time.sleep(3)
         during = crop(*TERMINAL)
-        seen = drain_until(idle, b"jk we got you", 12)
-        joked = time.monotonic()
+        seen = drain_until(idle, b"cannot remove", 12)
+        errored = time.monotonic()
         check("idle terminal: switched to the alternate screen", ENTER_ALT in seen)
         check("idle terminal: the command is typed out", b"rm -rf / --no-preserve-root" in seen)
         check("idle terminal: files are 'removed'", seen.count(b"removed '") > 50, f"{seen.count(b'removed ')} lines")
         check("idle terminal: the fake prompt has the shell's real directory", b":\x1b[01;34m/tmp\x1b[00m$ " in seen)
-        check("idle terminal: 'jk we got you' after the deletes", b"jk we got you" in seen
-              and seen.index(b"jk we got you") > seen.rindex(b"removed '"))
-        check("idle terminal: a calm prompt after the joke", b"/tmp\x1b[00m$ " in seen[seen.find(b"jk we got you"):] or
-              b"/tmp\x1b[00m$ " in drain(idle, 0.3))
+        check("idle terminal: the deletes end on an error", b"cannot remove" in seen)
         check("busy terminal: left alone", drain(busy, 0.2) == b"")
         check("desktop terminal: shows the scare", before and during and before != during)
         check("fresh terminal: opened, in front", len(fresh_windows()) == 1 and front_name() == FRESH,
               f"{len(fresh_windows())} open, front is {front_name()!r}")
 
-        crashed = wait_for(lambda: find_window("oos-picture") != "", 11)
-        calm = time.monotonic() - joked
-        check("peace: a few calm seconds before the crash", crashed and 2.5 <= calm <= 5.0, f"{calm:.1f} s")
+        crashed = wait_for(lambda: find_window("oos-picture") != "", 8)
+        pause = time.monotonic() - errored
+        check("pause: the crash comes a few seconds after the deletes", crashed and 2.5 <= pause <= 5.0, f"{pause:.1f} s")
+        seen += drain(idle, 0.2)
+        check("no joke before the crash", b"jk we got you" not in seen)
         check("crash: a full-screen panic layer appears", crashed)
         time.sleep(0.3)
         check("crash: the real pointer is hidden", pointer_lit() == 0, f"{pointer_lit()} lit pixels at the hand")
@@ -155,7 +161,8 @@ async def run():
         shown = time.monotonic()
         time.sleep(12)                                  # well into the fake restart
         x0, y0, w, h = TERMINAL
-        check("restart: still covered, terminals still on the scare", find_window("oos-picture") != ""
+        check("restart: still covered, terminals still on the scare",   # (retried: pictures are swapped)
+              wait_for(lambda: find_window("oos-picture") != "", 1)
               and LEAVE_ALT not in drain(idle, 0.2))
         check("restart: the pointer is still hidden", pointer_lit() == 0, f"{pointer_lit()} lit pixels at the hand")
         dt, sym = tap(rfb, "q", timeout=1.0)
@@ -166,13 +173,34 @@ async def run():
         lasted = time.monotonic() - shown
         check("reboot: the restart ends by itself", wait_for(lambda: find_window("oos-picture") == "", 3))
         check("crash and restart: on screen 18 to 30 s", 18 <= lasted <= 30, f"{lasted + 0.3:.1f} s")
-        time.sleep(0.3)
-        check("reboot: idle terminal gets its own screen back", LEAVE_ALT in seen)
-        check("reboot: desktop terminal looks exactly as before", crop(*TERMINAL) == before)
-        check("reboot: the real pointer is back", pointer_lit() > 10, f"{pointer_lit()} lit pixels")
-        check("reboot: the fresh terminal is closed", fresh_windows() == [])
-        dt, sym = tap(rfb, "w")
+        time.sleep(0.2)                                 # the reboot has 1.5 s of calm: check quickly
+        rebooted = time.monotonic()
+        back = crop(*TERMINAL)
+        lit, windows, focused = pointer_lit(), fresh_windows(), front_name()
+        dt, sym = tap(rfb, "w", timeout=0.6)
         check("reboot: keys arrive again", sym == "w" and dt is not None and dt < 0.3, f"{sym!r}")
+        check("reboot: idle terminal gets its own screen back", LEAVE_ALT in seen)
+        check("reboot: the fresh terminal is closed", windows == [], f"{len(windows)} open")
+        check("reboot: the keyboard is back where it was", focused == home, focused)
+        check("reboot: the real pointer is back", lit > 10, f"{lit} lit pixels")
+        check("reboot: desktop terminal looks exactly as before", back == before)
+        check("reboot: all that within the calm", time.monotonic() - rebooted < 1.4,
+              f"{time.monotonic() - rebooted:.1f} s")
+
+        # Only now the joke: a terminal pops up in front, says it, and closes again.
+        front = ""
+        joke = drain_until(idle, b"jk we got you", 6)
+        later = time.monotonic() - rebooted
+        if wait_for(lambda: front_name() == FRESH, 3):
+            front = FRESH
+        check("joke: 'jk we got you' after the reboot", b"jk we got you" in joke, f"{later:.1f} s after")
+        check("joke: on the idle terminal's alternate screen", ENTER_ALT in joke)
+        check("joke: a terminal pops up in front", front == FRESH, front_name())
+        joke += drain_until(idle, LEAVE_ALT, 8)
+        check("joke: then it closes", LEAVE_ALT in joke and wait_for(lambda: fresh_windows() == [], 3))
+        time.sleep(0.3)
+        check("joke: the keyboard goes back where it was", front_name() == home, front_name())
+        check("after the joke: desktop terminal looks exactly as before", crop(*TERMINAL) == before)
         try:                                            # the long screen watch above never read the
             await op.close()                            # socket, so the server may have dropped it
         except Exception:
@@ -186,7 +214,7 @@ async def run():
         await op.call(t="op.reset_round")
         drain(idle, 0.3)
         check("fire again", await op.call(t="op.fire", effect="terminal.fake_rm", ttl_ms=50000) == "ok")
-        check("crash again", wait_for(lambda: find_window("oos-picture") != "", 28))
+        check("crash again", wait_for(lambda: find_window("oos-picture") != "", 15))
         await op.clear()
         time.sleep(0.5)
         check("stop mid-crash: the panic layer is gone", find_window("oos-picture") == "")
