@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""End-to-end check of the VM container. Run it with vm/up --check (needs vm/agent first).
+
+It runs inside the container as root and drives the VM the way a browser does: a VNC client
+on the viewer port (oos-vnc-hw, :5901), so every key and pointer move goes through the
+virtual USB keyboard and tablet, the agent's kernel grab and its trolls, and the agent's own
+devices into Xorg. What arrives is read back from the desktop, as tests/e2e.py does for the
+browser desktop, whose helpers this reuses.
+"""
+import asyncio
+import errno
+import os
+import socket
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, "/opt/oos/tests")
+import e2e  # noqa: E402
+from e2e import Rfb, check, operator, pointer_at, tap  # noqa: E402
+
+from evdev import InputDevice, list_devices  # noqa: E402
+
+XAUTH = "/home/demo/.Xauthority"
+e2e.ENV = dict(os.environ, DISPLAY=":0", XAUTHORITY=XAUTH)
+e2e.LOG = "/tmp/oos-vm-keylog.txt"
+VIEWER_PORT = 5901
+OURS = ("oos-vm-keyboard", "oos-vm-tablet")
+
+
+def keylog_window():
+    wid = e2e.find_window("oos-keylog")
+    if not wid:
+        open(e2e.LOG, "a").close()
+        os.chmod(e2e.LOG, 0o666)
+        subprocess.Popen(["runuser", "-u", "demo", "--", "env", "DISPLAY=:0", f"XAUTHORITY={XAUTH}",
+                          "python3", "/opt/oos/tests/keylog.py", e2e.LOG], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(60):
+            time.sleep(0.1)
+            wid = e2e.find_window("oos-keylog")
+            if wid:
+                break
+    e2e.x("xdotool", "windowactivate", "--sync", wid)
+    time.sleep(0.3)
+    return wid
+
+
+def grabbed():
+    """Which of our two devices someone (the agent) holds with an exclusive grab."""
+    held = []
+    for path in list_devices():
+        dev = InputDevice(path)
+        if dev.name in OURS:
+            try:
+                dev.grab()
+                dev.ungrab()
+            except OSError as exc:
+                if exc.errno == errno.EBUSY:
+                    held.append(dev.name)
+        dev.close()
+    return sorted(held)
+
+
+def agent_running():
+    return subprocess.run(["pgrep", "-f", "python3 -m oos_agen[t]"], capture_output=True).returncode == 0
+
+
+async def main():
+    op = await operator()
+    snap = await op.until(lambda s: s["room"]["agent_online"] and s["menu"], 20)
+    check("the VM's agent is online with a manifest", snap, f"{len(snap['menu']) if snap else 0} effects")
+    if not snap:
+        return
+    if snap["room"]["held"]:
+        await op.call(t="op.resume")
+    await op.call(t="op.test_mode", on=False)
+    await op.clear()
+    check("the agent holds the keyboard and tablet (kernel grab)", grabbed() == sorted(OURS), str(grabbed()))
+
+    keylog_window()
+    rfb = Rfb(VIEWER_PORT)
+    # Send each key at once. Otherwise a key's release can wait ~40 ms behind its press (Nagle),
+    # land after the next troll starts, be delayed by it, and trigger X's autorepeat.
+    rfb.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    check("the viewer sees a 1280x720 screen", (rfb.width, rfb.height) == (1280, 720), f"{rfb.width}x{rfb.height}")
+
+    # --- keys through the kernel path ------------------------------------------------
+    dt, sym = tap(rfb, "a")
+    check("a key arrives promptly", dt is not None and dt < 0.2 and sym == "a", f"{sym!r} after {dt and dt * 1000:.0f} ms")
+    check("fire keyboard lag", await op.call(t="op.fire", effect="input.key_lag") == "ok")
+    dt, sym = tap(rfb, "b")
+    check("keyboard lag delays the key ~600 ms", dt is not None and 0.5 <= dt <= 0.9 and sym == "b",
+          f"{sym!r} after {dt and dt * 1000:.0f} ms")
+    await op.clear()
+    check("fire off-by-one keys", await op.call(t="op.fire", effect="input.key_shift") == "ok")
+    dt, sym = tap(rfb, "c")
+    check("typing c produces d", sym == "d", f"got {sym!r}")
+    await op.clear()
+    dt, sym = tap(rfb, "c")
+    check("undo: typing c produces c", sym == "c", f"got {sym!r}")
+    # Some viewers send "A" or "(" with no Shift press: the VM must still get A and (.
+    got = []
+    for ch in "A(~?":
+        before = len(e2e.log_lines())
+        rfb.tap(ord(ch))
+        time.sleep(0.3)
+        got += [line.split(" ")[1] for line in e2e.log_lines()[before:] if " Shift_" not in line]
+    check("shifted characters arrive without a Shift press", got == ["A", "parenleft", "asciitilde", "question"],
+          str(got))
+    # A burst with no gaps at all (a paste, or a browser sending queued keys): nothing may be lost.
+    text = 'echo "Hello, World! (6*7)=$((6*7)) ~/path_ok?"'
+    before = len(e2e.log_lines())
+    for ch in text:
+        rfb.tap(ord(ch))
+    time.sleep(2.5)
+    got = "".join(line.split(" ", 2)[2][1:-1] for line in e2e.log_lines()[before:] if " Shift_" not in line)
+    check("a burst of keys with no gaps arrives intact", got == text, f"{len(got)}/{len(text)} chars: {got!r}")
+
+    # --- pointer ---------------------------------------------------------------------
+    # Move on both axes first: an agent that has just restarted doesn't know where the tablet
+    # is until each axis changes (the kernel drops unchanged positions).
+    rfb.pointer(321, 123)
+    time.sleep(0.1)
+    rfb.pointer(200, 150)
+    time.sleep(0.3)
+    check("the pointer lands where the viewer sent it", pointer_at() == (200, 150), str(pointer_at()))
+    check("fire mirrored mouse", await op.call(t="op.fire", effect="input.mouse_mirror") == "ok")
+    # A move to a new spot: like a real tablet, the kernel drops a position that hasn't changed.
+    rfb.pointer(240, 180)
+    time.sleep(0.3)
+    want = (rfb.width - 1 - 240, rfb.height - 1 - 180)
+    check("mirrored: the pointer lands at the opposite point", pointer_at() == want, f"{pointer_at()} want {want}")
+    await op.clear()
+    rfb.pointer(1000, 150)
+    time.sleep(0.5)
+    lit, encs = rfb.lit_pixels(998, 148)
+    check("the pointer is painted into the picture (no browser cursor)", lit > 10 and set(encs) == {0},
+          f"{lit} lit pixels at the pointer, encodings {sorted(set(encs))}")
+
+    # --- every troll starts --------------------------------------------------------------
+    started = []
+    for item in snap["menu"]:
+        code = await op.call(t="op.fire", effect=item["effect"], ttl_ms=3000)
+        started.append(item["effect"]) if code == "ok" else print(f"      {item['effect']}: {code}")
+        await asyncio.sleep(1.0)
+        await op.clear()
+        await asyncio.sleep(0.3)
+    check("every troll starts on the VM", len(started) == len(snap["menu"]), f"{len(started)}/{len(snap['menu'])}")
+    keylog_window()
+
+    # --- panic chord -------------------------------------------------------------------
+    check("fire keyboard lag for 30 s", await op.call(t="op.fire", effect="input.key_lag", ttl_ms=30000) == "ok")
+    rfb.key(e2e.XK["shift_l"], True)
+    rfb.key(e2e.XK["shift_r"], True)
+    rfb.tap(e2e.XK["escape"])
+    rfb.key(e2e.XK["shift_r"], False)
+    rfb.key(e2e.XK["shift_l"], False)
+    held = await op.until(lambda s: s["room"]["held"] and not s["active"], 5)
+    check("both Shifts + Esc stops everything and holds", held is not None)
+    await op.call(t="op.resume")
+
+    # --- the agent dies: input goes straight to the desktop, then it grabs again -------------
+    subprocess.run(["sh", "-c", "rm -f /etc/oos/agent.enabled; pkill -TERM -f 'python3 -m oos_agen[t]'"])
+    for _ in range(50):
+        if not agent_running():
+            break
+        time.sleep(0.1)
+    time.sleep(0.5)
+    check("agent stopped: nothing holds the keyboard or tablet", grabbed() == [], str(grabbed()))
+    keylog_window()
+    dt, sym = tap(rfb, "f")
+    check("agent stopped: keys still reach the desktop", sym == "f", f"{sym!r} after {dt and dt * 1000:.0f} ms")
+    open("/etc/oos/agent.enabled", "w").close()
+    for _ in range(100):
+        if grabbed() == sorted(OURS):
+            break
+        time.sleep(0.1)
+    check("agent back: it grabs the keyboard and tablet again", grabbed() == sorted(OURS), str(grabbed()))
+    back = await op.until(lambda s: s["room"]["agent_online"], 15)
+    check("agent back: online again", back is not None)
+    await op.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+    print()
+    failed = len(e2e.results) - sum(e2e.results)
+    print(f"{'all VM checks passed' if not failed else f'{failed} VM check(s) FAILED'} ({sum(e2e.results)}/{len(e2e.results)})")
+    sys.exit(1 if failed else 0)

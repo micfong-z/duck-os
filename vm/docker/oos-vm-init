@@ -1,0 +1,105 @@
+#!/bin/sh
+# The VM container's "boot" (vm/up starts it; docs/VM.md). It does what the VM's own boot does:
+# device nodes and udev, Xorg, the volunteer's XFCE session (autologin as demo), and the agent
+# service once vm/agent has installed it. It also does QEMU's part: the screen over VNC (noVNC on
+# :6080, token-gated) and the USB keyboard and tablet, which here are uinput devices fed from the
+# viewer (oos-vnc-hw). Logs are in /var/log/ (vm/agent logs follows the agent's).
+set -u
+log() { echo "oos-vm: $*"; }
+DEMO=demo
+XAUTH=/home/$DEMO/.Xauthority
+export DISPLAY=:0
+
+# docker stop: the agent first, so it switches every effect off, then everything else.
+stop() {
+  trap '' TERM INT
+  log "stopping"
+  pkill -TERM -f 'python3 -m oos_agent' 2>/dev/null
+  i=0; while pgrep -f 'python3 -m oos_agent' >/dev/null && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+  kill -TERM 0 2>/dev/null
+  exit 0
+}
+trap stop TERM INT
+
+# 1. Device nodes. Docker gives a container a fixed /dev, so input devices made later (the keyboard
+#    and tablet below, the agent's own) would have no node. devtmpfs has them all. The device cgroup
+#    vm/up sets still limits what can be opened to input devices and /dev/uinput.
+mkdir -p /run/devtmpfs
+mountpoint -q /run/devtmpfs || mount -t devtmpfs devtmpfs /run/devtmpfs ||
+  { log "cannot mount devtmpfs: start this with vm/up, which gives it CAP_SYS_ADMIN"; exit 1; }
+[ -L /dev/input ] || { rm -rf /dev/input; ln -s /run/devtmpfs/input /dev/input; }
+[ -e /dev/uinput ] || { log "no /dev/uinput: start this with vm/up"; exit 1; }
+
+# 2. udev, so Xorg adds input devices as they come and go, as on real hardware. (Telling Xorg
+#    about a device is a netlink broadcast, which is why vm/up adds CAP_NET_ADMIN.)
+/usr/lib/systemd/systemd-udevd --daemon >/dev/null 2>&1
+udevadm trigger --action=add --subsystem-match=input
+udevadm settle --timeout=5
+
+# 3. Xorg on a 1280x720 screen in memory, as display :0. Its cookie is in demo's ~/.Xauthority,
+#    owned by demo, as in the VM: the agent (root) uses it, and terminal effects take the desktop
+#    user from its owner. /etc/X11/xorg.conf.d holds the VM's GPU settings, so it isn't read here.
+rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+mkdir -p /tmp/.X11-unix /tmp/.ICE-unix && chmod 1777 /tmp/.X11-unix /tmp/.ICE-unix
+cookie=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+runuser -u "$DEMO" -- sh -c "rm -f $XAUTH && xauth -q -f $XAUTH add :0 . $cookie"
+Xorg :0 -config /etc/oos/xorg.conf -configdir /etc/oos/xorg.conf.d -auth "$XAUTH" \
+  -nolisten tcp -noreset -novtswitch -sharevts vt7 -logfile /var/log/Xorg.0.log >/dev/null 2>&1 &
+i=0
+until XAUTHORITY=$XAUTH xdpyinfo >/dev/null 2>&1; do
+  i=$((i + 1)); [ "$i" -gt 100 ] && { log "Xorg did not start"; tail -30 /var/log/Xorg.0.log; exit 1; }
+  sleep 0.1
+done
+log "Xorg is up on :0"
+
+# 4. The keyboard and tablet, before the agent (it looks for devices only when it starts). If they
+#    are ever made again, the agent is restarted too, so it grabs the new ones.
+( while true; do
+    oos-vnc-hw >>/var/log/oos-vnc-hw.log 2>&1
+    log "oos-vnc-hw exited, restarting it and the agent"
+    sleep 1
+    ( sleep 2; pkill -TERM -f 'python3 -m oos_agen[t]' ) &
+  done ) &
+
+# 5. The volunteer's session: XFCE as demo, as LightDM's autologin does in the VM. Its autostart
+#    (oos-apps, from vm/user-data) opens the notes and a terminal. A logout starts a new session.
+uid=$(id -u "$DEMO")
+mkdir -p "/run/user/$uid" && chown "$DEMO:$DEMO" "/run/user/$uid" && chmod 700 "/run/user/$uid"
+( cd "/home/$DEMO" && while true; do
+    runuser -u "$DEMO" -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="/home/$DEMO" USER="$DEMO" \
+      LOGNAME="$DEMO" SHELL=/bin/bash LANG=C.UTF-8 DISPLAY=:0 XAUTHORITY="$XAUTH" \
+      XDG_RUNTIME_DIR="/run/user/$uid" dbus-run-session -- startxfce4
+    sleep 2
+  done ) >>/var/log/oos-session.log 2>&1 &
+
+# 6. The screen over VNC. TigerVNC's X0tigervnc (x0vncserver without the wrapper that puts it in
+#    the background) copies display :0 and takes no input, clipboard or resize of its own. Viewers
+#    reach it only through oos-vnc-hw (:5901), which websockify serves on :6080 to whoever has the
+#    token vm/up writes into /etc/oos/vnc-tokens.
+( while true; do
+    runuser -u "$DEMO" -- env DISPLAY=:0 XAUTHORITY="$XAUTH" X0tigervnc -display :0 -rfbport 5900 \
+      -localhost -SecurityTypes None -AlwaysShared -AcceptKeyEvents=0 -AcceptPointerEvents=0 \
+      -AcceptCutText=0 -SendCutText=0 -AcceptSetDesktopSize=0
+    sleep 1
+  done ) >>/var/log/x0vncserver.log 2>&1 &
+( while true; do
+    websockify --web /usr/share/novnc --token-plugin TokenFile --token-source /etc/oos/vnc-tokens 6080
+    sleep 1
+  done ) >>/var/log/websockify.log 2>&1 &
+log "desktop on :6080 (vm/up prints the address)"
+
+# 7. The agent service. vm/agent copies the code to /opt/oos/agent, writes /etc/oos/agent.env and
+#    creates /etc/oos/agent.enabled; vm/agent stop removes that. As with the VM's systemd unit, it
+#    comes back if it dies and when the container restarts, until vm/agent stop. If it dies, the
+#    kernel releases its grab and the keyboard and tablet reach Xorg directly again.
+sleep 3
+while true; do
+  if [ -f /etc/oos/agent.enabled ] && [ -f /etc/oos/agent.env ]; then
+    ( set -a; . /etc/oos/agent.env; set +a; exec python3 -m oos_agent --evdev ) >>/var/log/oos-agent.log 2>&1 &
+    wait $!
+    echo "oos-vm: agent exited ($?)" >>/var/log/oos-agent.log
+    sleep 2
+  else
+    sleep 1
+  fi
+done
