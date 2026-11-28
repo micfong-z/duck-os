@@ -160,9 +160,48 @@ async def pointer():
           not (st.key_shift or st.bksp_mode or st.ptr_stale_ms or st.ptr_drunk or st.key_remap))
 
 
+def blocked():
+    """input_blocked: everything ignored, nothing left held, the panic chord still works."""
+    panics = []
+    st = InputState(on_panic=lambda: panics.append(1))
+
+    def press(sym, down=True):
+        st.observe_raw_key(sym, down)
+        return None if st.intercept(sym, down) else st.map_key(sym, down)
+
+    held = press(ord("h"))                              # a key already down when the block starts
+    st.input_blocked = True
+    check("blocked: a new key press is dropped", press(ord("x")) is None)
+    check("blocked: ... and so is its release", press(ord("x"), False) is None)
+    check("blocked: a held key's auto-repeat is dropped", press(ord("h")) is None)
+    check("blocked: a held key's release still goes through", press(ord("h"), False) == held)
+    for sym in (0xFFE1, 0xFFE2, 0xFF1B):
+        press(sym)
+    check("blocked: the panic chord still fires", panics == [1])
+    for sym in (0xFFE1, 0xFFE2, 0xFF1B):
+        press(sym, False)
+
+    st = InputState()
+    st.map_pointer(0, 100, 100, W, H)
+    st.map_pointer(1, 100, 100, W, H)                   # left button down before the block
+    st.input_blocked = True
+    check("blocked: motion is dropped", st.map_pointer(1, 600, 400, W, H) is None)
+    rel = st.map_pointer(0, 600, 400, W, H)
+    check("blocked: a held button is released where it was held", rel == (0, 100, 100), str(rel))
+    check("blocked: a new click is dropped", st.map_pointer(1, 600, 400, W, H) is None)
+    st.ptr_drunk = True
+    st.map_pointer(0, 600, 400, W, H)
+    check("blocked: the drunk cursor's tick sends nothing", st.pointer_tick(1000.0) is None)
+    st.reset()
+    st.pointer_tick(1000.0)
+    check("reset unblocks: the pointer follows the hand", st.map_pointer(0, 640, 360, W, H) == (0, 640, 360))
+    check("reset unblocks: keys arrive", tap(st, "k") == ord("k"))
+
+
 async def main():
     await keys()
     await pointer()
+    blocked()
 
 
 asyncio.run(main())

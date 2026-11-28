@@ -6,8 +6,8 @@ devices). Effects only ever change the fields here, so one effect works on both.
 
 What a source must do:
   * for every key: observe_raw_key() with the true key; drop the key if intercept() says
-    so (the resync challenge's keys); otherwise send map_key()'s result;
-  * for every pointer event: send map_pointer()'s result;
+    so (the resync challenge's keys, or input_blocked); otherwise send map_key()'s result;
+  * for every pointer event: send map_pointer()'s result, unless it is None (input_blocked);
   * about every 10 ms: call pointer_tick() and send the pointer event it returns, if any.
     Effects with motion of their own (the drunk cursor) produce events between the
     real ones, and the tick is how they get out;
@@ -68,6 +68,10 @@ class InputState:
     ptr_stale_ms: int = 0       # a click lands where the pointer was this long ago
     ptr_drunk: bool = False     # the pointer follows the hand on a spring
     ptr_drunk_damping: float = 4.0
+    # Everything the volunteer does is ignored (a fake reboot, a frozen machine). The panic chord
+    # still works: it is read from raw keys before this applies. Releases of keys and buttons
+    # already down still go through, so nothing is left held.
+    input_blocked: bool = False
     on_panic: Optional[Callable[[], None]] = None
     interceptor: Optional[Callable[[int, bool], bool]] = None   # returns True to take a key press
     _swallowed: set = field(default_factory=set)
@@ -91,6 +95,7 @@ class InputState:
         self.swap_buttons = False
         self.ptr_stale_ms = 0
         self.ptr_drunk = False                      # the next pointer_tick puts the pointer back on the hand
+        self.input_blocked = False
         self.flush("key")
         self.flush("ptr")
 
@@ -123,6 +128,10 @@ class InputState:
             return False
         if keysym in self._swallowed:
             return True
+        if self.input_blocked:
+            if keysym not in self._mapped:          # its release is dropped too
+                self._swallowed.add(keysym)
+            return True                             # (a held key's repeats are dropped; its release is not)
         if keysym in self._mapped:                  # held since before: the desktop owns it
             return False
         if self.interceptor and self.interceptor(keysym, True):
@@ -156,6 +165,13 @@ class InputState:
 
     # -- pointer ----------------------------------------------------------
     def map_pointer(self, mask: int, x: int, y: int, width: int, height: int):
+        """(mask, x, y) to send, or None to send nothing (input is blocked)."""
+        if self.input_blocked:
+            released = self._ptr_mask & ~mask
+            if not released or self._ptr_out is None:
+                return None
+            self._ptr_mask &= ~released             # let go of what was held, where it was held
+            return (self._ptr_mask, *self._ptr_out)
         if self.ptr_mirror:
             x, y = width - 1 - x, height - 1 - y
         if self.swap_buttons:
@@ -180,7 +196,7 @@ class InputState:
     def pointer_tick(self, now: Optional[float] = None):
         """Motion the hand did not make. Returns (mask, x, y) to send, or None."""
         spring = self._spring
-        if spring is None:
+        if spring is None or self.input_blocked:
             return None
         if not self.ptr_drunk:
             # The effect has ended: put the pointer back on the hand, once.

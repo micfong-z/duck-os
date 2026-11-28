@@ -141,8 +141,9 @@ class EvdevPipe:
 
     def _pointer(self) -> None:
         width, height = self.geometry()
-        mask, x, y = self.state.map_pointer(self.held, round(self.hand[0]), round(self.hand[1]), width, height)
-        self._emit("ptr", lambda: self._write_pointer(mask, x, y), self.state.ptr_delay_ms)
+        out = self.state.map_pointer(self.held, round(self.hand[0]), round(self.hand[1]), width, height)
+        if out is not None:
+            self._emit("ptr", lambda: self._write_pointer(*out), self.state.ptr_delay_ms)
 
     async def _read(self, dev) -> None:
         absinfo = {code: info for code, info in dev.capabilities(absinfo=True).get(E.EV_ABS, [])}
