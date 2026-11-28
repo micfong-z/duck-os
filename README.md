@@ -83,4 +83,14 @@ If QEMU isn't installed on the host, `vm/up` runs it inside Docker, so no `sudo`
 
 Close the window to switch the VM off. Downloaded images and the VM's disk live in `vm/images/`, which git ignores.
 
-The VM doesn't run the game yet. Connecting the agent to its real keyboard and mouse (the kernel input backend) is the next piece. Until then, play the game in the Docker demo.
+To play the game on the VM instead of the Docker desktop:
+
+```sh
+tools/mvp up     # the game server (phone page, board, operator panel)
+vm/up            # the VM, if it isn't running
+vm/agent         # copy the agent into the VM and connect it to the game
+vm/agent logs    # follow the agent's log in the VM
+vm/agent stop    # give the game back to the Docker desktop
+```
+
+The server takes one desktop at a time, so `vm/agent` stops the Docker desktop while the VM plays. In the VM the agent grabs the real keyboard and mouse at the kernel level and passes everything through the trolls. The panic keys (both Shift keys + Esc) work there too. If the agent ever stops, the keyboard and mouse go straight back to normal. The agent does not survive a VM restart: run `vm/agent` again.

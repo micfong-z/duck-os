@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Run the Out of Sync agent inside the VM, so the game's trolls land on the VM's desktop.
+#
+#   vm/agent          copy agent/ into the guest and (re)start it, connected to the game server
+#   vm/agent logs     follow the agent's log in the guest
+#   vm/agent stop     stop it in the guest and give the game back to the Docker desktop
+#
+# Needs the VM running (vm/up) and the game server running on this machine (tools/mvp up).
+# The server takes one agent at a time, so this stops the Docker desktop while the VM plays.
+# In the guest the agent runs as root (it grabs /dev/input and writes /dev/uinput) and reaches
+# the desktop as the volunteer's X client. The guest sees this machine as 10.0.2.2.
+set -euo pipefail
+cd "$(dirname "$0")"
+ROOT="$(cd .. && pwd)"
+KEY=images/id_ed25519
+guest() { ssh -i "$KEY" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 ops@127.0.0.1 "$@"; }
+compose() { docker compose --env-file "$ROOT/.mvp.env" -f "$ROOT/compose.yaml" "$@"; }
+
+guest true 2>/dev/null || { echo "vm: the guest is not reachable; start it with vm/up" >&2; exit 1; }
+
+case "${1:-}" in
+  logs) exec guest -t sudo journalctl -u oos-agent -f -n 50 ;;
+  stop)
+    guest sudo systemctl stop oos-agent 2>/dev/null || true
+    compose start desktop >/dev/null && echo "vm: agent stopped in the guest; the Docker desktop has the game again"
+    exit 0 ;;
+  "") ;;
+  *) sed -n '2,7p' "$0"; exit 1 ;;
+esac
+
+[ -f "$ROOT/.mvp.env" ] || { echo "vm: no .mvp.env; start the game server first with tools/mvp up" >&2; exit 1; }
+token="$(sed -n 's/^OOS_AGENT_TOKEN=//p' "$ROOT/.mvp.env")"
+
+echo "vm: copying agent/ into the guest"
+tar -C "$ROOT" --exclude=__pycache__ -cf - agent | guest 'sudo rm -rf /opt/oos/agent && sudo mkdir -p /opt/oos && sudo tar -C /opt/oos -xf -'
+
+echo "vm: handing the game to the VM (stopping the Docker desktop's agent)"
+compose stop desktop >/dev/null
+
+guest "sudo systemctl stop oos-agent 2>/dev/null; sudo systemctl reset-failed oos-agent 2>/dev/null; \
+  sudo systemd-run --unit oos-agent --quiet \
+    --setenv=PYTHONPATH=/opt/oos/agent --setenv=PYTHONUNBUFFERED=1 \
+    --setenv=DISPLAY=:0 --setenv=XAUTHORITY=/home/demo/.Xauthority \
+    --setenv=OOS_SERVER=ws://10.0.2.2:8080/agent --setenv=OOS_AGENT_TOKEN=$token \
+    --setenv=OOS_ALLOW_TEST_MODE=1 \
+    python3 -m oos_agent --evdev"
+sleep 3
+guest sudo journalctl -u oos-agent -n 20 --no-pager -o cat
+echo
+echo "vm: the VM is in the game. Buy a troll on the phone page and watch the VM window."
+echo "    Logs: vm/agent logs     Back to the Docker desktop: vm/agent stop"

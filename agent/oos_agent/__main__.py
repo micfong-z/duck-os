@@ -175,6 +175,9 @@ async def amain(args) -> None:
              asyncio.create_task(control.deadman())]
     if args.rfb_listen:
         tasks.append(asyncio.create_task(RfbProxy(state, screen_size, args.rfb_listen, args.rfb_upstream).serve()))
+    if args.evdev:
+        from .evdevpipe import EvdevPipe                     # needs python3-evdev, only in the VM
+        tasks.append(asyncio.create_task(EvdevPipe(state, screen_size).serve()))
     await stopping.wait()
     log.info("shutting down: reverting every effect")
     await rt.stop_all("shutdown")
@@ -190,6 +193,8 @@ def main() -> None:
     parser.add_argument("--rfb-listen", type=int, default=int(os.environ.get("OOS_RFB_LISTEN", "0")),
                         help="container desktop only: run the VNC input proxy on this port")
     parser.add_argument("--rfb-upstream", type=int, default=int(os.environ.get("OOS_RFB_UPSTREAM", "5901")))
+    parser.add_argument("--evdev", action="store_true", default=os.environ.get("OOS_EVDEV") == "1",
+                        help="VM only: grab the kernel keyboards and pointers and re-emit through /dev/uinput (root)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     if not args.token:

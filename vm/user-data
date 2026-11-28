@@ -42,6 +42,15 @@ write_files:
         xrandr --addmode "$out" 1280x720 && xrandr --output "$out" --mode 1280x720
       }
       exit 0
+  # The guest draws the pointer into the picture itself. Otherwise QEMU's window shows the host's
+  # cursor at the hand's position, and pointer trolls (lag, mirror, drunk) would be invisible.
+  - path: /etc/X11/xorg.conf.d/20-oos-swcursor.conf
+    content: |
+      Section "Device"
+        Identifier "oos-gpu"
+        Driver "modesetting"
+        Option "SWcursor" "true"
+      EndSection
   # The kernel input path: the agent creates its devices through /dev/uinput.
   - path: /etc/modules-load.d/oos.conf
     content: |
