@@ -38,7 +38,7 @@ case "${1:-}" in
   --fresh) rm -f "$DISK" "$SEED" "$IMG/provisioned" ;;
   --stop) echo "vm: close the QEMU window to switch the guest off"; exit 0 ;;
   "") ;;
-  *) sed -n '2,8p' "$0"; exit 1 ;;
+  *) sed -n '2,7p' "$(basename "$0")"; exit 1 ;;        # we are in vm/ now, so not "$0"
 esac
 
 [ -r /dev/kvm ] && [ -w /dev/kvm ] || die "/dev/kvm is not usable by $(id -un): sudo usermod -aG kvm $(id -un), then log in again"

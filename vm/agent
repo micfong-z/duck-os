@@ -49,7 +49,7 @@ case "${1:-}" in
     compose start desktop >/dev/null && echo "vm: the browser desktop has the game again (the VM's agent is off and stays off)"
     exit 0 ;;
   "") ;;
-  *) sed -n '2,7p' "$0"; exit 1 ;;
+  *) sed -n '2,7p' "$(basename "$0")"; exit 1 ;;        # we are in vm/ now, so not "$0"
 esac
 
 [ -f "$ROOT/.mvp.env" ] || { echo "vm: no .mvp.env; start the game server first with tools/mvp up" >&2; exit 1; }
