@@ -22,5 +22,5 @@ def build(state: InputState, screen) -> list:
           DrunkCursor(state), LayoutDrift(state), BackspaceBetrayal(state)],     # input.py
         *[WindowDrift(screen), ScreenFreeze(), CursorLag(), CursorMirror()],      # display.py
         *[AppStutter()],                                                          # system.py
-        *[FakeRm()],                                                              # terminal.py
+        *[FakeRm(state)],                                                              # terminal.py
     ]
