@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import pwd
 import random
 import socket
 from typing import Dict, List, Optional
@@ -24,6 +25,24 @@ from .display import OVERLAY
 log = logging.getLogger("oos.terminal")
 
 SHELLS = {"bash", "sh", "dash", "zsh", "fish"}
+
+
+def desktop_user() -> Optional[pwd.struct_passwd]:
+    """Whose terminals to draw on: the agent's own user, or, when the agent runs as root (the VM,
+    where it must grab input devices), the desktop user, taken from who owns XAUTHORITY. None when
+    root cannot tell: then root's own terminals are never touched."""
+    uid = os.getuid()
+    if uid == 0:
+        try:
+            uid = os.stat(os.environ["XAUTHORITY"]).st_uid
+        except (KeyError, OSError):
+            return None
+        if uid == 0:
+            return None
+    try:
+        return pwd.getpwuid(uid)
+    except KeyError:
+        return None
 ENTER_ALT = b"\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l"     # alternate screen, home, clear, hide cursor
 LEAVE_ALT = b"\x1b[?25h\x1b[?1049l"                 # show cursor, back to the user's own screen
 
@@ -32,29 +51,45 @@ def idle_shell_ttys() -> Dict[str, str]:
     """Terminals where a shell of ours sits at its prompt, as {tty: the shell's directory}. Busy
     terminals (an editor, a running command) are left alone: the shell must be the terminal's
     foreground process."""
-    uid, found = os.getuid(), {}
+    user, found = desktop_user(), {}
+    if user is None:
+        return found
+    uid = user.pw_uid
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
             with open(f"/proc/{pid}/stat") as fh:
                 stat = fh.read()
             comm = stat[stat.index("(") + 1:stat.rindex(")")]
             fields = stat[stat.rindex(")") + 2:].split()
-            pgrp, tpgid = int(fields[2]), int(fields[5])
+            pgrp, tty_nr, tpgid = int(fields[2]), int(fields[4]), int(fields[5])
             if comm not in SHELLS or pgrp != tpgid or os.stat(f"/proc/{pid}").st_uid != uid:
                 continue
-            tty = os.readlink(f"/proc/{pid}/fd/0")
-            cwd = os.readlink(f"/proc/{pid}/cwd")
         except (OSError, ValueError):
             continue
-        if tty.startswith("/dev/pts/") and tty not in found and os.stat(tty).st_uid == uid:
+        # The controlling terminal from the public stat line, so this also works for a root agent
+        # that may not look inside another user's /proc/<pid>/fd (containers drop that right).
+        major, minor = (tty_nr >> 8) & 0xFFF, (tty_nr & 0xFF) | ((tty_nr >> 12) & 0xFFF00)
+        if not 136 <= major <= 143:                        # Unix98 pseudo-terminals only
+            continue
+        tty = f"/dev/pts/{(major - 136) * 256 + minor}"
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            cwd = user.pw_dir
+        try:
+            owned = os.stat(tty).st_uid == uid
+        except OSError:
+            continue
+        if owned and tty not in found:
             found[tty] = cwd
     return found
 
 
 def prompt(cwd: str) -> bytes:
     """Debian's default coloured bash prompt, for the shell's real directory."""
-    user = os.environ.get("USER") or os.environ.get("LOGNAME") or "demo"
-    home = os.path.expanduser("~")
+    who = desktop_user()
+    user = who.pw_name if who else "demo"
+    home = who.pw_dir if who else "/home/demo"
     if cwd == home or cwd.startswith(home + "/"):
         cwd = "~" + cwd[len(home):]
     return f"\x1b[01;32m{user}@{socket.gethostname()}\x1b[00m:\x1b[01;34m{cwd}\x1b[00m$ ".encode()
@@ -63,7 +98,8 @@ def prompt(cwd: str) -> bytes:
 def victims(limit: int = 400) -> List[str]:
     """Real-looking paths for the fake output: file names read (only read) from the system."""
     out: List[str] = []
-    for top in ("/usr/bin", "/etc", "/usr/lib", "/usr/share/doc", os.path.expanduser("~")):
+    who = desktop_user()
+    for top in ("/usr/bin", "/etc", "/usr/lib", "/usr/share/doc", who.pw_dir if who else "/home/demo"):
         try:
             for root, dirs, files in os.walk(top):
                 dirs.sort()
@@ -153,20 +189,23 @@ def crash_screen(width: int, height: int):
 
 class FakeRm(Effect):
     """The fake rm -rf scare: the volunteer's terminal shows `sudo rm -rf /` running, file after
-    real file "removed", then the whole machine "crashes" into a kernel panic screen for a few
-    seconds. Then the screen and the terminals come back as they were, as if after a reboot, and
+    real file "removed", then "jk we got you" and a fresh prompt, a few seconds of calm, and then
+    the whole machine "crashes" into a kernel panic screen for several seconds anyway. Then the screen
+    and the terminals come back as they were, as if after a reboot, and
     the effect sits idle until it ends: during a round a penalty troll stays on, and a crash screen
     that never left would make the desktop unusable. Also fired as a penalty by the resync challenge."""
     id, name = "terminal.fake_rm", "rm -rf /"
-    description = "The terminal deletes everything and the machine crashes. (Nothing is deleted.)"
+    description = "The terminal deletes everything, says it was joking, then the machine crashes anyway. (Nothing is deleted.)"
     category, group, tier = "terminal", "terminal-screen", 3
-    default_duration_ms = 12_000
-    max_duration_ms = 15_000
+    default_duration_ms = 30_000
+    max_duration_ms = 35_000
     cooldown_ms = 60_000
 
     LINES_PER_S = 45
-    SCARE_S = 4.0
-    CRASH_S = 4.0
+    SCARE_S = 4.0           # "removed" lines
+    PAUSE_S = 3.0           # the error line sits there before the joke
+    PEACE_S = 7.0           # "jk we got you" and a calm prompt
+    CRASH_S = 8.0           # the kernel panic screen
 
     def __init__(self, overlay: Overlay = OVERLAY):
         self.overlay = overlay
@@ -216,7 +255,11 @@ class FakeRm(Effect):
                     self._all(f"removed directory '{os.path.dirname(path)}'\r\n".encode())
                 await asyncio.sleep(step)
             self._all(b"rm: cannot remove '/proc/1/mem': Operation not permitted\r\n")
-            await asyncio.sleep(0.6)
+            await asyncio.sleep(self.PAUSE_S)
+            self._all(b"\r\n\x1b[1;33mjk we got you\x1b[0m\r\n\r\n")
+            for s in self.screens:
+                s.write(s.prompt + b"\x1b[?25h")       # a calm prompt, cursor showing again
+            await asyncio.sleep(self.PEACE_S)
             width, height = self.overlay.size()
             image = await asyncio.to_thread(crash_screen, width, height)
             self.crash = self.overlay.picture(image)
