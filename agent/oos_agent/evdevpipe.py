@@ -183,6 +183,25 @@ class EvdevPipe:
             if ev:
                 self._emit("ptr", lambda ev=ev: self._write_pointer(*ev), self.state.ptr_delay_ms)
 
+    def _seed_hand(self) -> None:
+        """Start the hand where an absolute pointer already is. An absolute device only reports an
+        axis when it changes, so without this the first move after an agent restart would pair the
+        new value of one axis with 0 for the other and pin the pointer to an edge."""
+        width, height = self.geometry()
+        for dev in self.devices:
+            axes = dict(dev.capabilities(absinfo=True).get(E.EV_ABS, []))
+            if E.ABS_X not in axes or E.ABS_Y not in axes:
+                continue
+            spots = []
+            for code, size in ((E.ABS_X, width), (E.ABS_Y, height)):
+                info = dev.absinfo(code)
+                spots.append((info.value - info.min) * (size - 1) / max(1, info.max - info.min))
+            if any(spots):                       # a device that has reported a position
+                self.hand = spots
+                log.info("pointer starts at %d,%d (from %s)", spots[0], spots[1], dev.name)
+                return
+        self.hand = [(width - 1) / 2, (height - 1) / 2]
+
     async def serve(self) -> None:
         self._open_outputs()
         ours = {"oos-keyboard", "oos-pointer"}
@@ -196,6 +215,7 @@ class EvdevPipe:
             log.info("grabbed %s (%s)", dev.path, dev.name)
         if not self.devices:
             log.warning("no keyboard or pointer to grab")
+        self._seed_hand()
         tasks = [asyncio.create_task(self._read(d)) for d in self.devices] + [asyncio.create_task(self._tick())]
         try:
             await asyncio.gather(*tasks)
