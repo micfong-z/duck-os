@@ -137,10 +137,10 @@ class RfbProxy:
                 elif t == 5:                            # PointerEvent
                     mask, x, y = struct.unpack(">BHH", await rd(5))
                     width, height = self.geometry()
-                    mask, x, y = self.state.map_pointer(mask, x, y, width, height)
+                    out = self.state.map_pointer(mask, x, y, width, height)
                     self._ptr_writer = w
-                    self._emit(w, "ptr", struct.pack(">BBHH", 5, mask, x, y),
-                               self.state.ptr_delay_ms)
+                    if out is not None:
+                        self._emit(w, "ptr", struct.pack(">BBHH", 5, *out), self.state.ptr_delay_ms)
                 elif t == 2:                            # SetEncodings
                     (count,) = struct.unpack(">xH", await rd(3))
                     encodings = struct.unpack(f">{count}i", await rd(4 * count))
