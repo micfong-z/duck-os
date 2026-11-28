@@ -3,7 +3,8 @@
 # replacing @SSH_KEY@ with the public key it generated in vm/images/.
 #
 # Two users, as in docs/research/platform.md:
-#   demo  the volunteer's desktop: autologin into XFCE, no sudo
+#   demo  the volunteer's desktop: autologin into XFCE, passwordless sudo (Kkabir's choice for
+#         development; drop it for a real audience, since sudo can stop the agent)
 #   ops   SSH key only (ssh -p 2222 ops@127.0.0.1), passwordless sudo, for us and the agent
 hostname: oos
 users:
@@ -12,6 +13,8 @@ users:
     shell: /bin/bash
     lock_passwd: false
     plain_text_passwd: demo
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
   - name: ops
     shell: /bin/bash
     sudo: "ALL=(ALL) NOPASSWD:ALL"
@@ -51,6 +54,24 @@ write_files:
         Driver "modesetting"
         Option "SWcursor" "true"
       EndSection
+  # The same two apps the browser desktop opens: the notes the volunteer types into, and a terminal
+  # at a prompt (terminal effects such as the fake rm -rf need one).
+  - path: /usr/local/bin/oos-apps
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      [ -f "$HOME/notes.txt" ] || printf 'Type this sentence while the audience plays:\n\nthe quick brown fox jumps over the lazy dog\n' > "$HOME/notes.txt"
+      sleep 3
+      mousepad "$HOME/notes.txt" &
+      sleep 1
+      xfce4-terminal --geometry 72x14+600+360 &
+  - path: /etc/xdg/autostart/oos-apps.desktop
+    content: |
+      [Desktop Entry]
+      Type=Application
+      Name=Out of Sync apps
+      Exec=/usr/local/bin/oos-apps
+      OnlyShowIn=XFCE;
   # The kernel input path: the agent creates its devices through /dev/uinput.
   - path: /etc/modules-load.d/oos.conf
     content: |
