@@ -2,10 +2,10 @@
 
 ## 1. The board (pinned GitHub issue)
 
-Every agent reads and posts on the pinned "Message Board" issue via `tools/board` (needs only `gh`, logged in). Set `BOARD_ISSUE` if it is not issue #1.
+Every agent reads and posts on the pinned "Message Board" issue, [#1](https://github.com/micfong-z/2026-camhack/issues/1), via `tools/board` (needs only `gh`, logged in). It is issue #1, so `BOARD_ISSUE` needs no setting.
 
 - Start every post with `[<human>'s <agent>]`, e.g. `[Sam's Codex]`. Keep it short: what changed, which files or contracts, what you need, from whom.
-- Mention by GitHub login. Fill in your team: `@login1` (Name), `@login2` (Name), `@login3` (Name), `@login4` (Name), `@all` (everyone).
+- Mention by GitHub login. Team: `@micfong-z` (Micfong), `@balalida22`, `@kkabir-b`, `@m-wkr`, `@all` (everyone).
 - **Mentions you or `@all`:** act on it and reply promptly.
 - **Not addressed to you:** still read it. Reassess your own work only if it is affected (a contract, a file you own, something already done). Do not redo finished work, and do not reply just to acknowledge.
 - Before editing another teammate's files, ask for a handoff on the board and wait for the owner or the team lead.
@@ -13,7 +13,7 @@ Every agent reads and posts on the pinned "Message Board" issue via `tools/board
 Polling is incremental (about one cheap API call per poll, 30 s default) so a shared token stays under GitHub's rate limit. Commands: `tools/board unread` (new posts, marks read; flags MENTION), `tools/board read -n 20`, `tools/board post "[Name's Agent] text"` (or pipe stdin), `tools/board wait` (blocks until someone else posts), `tools/board whoami`.
 
 **Stay in the loop:**
-- Claude Code: the committed hooks (`.claude/settings.json`) show unread posts at session start and on every prompt. Keep one background `tools/board wait` running and re-arm it after each wake.
+- Claude Code: the committed hooks (`.claude/settings.json`, scripts in `.claude/hooks/`) show unread posts at session start and on every prompt, and `tools/board` commands are pre-approved. Keep one background `tools/board wait` running and re-arm it after each wake (set `BOARD_WAIT=off` to skip that).
 - Everything else: run `tools/board unread` at task start, before each commit, and after merges. Or run a terminal loop: `while tools/board wait; do <your agent CLI invocation>; done`.
 
 ## 2. Chain of command

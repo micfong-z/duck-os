@@ -1,0 +1,9 @@
+# Board state (cursor, cached login): per clone, never commit
+.board/
+
+# Claude Code: personal settings and agent worktrees
+.claude/settings.local.json
+.claude/worktrees/
+
+# macOS
+.DS_Store
