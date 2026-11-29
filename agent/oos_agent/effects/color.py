@@ -174,7 +174,7 @@ class Compositor:
         user = desktop_user()
         if user is None:
             return
-        subprocess.run(["pkill", "-u", str(user.pw_uid), "-f", "picom .*oos-shader-"],
+        subprocess.run(["pkill", "-u", str(user.pw_uid), "-f", "picom .*oos-picom-"],   # glx and xrender both log there
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             done = run_as(user, XFWM_COMPOSITING + ["-s", was]).returncode == 0
@@ -242,7 +242,9 @@ class Compositor:
                 if not await _until(lambda: self.proc.poll() is not None or _painted(before, _sample()),
                                     FIRST_FRAME_S):
                     log.warning("picom has not painted its first frame after %.1f s; going on", FIRST_FRAME_S)
-                if backend == "xrender" or await asyncio.to_thread(_live):
+                # OOS_COLOR_LIVE_CHECK=0 (the browser desktop, docker/oos-desktop) keeps glx without the check.
+                if backend == "xrender" or os.environ.get("OOS_COLOR_LIVE_CHECK", "1") == "0" \
+                        or await asyncio.to_thread(_live):
                     self.backend = backend
                     if backend == "xrender":
                         log.warning("picom's glx backend froze the screen here; colours are inverted (xrender)")
