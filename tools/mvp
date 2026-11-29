@@ -50,8 +50,10 @@ VM_KEY=vm/images/id_ed25519
 docker_vm_up() { [ "$(docker inspect -f '{{.State.Running}}' "$VM_CONTAINER" 2>/dev/null)" = true ]; }
 qemu_guest() {
   [ -f "$VM_KEY" ] || return 1
-  ssh -i "$VM_KEY" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-    -o ConnectTimeout=4 -o BatchMode=yes ops@127.0.0.1 "$@"
+  # IdentitiesOnly: offer only this key. Otherwise ssh offers every ssh-agent key first, and with
+  # 6 or more of them the guest's sshd (6 tries) hangs up before this one is tried.
+  ssh -i "$VM_KEY" -p 2222 -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR -o ConnectTimeout=4 -o BatchMode=yes ops@127.0.0.1 "$@"
 }
 vm_holds_game() {
   grep -q '^OOS_GAME=vm$' "$ENV_FILE" 2>/dev/null && return 0
@@ -84,21 +86,29 @@ urls() {
   local base="${OOS_PUBLIC_URL:-http://localhost:8080}"
   local host="${base#http://}"; host="${host%%:*}"
   local vnc="http://$host:6080/oos.html?token=$OOS_DESKTOP_TOKEN"
-  local game="the browser desktop (the desktop address above)" warn=""
+  # warn: "off" the VM answered and its agent is switched off; "quiet" the VM didn't answer (still
+  # booting, or not running); "down" the Docker VM isn't running.
+  local game="the browser desktop (the desktop address above)" warn="" rc
   if vm_holds_game; then
     if docker_vm_up; then
       local port; port="$(docker port "$VM_CONTAINER" 6080/tcp 2>/dev/null | head -n 1 || true)"; port="${port##*:}"
       vnc="http://$host:${port:-6081}/oos.html?token=$OOS_DESKTOP_TOKEN"
       game="the VM (Docker backend, at the desktop address above)"
-      docker exec "$VM_CONTAINER" test -f /etc/oos/agent.enabled 2>/dev/null || warn=1
+      case "$(docker exec "$VM_CONTAINER" sh -c 'if [ -f /etc/oos/agent.enabled ]; then echo on; else echo off; fi' 2>/dev/null || true)" in
+        on) ;;
+        off) warn=off ;;
+        *) warn=quiet ;;        # docker exec itself failed
+      esac
     elif [ -f "$VM_KEY" ]; then
       vnc="the QEMU window (the browser desktop on :6080 is off)"
       game="the VM (QEMU)"
-      qemu_guest 'systemctl is-enabled --quiet oos-agent' </dev/null 2>/dev/null || warn=1
+      # ssh's own failure (255) is no answer: the guest is still booting, or isn't running.
+      rc=0; qemu_guest 'systemctl is-enabled --quiet oos-agent' </dev/null 2>/dev/null || rc=$?
+      case "$rc" in 0) ;; 255) warn=quiet ;; *) warn=off ;; esac
     else
       vnc="the VM's address, which vm/up prints (the browser desktop on :6080 is off)"
       game="the VM (Docker backend)"
-      warn=1
+      warn=down
     fi
     game="$game. vm/agent stop gives it back to the browser desktop"
   fi
@@ -114,11 +124,20 @@ urls() {
   Give phones the phone page (it is in the QR code), never the desktop address.
   Out-of-band stop: tools/mvp panic      Panic chord in the desktop: both Shift keys + Esc
 EOF
-  if [ -n "$warn" ]; then
-    echo "  WARNING: the VM holds the game, but it isn't running or its agent is off (after vm/up --fresh,"
-    echo "  say), so no desktop is playing. vm/up, then vm/agent, gives the VM the game again;"
-    echo "  vm/agent stop gives it to the browser desktop."
-  fi
+  case "$warn" in
+    off)
+      echo "  WARNING: the VM holds the game, but its agent is off (after vm/up --fresh, say), so no desktop"
+      echo "  is playing. vm/agent gives the VM the game again; vm/agent stop gives it to the browser desktop."
+      ;;
+    quiet)
+      echo "  WARNING: the VM holds the game but isn't answering yet. If it is still booting, wait, then run"
+      echo "  tools/mvp urls again: its agent starts by itself. If it isn't running, vm/up starts it."
+      ;;
+    down)
+      echo "  WARNING: the VM holds the game but isn't running, so no desktop is playing. vm/up starts it,"
+      echo "  and its agent with it; vm/agent stop gives the game to the browser desktop instead."
+      ;;
+  esac
   if grep -q '^OOS_BIND=0.0.0.0$' "$ENV_FILE"; then
     echo "  Reachable from this network (--lan). If another device can't connect, check the firewall"
     echo "  allows TCP 8080 and 6080 (Ubuntu: sudo ufw allow 8080,6080/tcp)."
@@ -175,12 +194,22 @@ case "${1:-help}" in
     curl -fsS -m 3 -X POST -H "Authorization: Bearer $OOS_OPERATOR_TOKEN" http://127.0.0.1:8080/api/op/stop_all || echo "(server stop failed, continuing)"
     echo
     rc=0; reset=""
-    if vm_holds_game; then
+    reset_vm() {
       echo "the VM holds the game: resetting its agent"
       if vm_reset; then reset=1; else rc=1; echo "(the VM's reset failed: is the VM running? vm/agent stop hands the game to the browser desktop)"; fi
-    fi
-    if [ -n "$(dc ps -q desktop 2>/dev/null)" ]; then
-      if dc exec -T desktop oos-reset; then reset=1; else rc=1; fi
+    }
+    reset_desktop() {
+      if [ -n "$(dc ps -q desktop 2>/dev/null)" ]; then
+        if dc exec -T desktop oos-reset; then reset=1; else rc=1; fi
+      fi
+    }
+    # The desktop that has the game first. Without vm/agent's record that is the browser desktop, so its
+    # reset never waits behind an SSH probe of a VM that is booting or hung (up to 4 s).
+    if grep -q '^OOS_GAME=vm$' "$ENV_FILE"; then
+      reset_vm; reset_desktop
+    else
+      reset_desktop
+      if vm_holds_game; then reset_vm; fi
     fi
     if [ -z "$reset" ] && [ "$rc" = 0 ]; then
       echo "no desktop to reset: neither the VM nor the browser desktop is running"; rc=1
