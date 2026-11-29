@@ -127,7 +127,8 @@ async def run():
     try:
         keylog_window()                           # keys typed by the test land here
         drain(idle, 1.0)
-        os.write(busy, b"sleep 60\n")             # the shell now waits on a foreground command
+        os.write(busy, b"sleep 600\n")            # the shell now waits on a foreground command (for the
+                                                  # whole test: three scares outlast 60 s; cleanup kills it)
         drain(busy, 1.0)
         keylog_window()                           # again: a just-started session's terminal can take focus
         home = front_name()
@@ -206,8 +207,8 @@ async def run():
         except Exception:
             pass
         op = await operator()
-        snap = await op.until(lambda s: True, 2)
-        check("the effect stays on until it is stopped", any(a["effect"] == "terminal.fake_rm" for a in snap["active"]))
+        snap = await op.until(lambda s: not any(a["effect"] == "terminal.fake_rm" for a in s["active"]), 5)
+        check("once the joke is over, the effect ends by itself", snap is not None)
         await op.clear()
 
         # Stopped in the middle of the crash: everything must come back at once.

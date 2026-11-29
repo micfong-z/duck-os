@@ -6,7 +6,8 @@ With the colour swap (picom) and the frozen screen (an overlay window) on, the r
 must vanish while it plays and stay on in the room. Buying anything during the scare is refused
 (busy), from a phone and from the operator. Once the joke has closed, both run again and new
 purchases work.
-Test mode keeps the other trolls on for longer than the scare's 41 s.
+Test mode keeps the other trolls on for longer than the scare's 41 s. The rm -rf itself ends once its
+joke is over (issue #70), even in test mode.
 """
 import asyncio
 import subprocess
@@ -96,8 +97,8 @@ async def run():
         check("after the joke: a phone can buy again", code == "ok", code)
         snap = await op.until(lambda s: any(a["effect"] == "input.key_lag" for a in s["active"]), 3) or op.snap
         names = {a["effect"] for a in snap["active"]}
-        check("the colour swap, the rm -rf and the new purchase are on", {"display.color_swap", "input.key_lag",
-                                                                          "terminal.fake_rm"} <= names, str(names))
+        check("the colour swap and the new purchase are on; the rm -rf has ended",
+              {"display.color_swap", "input.key_lag"} <= names and "terminal.fake_rm" not in names, str(names))
     finally:
         try:
             await op.close()

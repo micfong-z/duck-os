@@ -9,9 +9,9 @@ Every frame carries `"v": 1` and a type `"t"`. Frames that expect an answer carr
 | `t` | Fields | Meaning |
 |---|---|---|
 | `hello` | `agent {name, version}`, `min_epoch`, `manifest {effects[]}`, `state` | First frame after connecting |
-| `state` | `seq`, `min_epoch`, `held`, `active[] {activation, effect, params, remaining_ms, paused}` | Sent on every change and every 3 s as the heartbeat. The agent's state always wins. `paused` is true while a solo effect (`terminal.fake_rm`) has the screen to itself: the effect is stopped but still active, its time limit still running, and it starts again when the solo show is over. While a solo show plays, every `enable` is refused with `busy` |
+| `state` | `seq`, `min_epoch`, `held`, `active[] {activation, effect, params, remaining_ms, paused}` | Sent on every change and every 3 s as the heartbeat. The agent's state always wins. `paused` is true while a solo effect (`terminal.fake_rm`) has the screen to itself: the effect is stopped but still active, its time limit still running, and it starts again when the solo show is over. While a solo show plays, every `enable` is refused with `busy`. When the show is over the solo effect itself ends (`reason: "played"`) |
 | `ack` | `re` (the command `id`), `ok`, then `activation`, `applied`, `remaining_ms` or `code`, `msg` | Answer to every command |
-| `event` | `kind: "ended"`, `activation`, `effect`, `reason` | `reason` is `ttl`, `disabled`, `stop_all`, `deadman`, `panic` or `shutdown` |
+| `event` | `kind: "ended"`, `activation`, `effect`, `reason` | `reason` is `ttl`, `disabled`, `stop_all`, `deadman`, `panic`, `shutdown`, or `played` (a solo effect whose show is over) |
 | `event` | `kind: "resync_request"` | The volunteer pressed F9 in the desktop. The server decides whether a challenge starts |
 | `event` | `kind: "challenge_result"`, `challenge`, `target`, `beats`, `need`, `hits`, `misses`, `score`, `passed`, `mean_abs_ms`, `offsets_ms[]` | A challenge is over. `score` is hits minus misses, so mashing Space does not pay. Taps are timed on the agent's clock, on the true key before any troll transforms it |
 
@@ -25,6 +25,8 @@ A manifest entry:
 ```
 
 An entry may also carry `unlock_after` (optional, default 0): phones only get that effect once this many trolls have run in the room (see Phones). `terminal.fake_rm` has 5.
+
+Every entry carries `solo` (true only for `terminal.fake_rm`; a missing field means false): a solo effect has the screen to itself while it plays, and its activation ends by itself once its show is over.
 
 `ack` error codes: `unknown_effect`, `busy` (a solo effect, `terminal.fake_rm`, is playing: nothing new starts until it is over), `held`, `stale_epoch`, `exclusive_conflict`, `plugin_error`, `unknown_type`, `challenge_running`.
 
@@ -53,7 +55,7 @@ The agent repeats the stored `ack` for a command `id` it has already seen and do
 | Server to phone | `result` | `cid`, `ok`, `code` |
 | Server to everyone | `snapshot` | `room`, `menu[]`, `active[]`, `feed[]`, and `you` for phones |
 
-A phone sends an effect id and nothing else. Parameters and durations come from the manifest. `result` codes: `ok`, `insufficient_credits`, `cooldown`, `busy`, `already_active`, `exclusive_conflict`, `paused`, `held`, `agent_offline`, `agent_timeout`, `rate_limited`, `nothing_to_fix`, `not_available`.
+A phone sends an effect id and nothing else. Parameters and durations come from the manifest. A `fix` (Re-sync) ends the oldest troll on screen that has been on for at least 3 s: never one paused for a solo show, never the solo effect itself. While a solo effect is active, or any troll is `paused`, it is refused with `busy` and costs nothing. `result` codes: `ok`, `insufficient_credits`, `cooldown`, `busy`, `already_active`, `exclusive_conflict`, `paused`, `held`, `agent_offline`, `agent_timeout`, `rate_limited`, `nothing_to_fix`, `not_available`.
 
 Locked trolls: a `snapshot`'s `room.trolls` counts the trolls that have started this round, from anyone (phones, the operator, rounds, penalties). Phones and the board get only the effects whose `unlock_after` is at most `room.trolls`; a phone that buys a locked one gets `not_available`. The operator's menu lists everything, and the operator, rounds and penalties can fire a locked troll. `op.reset_round` sets the count back to 0. Each `menu[]` entry carries its `unlock_after`.
 
@@ -67,9 +69,9 @@ Times in a `snapshot` are relative (`remaining_ms`, `cooldown_ms`), measured whe
 
 ## Rounds and the resync challenge
 
-A round is the volunteer against the OS. Every `round_step_s` (default 30) the server fires the next troll that fits, from `BASE_TROLLS` in `server/oos_server.py` (mildest first), then any other effect in the manifest. During a round every troll, including audience purchases, is asked for `ROUND_TTL_MS`, so it stays on until it is resynced or the round ends. Ending a round disables everything.
+A round is the volunteer against the OS. Every `round_step_s` (default 30) the server fires the next troll that fits, from `BASE_TROLLS` in `server/oos_server.py` (mildest first), then any other effect in the manifest. During a round every troll, including audience purchases, is asked for `ROUND_TTL_MS`, so it stays on until it is resynced or the round ends. A solo effect is the exception: in a round or test mode too it is asked for no more than its own `max_duration_ms` (55 s for `terminal.fake_rm`, the same for an agent that sends no `solo` flag), and it ends by itself once its show is over. When it ends during a round, phones can buy it again only after `SOLO_ROUND_COOLDOWN_S` (180 s) or `op.reset_round`. Ending a round disables everything.
 
-The volunteer presses F9, and the server targets the newest troll. A pass (score ≥ `need`) disables that troll. A fail fires one penalty troll: `terminal.fake_rm` with a 3% chance if the manifest has it, otherwise a random effect that fits. After either result the next challenge waits 20 s. No new troll escalates while a challenge runs.
+The volunteer presses F9, and the server targets the newest troll on screen (not paused, not a solo effect). While a solo effect is active, or any troll is `paused` (an agent without the `solo` flag), F9 (and `op.challenge`) is refused with `busy`, and the feed says why once. A pass (score ≥ `need`) disables that troll. A fail fires one penalty troll: `terminal.fake_rm` with a 3% chance if the manifest has it, otherwise a random effect that fits. After a pass or a fail the next challenge waits 20 s; a challenge that was cancelled (STOP ALL, the panic chord) or lost (no result from the agent) does not hold F9 back. The panic chord in the desktop cancels a running challenge on the server too. No new troll escalates while a challenge runs.
 
 A `snapshot`'s `room` carries:
 

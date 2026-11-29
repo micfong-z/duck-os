@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Checks on solo effects in the safety core (Effect.solo, Effect.played): while a solo effect
-plays, every other effect is paused and resumes afterwards, and nothing new may start. Needs no desktop. Run by tools/mvp test."""
+plays, every other effect is paused and resumes afterwards, and nothing new may start. When its show
+is over (played() returns) the solo effect ends by itself (issue #70). Needs no desktop. Run by tools/mvp test."""
 import asyncio
 import sys
 
@@ -58,7 +59,9 @@ async def settle():
 async def main():
     # Pause and resume around a solo show.
     a, b, solo = Tracked("x.a"), Tracked("x.b"), Solo()
-    rt = Runtime([a, b, solo])
+    events = []
+    rt = Runtime([a, b, solo], on_event=events.append)
+    check("the manifest says which effects are solo", [e.get("solo") for e in rt.manifest()["effects"]] == [False, False, True])
     await rt.enable("x.a", ttl_ms=20_000)
     await rt.enable("x.b", ttl_ms=20_000)
     ack = await rt.enable("x.solo", ttl_ms=20_000)
@@ -78,7 +81,12 @@ async def main():
     check("once the show is over, the others start again", a.running and b.running)
     check("...no longer paused", not any(x.paused for x in rt.active.values() if x.effect is not solo))
     check("...with their own params", a.log[-1] == ("start", {}))
-    check("the solo effect itself stays on", solo.running and rt.solo is None)
+    check("the solo effect itself ends once its show is over", not solo.running and rt.solo is None
+          and "x.solo" not in {x.effect.id for x in rt.active.values()}, str(solo.log))
+    check("...reported ended, reason 'played'", any(e["effect"] == "x.solo" and e["reason"] == "played" for e in events),
+          str(events))
+    check("...and gone from the state", "x.solo" not in {x["effect"] for x in rt.state()["active"]})
+    check("...while the others stay on", {x.effect.id for x in rt.active.values()} == {"x.a", "x.b"})
     ack = await rt.enable("x.c", ttl_ms=20_000)
     check("after the show, new effects start again", ack["ok"] and c.running)
     await rt.stop_all("test")
@@ -102,6 +110,33 @@ async def main():
     await settle()
     check("stop-all mid-show: everything ends", not rt.active and not a.running and not solo.running)
     check("...and nothing is started again", a.log.count(("start", {})) == 1, str(a.log))
+
+    # The solo effect's own time limit ends it mid-show: the others resume, nothing is left solo.
+    a, solo = Tracked("x.a"), Solo()
+    events = []
+    rt = Runtime([a, solo], on_event=events.append)
+    await rt.enable("x.a", ttl_ms=20_000)
+    await rt.enable("x.solo", ttl_ms=1000)
+    ttl = asyncio.create_task(rt.ttl_loop())
+    await asyncio.sleep(1.4)
+    check("solo's time limit mid-show: it ends, the others resume", not solo.running and a.running
+          and rt.solo is None and any(e["reason"] == "ttl" for e in events), str(events))
+    ttl.cancel()
+    await rt.stop_all("test")
+
+    # The dead-man mid-show: everything ends, and the show ending later changes nothing.
+    a, solo = Tracked("x.a"), Solo()
+    events = []
+    rt = Runtime([a, solo], on_event=events.append)
+    await rt.enable("x.a", ttl_ms=20_000)
+    await rt.enable("x.solo", ttl_ms=20_000)
+    await rt.stop_all("deadman")
+    solo.done.set()
+    await settle()
+    check("dead-man mid-show: everything ends, nothing restarts", not rt.active and not a.running
+          and not solo.running and a.log.count(("start", {})) == 1, str(a.log))
+    check("...and no second 'ended' for the solo effect", [e["reason"] for e in events if e["effect"] == "x.solo"]
+          == ["deadman"], str(events))
 
     # A paused effect whose time runs out during the show ends, and is not restarted.
     a, solo = Tracked("x.a"), Solo()

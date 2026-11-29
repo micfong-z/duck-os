@@ -51,7 +51,8 @@ class Effect:
     cooldown_ms = 20_000
     # A solo effect has the screen to itself: while it plays, every other active effect is paused
     # (stopped, but still active, with its time limit running) and resumes when played() returns,
-    # and nothing new may start (enable answers "busy").
+    # and nothing new may start (enable answers "busy"). When played() returns the solo effect
+    # itself ends too (reason "played"): its show is over, so it never lingers as an idle troll.
     solo = False
 
     async def start(self, params: Dict[str, int]) -> None:
@@ -61,7 +62,7 @@ class Effect:
         raise NotImplementedError
 
     async def played(self) -> None:
-        """For a solo effect: return once the part that needs the screen to itself is over.
+        """For a solo effect: return once its show is over; the effect then ends by itself.
         By default that is when it is stopped."""
         await asyncio.Event().wait()
 
@@ -72,6 +73,7 @@ class Effect:
             "params": {k: vars(p) for k, p in self.params.items()},
             "default_duration_ms": self.default_duration_ms,
             "max_duration_ms": self.max_duration_ms, "cooldown_ms": self.cooldown_ms,
+            "solo": self.solo,
         }
 
 
@@ -245,8 +247,8 @@ class Runtime:
             log.exception("played() failed for %s", act.effect.id)
         async with self._lock:
             if self.solo == act.id:
-                log.info("solo %s played; resuming the rest", act.effect.id)
-                await self._resume_all()
+                log.info("solo %s played; ending it and resuming the rest", act.effect.id)
+                await self._end(act, "played")      # stop() it like any other end; _end resumes the rest
                 self._changed()
 
     async def _end(self, act: Activation, reason: str, resume: bool = True) -> None:

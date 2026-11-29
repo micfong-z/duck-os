@@ -53,6 +53,7 @@ NEVER_ESCALATE = {"terminal.fake_rm", "display.freeze"}   # penalties or one-sho
 CHALLENGE = {"bpm": 100, "beats": 8, "tolerance_ms": 120, "need": 6}
 CHALLENGE_COOLDOWN_S = 20
 FAKE_RM, FAKE_RM_CHANCE = "terminal.fake_rm", 0.03
+SOLO_ROUND_COOLDOWN_S = 180    # in a round, phones get the rm -rf (a solo effect) once per demo
 
 ADJECTIVES = ("Wobbly Calm Laggy Sleepy Jumpy Dizzy Brave Quiet Fuzzy Rapid Mellow Sneaky "
               "Jolly Drifty Bouncy Patient Giddy Loopy Nimble Soggy").split()
@@ -156,13 +157,17 @@ class Room:
         held = bool(state.get("held"))
         if held and not self.held:
             self.say("PANIC: everything stopped and held")
+            self.end_challenge("cancelled")                   # the agent dropped it with no result
         self.held = held
         self.dirty.set()
 
     def ended(self, event: dict) -> None:
         effect = self.manifest.get(event.get("effect"), {})
         if effect:
-            self.cooldown[effect["id"]] = time.monotonic() + effect.get("cooldown_ms", 20000) / 1000
+            wait = effect.get("cooldown_ms", 20000) / 1000
+            if self.round_on and self.one_show(effect["id"]):
+                wait = max(wait, SOLO_ROUND_COOLDOWN_S)       # it ends itself now, so it could come back mid-demo
+            self.cooldown[effect["id"]] = time.monotonic() + wait
         self.by.pop(event.get("activation"), None)
         self.started.pop(event.get("activation"), None)
         if event.get("reason") == "deadman":
@@ -207,7 +212,9 @@ class Room:
             if self.credits(sess) < price:
                 return "insufficient_credits"
             sess["credits"] -= price
-        if self.test_mode and self.agent_test_mode:
+        if self.one_show(effect_id):
+            ttl_ms = self.solo_ttl(effect, ttl_ms)
+        elif self.test_mode and self.agent_test_mode:
             ttl_ms = TEST_TTL_MS
         elif self.round_on:
             ttl_ms = ROUND_TTL_MS                             # stays on until resynced
@@ -232,8 +239,10 @@ class Room:
         return "ok"
 
     async def _fix(self, sess: dict) -> str:
+        if self.solo_playing():
+            return "busy"                                     # the rm -rf has the screen: nothing ends, nothing is charged
         now = time.monotonic()
-        ready = [a for a in self.active if now - self.started.get(a["activation"], 0) >= MIN_ON_S]
+        ready = [a for a in self.on_screen() if now - self.started.get(a["activation"], 0) >= MIN_ON_S]
         if not ready:
             return "nothing_to_fix"
         price = 0 if self.test_mode else FIX_PRICE            # TEMPORARY (test mode)
@@ -279,6 +288,46 @@ class Room:
             return False
         group = effect.get("exclusive_group")
         return not any(self.manifest.get(a["effect"], {}).get("exclusive_group") == group for a in self.active)
+
+    def is_solo(self, effect_id: str) -> bool:
+        """A solo effect (the fake rm -rf) has the screen to itself while it plays: the agent pauses
+        every other troll, refuses anything new, and ends the solo effect once its show is over.
+        Only the manifest's flag counts: an older agent without it may keep the rm -rf on after its
+        show, and Re-sync and F9 must never wait on that."""
+        return bool(self.manifest.get(effect_id, {}).get("solo"))
+
+    def one_show(self, effect_id: str) -> bool:
+        """An effect that plays one show and is over: a solo effect, or an older agent's rm -rf (no solo
+        flag). It is never asked to stay on, and in a round phones get it once. Only is_solo() makes
+        Re-sync and F9 wait, since an older agent's rm -rf may sit idle after its show."""
+        return self.is_solo(effect_id) or effect_id == FAKE_RM
+
+    def solo_playing(self) -> bool:
+        """The agent pauses the other trolls exactly while a solo show plays, so a paused troll counts
+        too: an agent that was not updated (no solo flag) is still seen playing, and nobody's Re-sync
+        cuts its show."""
+        return any(self.is_solo(a["effect"]) or a.get("paused") for a in self.active)
+
+    @staticmethod
+    def solo_ttl(effect: dict, asked) -> int:
+        """A solo effect ends itself once its show is over, so it is never asked to stay on: at most its
+        own max_duration_ms (55 s for the rm -rf), even in a round or test mode. That limit is only the
+        backstop if its show never ends, since Re-sync and F9 wait while it is on."""
+        cap = int(effect.get("max_duration_ms") or effect.get("default_duration_ms") or 15000)
+        try:
+            return max(1000, min(int(asked), cap))
+        except (TypeError, ValueError):
+            return cap
+
+    def older_agent(self) -> bool:
+        """An agent from before issue #70 sends no solo flag: Re-sync, F9 and the rm -rf then behave
+        as before, so the operator must hear about it (vm/agent updates the stage VM)."""
+        return bool(self.manifest) and not all("solo" in e for e in self.manifest.values())
+
+    def on_screen(self) -> list:
+        """The trolls the volunteer can see: not paused for the rm -rf, and not the rm -rf itself.
+        Re-sync and the resync challenge only ever pick one of these."""
+        return [a for a in self.active if not a.get("paused") and not self.is_solo(a["effect"])]
 
     def next_troll(self) -> Optional[str]:
         listed = [e for e in BASE_TROLLS if e in self.manifest]
@@ -346,12 +395,19 @@ class Room:
                 return "held"
             if self.challenge and self.challenge["state"] == "running":
                 return "challenge_running"
+            if self.solo_playing():                           # the rm -rf has the screen; F9 again once it is over
+                solo = next((a["effect"] for a in self.active if self.is_solo(a["effect"])), FAKE_RM)
+                text = f"{self.name_of(solo)} has the screen: press F9 again once it is over"
+                if not self.feed or self.feed[-1]["text"] != text:   # once, however often F9 is pressed
+                    self.say(text)
+                return "busy"
             if now < self.challenge_ready_at:
                 self.say(f"Resync recharging: {int(self.challenge_ready_at - now) + 1} s")
                 return "cooldown"
-            if not self.active:
+            targets = self.on_screen()
+            if not targets:
                 return "nothing_to_fix"
-            target = max(self.active, key=lambda a: self.started.get(a["activation"], 0))
+            target = max(targets, key=lambda a: self.started.get(a["activation"], 0))
             name = self.name_of(target["effect"])
             cid = f"ch_{self.n}_{secrets.token_hex(2)}"
             self.n += 1
@@ -372,7 +428,8 @@ class Room:
         if self.challenge and self.challenge["state"] == "running":
             self.challenge["state"] = state
             self.challenge["ended"] = time.monotonic()
-            self.challenge_ready_at = time.monotonic() + CHALLENGE_COOLDOWN_S
+            if state in ("passed", "failed"):                 # cancelled or lost was nobody's fault: F9 is ready at once
+                self.challenge_ready_at = time.monotonic() + CHALLENGE_COOLDOWN_S
             self.dirty.set()
 
     async def challenge_result(self, res: dict) -> None:
@@ -678,6 +735,9 @@ async def ws_agent(request: web.Request) -> web.StreamResponse:
                     await ws.send_json({"v": 1, "t": "round", "id": f"c_round_{room.epoch}_{secrets.token_hex(2)}", "on": True})
                 room.end_challenge("lost")
                 room.say(f"Agent connected with {len(room.manifest)} effects")
+                if room.older_agent():
+                    print("the agent is older than this server (no solo flag): run vm/agent", flush=True)
+                    room.say("The desktop agent is out of date: run vm/agent to update it")
             elif t == "state":
                 room.adopt(msg)
                 await ws.send_json({"v": 1, "t": "pong", "re": msg.get("id")})
