@@ -1305,6 +1305,53 @@ async def flip_never_escalates():
           str(room.troll_order()))
     check("  ... nor among the penalties (NEVER_ESCALATE)", "display.flip" in oos_server.NEVER_ESCALATE)
     await rt.stop_all("test")
+async def the_joke_reaches_the_pages():
+    """Issue #110: when the desktop says "jk we got you", the agent sends event "joke" (core.emit), and every
+    snapshot carries room.joke_ms (time left, 0 when none) so every phone and the board say it too. Capped at
+    10 s; STOP ALL, panic, a new round, the end of rm -rf /, and an agent that goes or comes back clear it."""
+    from oos_agent import core
+    room, rt, agent, t = make()
+    joke_ms = lambda: room.snapshot("player", None)["room"]["joke_ms"]        # noqa: E731
+    check("joke_ms is 0 when nothing is joking", joke_ms() == 0, str(joke_ms()))
+    saved = core.EMIT
+    core.EMIT = lambda ev: room.joke(ev) if ev.get("kind") == "joke" else None   # as ws_agent routes it
+    try:
+        await room.fire(NUKE, "Penalty")
+        t["nuke"].emit({"kind": "joke", "ms": 4000})                            # what FakeRm._joke sends
+        check("event joke sets joke_ms on every snapshot", 3500 < joke_ms() <= 4000
+              and 3500 < room.snapshot("board", None)["room"]["joke_ms"] <= 4000, str(joke_ms()))
+        check("  ... and wakes the broadcaster", room.dirty.is_set())
+        t["nuke"].done.set()
+        await settle()
+        check("the end of the rm -rf show clears it", joke_ms() == 0 and NUKE not in effects(room), str(joke_ms()))
+    finally:
+        core.EMIT = saved
+    room.joke({"kind": "joke", "ms": 60_000})
+    check("joke_ms is capped at 10 s", 9000 < joke_ms() <= 10_000, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": "soon"})
+    check("a bad ms falls back to 4 s, never raises", 3000 < joke_ms() <= 4000, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": float("inf")})
+    check("an infinite ms (JSON Infinity) falls back to 4 s, never raises", 3000 < joke_ms() <= 4000, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": -5})
+    check("a negative ms shows nothing", joke_ms() == 0, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": 4000})
+    await room.stop_all("Operator")
+    check("STOP ALL clears it", joke_ms() == 0, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": 4000})
+    check("  ... and no joke starts while everything is held", joke_ms() == 0, str(joke_ms()))
+    await oos_server.handle_operator({"t": "op.resume"})
+    room.joke({"kind": "joke", "ms": 4000})
+    await rt.stop_all("panic", hold=True)
+    await settle()
+    check("panic (both Shifts+Esc) clears it", room.held and joke_ms() == 0, str(joke_ms()))
+    await oos_server.handle_operator({"t": "op.resume"})
+    room.joke({"kind": "joke", "ms": 4000})
+    await oos_server.handle_operator({"t": "op.reset_round"})
+    check("a new round (reset) clears it", joke_ms() == 0, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": 4000})
+    await room.set_round(True)
+    check("starting a round clears it", joke_ms() == 0, str(joke_ms()))
+    await room.stop_all("Operator")
 
 
 async def main():
@@ -1322,7 +1369,8 @@ async def main():
                  a_slow_start_is_answered, hello_while_held, a_penalty_after_a_concurrent_buy,
                  resume_while_the_round_ticks, f9_skips_a_one_shot, round_full_flag,
                  ambient_never_reaches_the_audience, f9_and_resync_skip_ambient, always_on_with_every_round,
-                 always_on_comes_back, random_ambient_schedule, always_on_after_ttl, flip_never_escalates):
+                 always_on_comes_back, random_ambient_schedule, always_on_after_ttl, flip_never_escalates,
+                 the_joke_reaches_the_pages):
         try:
             await test()
         except Exception as exc:                          # one broken case must not hide the others' results

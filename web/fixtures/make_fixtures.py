@@ -222,6 +222,56 @@ s["room"]["cap"] = s["room"]["max_concurrent"]
 feed(s, "Calm Heron unleashed KEYBOARD LAG (15 s)", "Brave Ibis unleashed DRIFTING WINDOW (20 s)", "Sleepy Walrus unleashed RM -RF / (50 s)")
 add("nuke_paused", "rm -rf / playing, others paused", "The nuke has the screen: the other trolls are paused (timers still run) and every buy waits until it ends.", s)
 
+# --- the audience gets trolled too (issue #110) ----------------------------------------------
+# Page effects: the phone (and for Colours the board) changes while these ids are in active[]. The captured
+# menus predate them, so their menu entries are added here in the server's shape.
+NEW_EFFECTS = {
+    "display.color_swap": ("Colour swap", "Every colour on screen swaps around.", "display", 2),
+    "display.flip": ("Upside down", "The whole screen turns upside down.", "display", 2),
+    "input.reverse_typing": ("Backwards typing", "Everything you type comes out backwards.", "input", 2),
+    "display.window_trail": ("Laggy windows", "Windows leave a trail of ghost copies behind them.", "display", 1),
+}
+
+
+def with_new_effects(snap):
+    have = {m["effect"] for m in snap["menu"]}
+    for effect, (name, desc, cat, tier) in NEW_EFFECTS.items():
+        if effect not in have:
+            snap["menu"].append({"effect": effect, "name": name, "description": desc, "category": cat, "tier": tier,
+                                 "price": {1: 20, 2: 40, 3: 80}[tier], "duration_ms": 15000, "cooldown_ms": 0, "active": False})
+    return snap
+
+
+for name, title, notes, rows in (
+        ("fx_colour", "Colour swap on the audience too", "display.color_swap runs: the phone and the board swap their colours "
+         "round (html.fx-colour) until it leaves active[].", [("display.color_swap", "Calm Heron", 12_000), ("input.key_lag", "Brave Ibis", 9_000)]),
+        ("fx_flip", "Upside down on the phones", "display.flip runs: the phone page turns upside down (html.fx-flip); the board does not.",
+         [("display.flip", "Sneaky Lynx", 13_000)]),
+        ("fx_backwards", "Backwards typing on the phones", "input.reverse_typing runs: the phone's text reads backwards (html.fx-backwards); "
+         "the board does not.", [("input.reverse_typing", "Jolly Finch", 11_000)]),
+        ("fx_all", "Every page effect at once", "Colour swap, upside down and backwards typing together, plus Laggy windows (no page effect).",
+         [("display.color_swap", "Calm Heron", 12_000), ("display.flip", "Sneaky Lynx", 13_000), ("input.reverse_typing", "Jolly Finch", 11_000),
+          ("display.window_trail", "Brave Ibis", 8_000)])):
+    s = with_new_effects(base("busy"))
+    s["room"]["players"] = 48
+    s["room"]["cap"] = s["room"]["max_concurrent"] = max(3, len(rows))
+    active_from_menu(s, rows)
+    feed(s, *[f"{by} unleashed {next(m['name'] for m in s['menu'] if m['effect'] == e).upper()} (15 s)" for e, by, _ in rows])
+    add(name, title, notes, s)
+
+s = with_new_effects(base("busy"))
+s["room"]["players"] = 96
+s["room"]["trolls"] = 7
+s["room"]["joke_ms"] = 3_600
+s["you"] = {"nick": "Giddy Quokka", "credits": 64}
+active_from_menu(s, [("input.key_lag", "Calm Heron", 9_000), ("display.color_swap", "Brave Ibis", 14_000), ("terminal.fake_rm", "Sleepy Walrus", 6_000)])
+for a in s["active"]:
+    a["paused"] = a["effect"] != "terminal.fake_rm"
+s["room"]["cap"] = s["room"]["max_concurrent"]
+feed(s, "Calm Heron unleashed KEYBOARD LAG (15 s)", "Brave Ibis unleashed COLOUR SWAP (15 s)", "Sleepy Walrus unleashed RM -RF / (50 s)")
+add("joke", "JK WE GOT YOU", "The desktop says 'jk we got you' at the end of rm -rf /: every phone and the board show it for room.joke_ms "
+    "(3.6 s left; gone from &t=3600). Colour swap is paused while the nuke has the screen, so its page effect is off.", s)
+
 for fx in fixtures:
     (HERE / f"{fx['name']}.json").write_text(json.dumps(fx, indent=1) + "\n")
 (HERE / "index.json").write_text(json.dumps([{"name": f["name"], "title": f["title"], "notes": f["notes"]} for f in fixtures], indent=1) + "\n")

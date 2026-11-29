@@ -22,7 +22,7 @@ import time
 
 import aiohttp
 
-from . import effects
+from . import core, effects
 from .challenge import ChallengeRunner
 from .core import Runtime
 from .inputpipe import InputState
@@ -177,6 +177,7 @@ async def amain(args) -> None:
     runner = ChallengeRunner(
         on_request=lambda: control.outbox.put_nowait({"t": "event", "kind": "resync_request"}),
         on_result=lambda res: control.outbox.put_nowait({"t": "event", "kind": "challenge_result", **res}))
+    core.EMIT = lambda ev: control.outbox.put_nowait({"t": "event", **ev})    # effects' own events (core.emit): the joke
     state.interceptor = runner.key
     rt.on_stop_all = runner.cancel
     control = Control(rt, args.server, args.token, runner)

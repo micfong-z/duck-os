@@ -190,6 +190,27 @@ main { flex:1; padding:10px 10px 18px; }
   .wallet { height:44px; } .count b { font-size:30px; } .loaf { height:34px; }
   .fix { min-height:44px; padding:3px 8px 3px 12px; } .fix .t { font-size:17px; } .fix .cost { padding:4px 10px; }
 }
+
+/* ---- page effects (issue #110): a few trolls reach the phones too. pageFx() puts one class on <html> per
+   running effect id and takes it off the moment the id leaves active[]. Only #app changes, never the JK card. ---- */
+#app { transition:filter 1.2s ease; }
+html.fx-colour #app { filter:hue-rotate(180deg) saturate(1.25); }             /* every colour swaps round; brightness stays */
+/* Upside down: #app becomes its own viewport-sized scroller first, so the turn pivots on the screen's middle and
+   the pinned header and dock stay on screen (upside down). Taps still land where the finger is. */
+html.fx-flip #app { position:fixed; inset:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; transform:rotate(180deg); animation:fx-flip-in .9s ease-in-out; }
+@keyframes fx-flip-in { from { transform:rotate(0deg); } to { transform:rotate(180deg); } }
+html.fx-backwards #app, html.fx-backwards #app *:not(svg):not(svg *) { direction:rtl; unicode-bidi:bidi-override; }   /* every line reads backwards */
+
+/* ---- JK WE GOT YOU: while the desktop says "jk we got you" at the end of rm -rf / (room.joke_ms) ---- */
+.jk { position:fixed; inset:0; z-index:100; display:grid; place-items:center; padding:16px; background:rgba(17, 26, 68, .62); pointer-events:none; }
+.jk[hidden] { display:none; }
+.jk-card { display:grid; justify-items:center; text-align:center; transform:rotate(-4deg); animation:jk-in .5s cubic-bezier(.3, 1.5, .6, 1) both, jk-wob 2.6s ease-in-out .5s infinite alternate; }
+.jk-card .dk { width:min(34vw, 150px); height:min(34vw, 150px); margin-bottom:-6px; }
+.jk-card b { display:block; font-weight:700; line-height:.9; color:var(--butter); paint-order:stroke; -webkit-text-stroke:4px var(--denim-deep); text-shadow:5px 6px 0 var(--coral); }
+.jk-card .jk1 { font-size:min(36vw, 190px); letter-spacing:.02em; }
+.jk-card .jk2 { font-size:min(11vw, 64px); margin-top:6px; white-space:nowrap; }
+@keyframes jk-in { from { transform:scale(.4) rotate(-14deg); opacity:0; } to { transform:scale(1) rotate(-4deg); opacity:1; } }
+@keyframes jk-wob { from { transform:rotate(-4deg); } to { transform:rotate(3deg) scale(1.03); } }
 </style>
 </head>
 <body>
@@ -219,6 +240,7 @@ main { flex:1; padding:10px 10px 18px; }
     <button id="fix" class="fix off" type="button"></button>
   </footer>
 </div>
+<div id="jk" class="jk" role="status" aria-live="assertive" hidden></div>
 <script>
 /*@shared.js*/
 /*@ducks.js*/
@@ -390,10 +412,32 @@ function setLine(cls, text) {                                 // cls null: hidde
   if (cls != null) { l.className = cls; l.textContent = text; }
 }
 
+// ================= phone: page effects and the joke (issue #110) =================
+// A few trolls reach the phones too: one class on <html> per running effect id here, from the snapshot's
+// active[] (ids, never names), off the moment the id leaves it (STOP ALL, panic, the end) or the link drops.
+// A troll paused while rm -rf / has the screen is off too. The board does Colours only; never the operator.
+const PAGE_FX = { "display.color_swap":"fx-colour", "display.flip":"fx-flip", "input.reverse_typing":"fx-backwards" };
+function pageFx(active) {
+  const on = new Set(active.filter(a => !a.paused).map(a => a.effect));
+  for (const id of Object.keys(PAGE_FX)) document.documentElement.classList.toggle(PAGE_FX[id], on.has(id));
+}
+// JK WE GOT YOU on every phone while the desktop says "jk we got you" (room.joke_ms, counted down from the
+// snapshot's arrival). Its words go in only while it shows, so nothing gives it away beforehand.
+function showJoke(on) {
+  const el = $("jk");
+  if (on === !el.hidden) return;                    // toggled, never rebuilt each tick: the entrance plays once
+  el.innerHTML = on ? `<div class="jk-card">${duckSvg("happy", "", 4)}<b class="jk1">JK</b><b class="jk2">WE GOT YOU</b></div>` : "";
+  el.hidden = !on;
+}
+
 // ================= phone: render(snapshot, ageMs) =================
 function render(snap, age) {
   state.snap = snap; state.age = age;
   const ctx = context(), room = ctx.room, now = performance.now();
+  // Held or offline: the desktop has already reverted (a stop, or the agent's own dead-man) before active[] says so.
+  const fxOn = state.link === "ok" && room.agent_online && !room.held;
+  pageFx(fxOn ? snap.active : []);
+  showJoke(fxOn && numOr(room.joke_ms, 0) - age > 0);
   $("nick").textContent = ctx.you.nick;
 
   // the Bread meter: ten slices of ten credits, the last one part filled, and the exact number
@@ -711,8 +755,12 @@ const barsRO = new ResizeObserver(measureBars); barsRO.observe(TOP, { box:"borde
 function showNuke(smooth) {
   if (!nukeCtl) return;
   measureBars();                                                             // the observer runs after layout: measure now, so the plate has its final size
-  const r = nukeCtl.el.getBoundingClientRect(), mid = (TOP.getBoundingClientRect().bottom + DOCK.getBoundingClientRect().top) / 2;
-  scrollTo({ top:scrollY + r.top + r.height / 2 - mid, behavior:smooth && !REDUCED ? "smooth" : "auto" });
+  const r = nukeCtl.el.getBoundingClientRect(), t = TOP.getBoundingClientRect(), d = DOCK.getBoundingClientRect(), behavior = smooth && !REDUCED ? "smooth" : "auto";
+  if (document.documentElement.classList.contains("fx-flip")) {               // Upside down: #app is the scroller, turned round,
+    const app = $("app");                                                    // so the dock is on top and scrolling down moves it all down
+    return app.scrollTo({ top:app.scrollTop + (d.bottom + t.top) / 2 - (r.top + r.height / 2), behavior });
+  }
+  scrollTo({ top:scrollY + r.top + r.height / 2 - (t.bottom + d.top) / 2, behavior });
 }
 
 // ================= phone: driver =================

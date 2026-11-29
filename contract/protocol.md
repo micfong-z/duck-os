@@ -13,6 +13,7 @@ Every frame carries `"v": 1` and a type `"t"`. Frames that expect an answer carr
 | `ack` | `re` (the command `id`), `ok`, then `activation`, `applied`, `remaining_ms` or `code`, `msg` | Answer to every command |
 | `event` | `kind: "ended"`, `activation`, `effect`, `reason` | `reason` is `ttl`, `disabled`, `stop_all`, `deadman`, `panic`, `shutdown`, or `played` (a solo effect whose show is over) |
 | `event` | `kind: "resync_request"` | The volunteer pressed F9 in the desktop. The server decides whether a challenge starts |
+| `event` | `kind: "joke"`, `ms` | The desktop shows "jk we got you" (the end of `terminal.fake_rm`) for `ms`. Every phone and the board show JK WE GOT YOU as long (`room.joke_ms`). Sent by an effect through `core.emit` |
 | `event` | `kind: "challenge_result"`, `challenge`, `target`, `beats`, `need`, `hits`, `misses`, `score`, `passed`, `mean_abs_ms`, `offsets_ms[]` | A challenge is over. `score` is hits minus misses, so mashing Space does not pay. Taps are timed on the agent's clock, on the true key before any troll transforms it |
 
 A manifest entry:
@@ -60,6 +61,10 @@ The agent repeats the stored `ack` for a command `id` it has already seen and do
 A phone sends an effect id and nothing else. Parameters and durations come from the manifest. A `fix` (Re-sync) ends the oldest troll on screen that has been on for at least 3 s: never one paused for a solo show, never the solo effect itself. While a solo effect is active, or any troll is `paused`, it is refused with `busy` and costs nothing. `result` codes: `ok`, `insufficient_credits`, `cooldown`, `busy`, `already_active`, `exclusive_conflict`, `paused`, `held`, `agent_offline`, `agent_timeout`, `rate_limited`, `nothing_to_fix`, `not_available`.
 
 Locked trolls: a `snapshot`'s `room.trolls` counts the trolls that have started this round, from anyone (phones, the operator, rounds, penalties), except ambient ones. Phones and the board get only the effects whose `unlock_after` is at most `room.trolls`; a phone that buys a locked one gets `not_available`. The operator's menu lists everything, and the operator, rounds and penalties can fire a locked troll. `op.reset_round` sets the count back to 0. Each `menu[]` entry carries its `unlock_after` and `ambient` (only the operator's menu has ambient entries).
+
+JK WE GOT YOU: a `snapshot`'s `room.joke_ms` is how long the pages still show JK WE GOT YOU (0 when nothing is joking), counted from when the snapshot was made. The agent's `event` `kind: "joke"` sets it to its `ms`, capped at 10 s; STOP ALL, panic, `op.reset_round`, a round starting, the end of `terminal.fake_rm`, and the agent going or coming back set it to 0. It is ignored while everything is held.
+
+Page effects: while an effect id is in `active[]` and not `paused`, the phone page adds a class to its `<html>`: `display.color_swap` swaps its colours round (`fx-colour`, the board too), `display.flip` turns it upside down (`fx-flip`), and `input.reverse_typing` makes its text read backwards (`fx-backwards`). The class goes the moment the id leaves `active[]`, the page loses its link, everything is held, or the desktop is offline (it has reverted by then); JK WE GOT YOU goes then too. Never on the operator panel.
 
 Each `active[]` entry in a `snapshot` carries `paused`: true while a solo effect (`terminal.fake_rm`) has the screen to itself and that troll is stopped until it is over (from the agent's `state`). Its countdown keeps running.
 
