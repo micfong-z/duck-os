@@ -838,6 +838,8 @@ async def the_joke_reaches_the_pages():
     check("joke_ms is capped at 10 s", 9000 < joke_ms() <= 10_000, str(joke_ms()))
     room.joke({"kind": "joke", "ms": "soon"})
     check("a bad ms falls back to 4 s, never raises", 3000 < joke_ms() <= 4000, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": float("inf")})
+    check("an infinite ms (JSON Infinity) falls back to 4 s, never raises", 3000 < joke_ms() <= 4000, str(joke_ms()))
     room.joke({"kind": "joke", "ms": -5})
     check("a negative ms shows nothing", joke_ms() == 0, str(joke_ms()))
     room.joke({"kind": "joke", "ms": 4000})

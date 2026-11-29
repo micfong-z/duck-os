@@ -128,7 +128,7 @@ class Room:
         """The desktop shows "jk we got you" (the end of rm -rf /) for event["ms"]: the pages show it too."""
         try:
             ms = max(0, min(JOKE_MAX_MS, int(event.get("ms", JOKE_DEFAULT_MS))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):         # never let a bad frame drop the agent's socket
             ms = JOKE_DEFAULT_MS
         if self.held:
             return                                            # a stop or panic already cleared the desktop
