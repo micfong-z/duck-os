@@ -88,11 +88,13 @@ vm/up --check    # Mac: check it end to end (after vm/agent)
 
 On Linux, the first run downloads Debian 13 (about 400 MB), then the guest installs its desktop. That takes about 10 minutes, and the window shows a text console and an `oos login:` prompt meanwhile. Don't log in: leave the window open, and the guest reboots by itself into the XFCE desktop as the volunteer (`demo`, password `demo`). Later starts take seconds.
 
-The guest reads `vm/user-data` only on that first boot. If the file has changed since, `vm/up` prints a warning on every start. Run `vm/up --fresh` to rebuild the guest from the current file, which takes about 10 minutes, then run `vm/agent` again.
+The guest reads `vm/user-data` only on that first boot. If the file has changed since, `vm/up` prints a warning on every start. Run `vm/up --fresh` to rebuild the guest from the current file, which takes about 10 minutes, then run `vm/agent` again. The rebuild downloads packages, so it needs internet: don't start one just before a demo.
 
 If QEMU isn't installed on the host, `vm/up` runs it inside Docker, so no `sudo` is needed. To install it on the host instead, run `sudo apt install qemu-system-x86 qemu-utils xorriso`.
 
-While the pointer is over the window, the window takes the whole keyboard, so the volunteer's Alt+Tab, Super and Alt+F4 go to the VM and not to your laptop. The window's close button does nothing. To switch the VM off, run `vm/up --stop` or choose Machine > Quit in the window's menu (Ctrl+Alt+Q). Downloaded images and the VM's disk live in `vm/images/`, which git ignores.
+While the pointer is over the window, the window takes the keyboard. On an X11 session that includes Alt+Tab and Super, so they go to the VM and not to your laptop. On Ubuntu's default Wayland session, GNOME keeps Super and Alt+Tab, and `vm/up` prints a note saying so. For the demo, log in with "Ubuntu on Xorg" (the gear on the login screen), and rehearse on the laptop you will use on stage.
+
+The window's close button does nothing, so Alt+F4 can't close it, and its menu bar is hidden (QEMU 7.2 or newer; Ubuntu 22.04's QEMU 6.2 keeps it). To switch the VM off, run `vm/up --stop`. If the guest doesn't answer, press Ctrl+Alt+M in the window to show its menu, then choose Machine > Quit. Downloaded images and the VM's disk live in `vm/images/`, which git ignores.
 
 To play the game on the VM instead of the Docker desktop:
 
