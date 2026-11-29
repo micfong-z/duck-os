@@ -330,7 +330,7 @@ class Swarm:
     #                                 past the epoch so clock jitter never shows 31 Dec 1969
     PAIR_RATE = (1.5, 3.0)          # a later pair: one runs 2.5-4x, its mirror backwards at 0.5-2x
     R_FIRST, R_LAST = 4.0, 60.0     # the first and the last single clock's rate, in s/s
-    FAR_YEARS = (2500, 3000, 3000, 4000)    # the first later pair: midnight, 1 Jan, and its mirror
+    FAR_YEARS = (2500, 3000, 3000)  # the first later pair: midnight, 1 Jan, and its mirror (~1553, ~1053)
     MARGIN = 30 * 86400.0           # never closer than this to year 1 or year 9999
 
     def __init__(self, max_clocks: int, rng: Optional[random.Random] = None):
