@@ -2,7 +2,9 @@
 # Container desktop: Xvnc + XFCE as user "demo", noVNC on :6080, and the agent.
 # The browser reaches the desktop through the agent's VNC proxy (:5902), never :5901 directly.
 set -u
-export DISPLAY=:1 HOME=/home/demo XDG_RUNTIME_DIR=/tmp/runtime-demo
+# The runtime directory is where systemd would put it (/run/user/<uid>), as in the VMs: the agent
+# and the tests look for the sound server's sockets there.
+export DISPLAY=:1 HOME=/home/demo XDG_RUNTIME_DIR="/run/user/$(id -u demo)"
 GEOMETRY="${OOS_GEOMETRY:-1280x720}"
 
 mkdir -p "$XDG_RUNTIME_DIR" && chown demo:demo "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
@@ -17,11 +19,30 @@ until as_demo xdpyinfo >/dev/null 2>&1; do
   sleep 0.2
 done
 
+# Sound, before the session, so its apps and the agent's audio trolls find pipewire-pulse (issue
+# #100). The container has no sound card: oos-audio (the Docker VM's, vm/docker/oos-audio) runs
+# PipeWire with a null sink "speakers" and oos-audio-stream on :5903, which websockify serves to
+# the desktop page under "<token>-audio". If any part dies, all are started again. A desktop
+# without sound still works: the session starts anyway, and the page just stays silent.
+# It runs without DISPLAY on purpose. With one, PipeWire's parts would autolaunch a D-Bus session
+# bus of their own before the desktop's and leave its address on the X display, where every
+# client that has no address of its own looks: xfconf-query run from outside the session (the
+# tests, tools/demo) would then reach a second xfconfd that xfwm4 and the panel never hear.
+( while true; do
+    as_demo env -u DISPLAY USER=demo LOGNAME=demo LANG=C.UTF-8 oos-audio
+    echo "oos-audio exited ($?), restarting"
+    sleep 1
+  done ) >/tmp/oos-audio.log 2>&1 &
+i=0; until [ -S "$XDG_RUNTIME_DIR/pulse/native" ] || [ "$i" -gt 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ -S "$XDG_RUNTIME_DIR/pulse/native" ] || echo "no sound yet (see /tmp/oos-audio.log); starting the desktop anyway"
+
 as_demo dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
 # The desktop has no password of its own, so the websocket needs OOS_DESKTOP_TOKEN in its URL
 # (?token=...). The noVNC files are public; without the token nothing connects.
 umask 077
-printf '%s: 127.0.0.1:5902\n' "${OOS_DESKTOP_TOKEN:?OOS_DESKTOP_TOKEN is not set: run tools/mvp up}" > /tmp/oos-vnc-tokens
+# "<token>-audio" is the desktop's sound, which the page plays (oos-audio-stream, :5903).
+printf '%s: 127.0.0.1:5902\n%s-audio: 127.0.0.1:5903\n' \
+  "${OOS_DESKTOP_TOKEN:?OOS_DESKTOP_TOKEN is not set: run tools/mvp up}" "$OOS_DESKTOP_TOKEN" > /tmp/oos-vnc-tokens
 umask 022
 websockify --web /usr/share/novnc --token-plugin TokenFile --token-source /tmp/oos-vnc-tokens 6080 \
   >/tmp/websockify.log 2>&1 &
