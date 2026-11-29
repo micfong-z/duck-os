@@ -120,7 +120,7 @@ class Room:
         self.resynced: dict = {}        # effect id -> monotonic time the round may bring it back after a won resync
         self.recharge_said = 0.0        # the challenge_ready_at that "Resync recharging" was said for
         self.trolls = 0                 # trolls that have run this round, from anyone (unlocks); never ambient ones
-        self.always_on_due = False      # a round has started: its "round" ambient effects come on at the next tick
+        self.always_on_due: set = set() # "round" ambient effect ids the round tick still has to turn on
         self.ambient_next: dict = {}    # "random" ambient effect id -> monotonic time the round may turn it on
         self.dirty = asyncio.Event()
         self.lock = asyncio.Lock()
@@ -414,7 +414,7 @@ class Room:
             self.challenge, self.challenge_ready_at = None, 0.0
             self.failed.clear()
             self.resynced.clear()
-            self.always_on_due = True                         # the round tick turns on the "round" ambient ones
+            self.always_on_due = set(self.ambient_ids("round"))   # the round tick turns on the "round" ambient ones
             self.ambient_next = {e: time.monotonic() + random.uniform(*AMBIENT_FIRST_S) for e in self.ambient_ids("random")}
             self.say(f"ROUND STARTED: a new troll every {self.round_step_s} s. Press F9 to fight back")
         else:
@@ -477,18 +477,25 @@ class Room:
                 or self.solo_playing())
 
     async def _ambient_tick(self) -> None:
-        """The OS's ambient effects, during a round: the "round" ones once at its start, the "random" ones
+        """The OS's ambient effects, during a round: the "round" ones at its start (and again after Resume or an
+        agent reconnect; one held back by the rm -rf or a full room comes on once it can), the "random" ones
         now and then. They count towards the round's cap like any troll; STOP ALL and End round clear them."""
-        if self.always_on_due:
-            self.always_on_due = False                        # once per Start round, whatever happens below
+        if self.always_on_due and not self.solo_playing():   # the rm -rf has the screen: the next tick tries
             async with self.lock:
-                for e in self.ambient_ids("round"):
-                    if not self.round_on or self.held:
+                for e in sorted(self.always_on_due):
+                    if not self.round_on or self.held or self.solo_playing():
                         return
+                    if e not in self.manifest:
+                        self.always_on_due.discard(e)
+                        continue
                     code = await self._fire(e, "The OS", line=f"Always on: {self.name_of(e)}")
-                    if code not in ("ok", "already_active"):  # never stalls the round: say so once and carry on
+                    if code in ("ok", "already_active"):
+                        self.always_on_due.discard(e)
+                    elif code in START_FAILED:                # never stalls the round: say so once and carry on
+                        self.always_on_due.discard(e)
                         print(f"round: always-on {e} could not start ({code})", flush=True)
-                        self.say(f"Always on: {self.name_of(e)} could not start ({code})")
+                        self.say(f"Always on: {self.name_of(e)} could not start")
+                    # busy, held, stale_epoch, no answer, a full room: quietly again at the next tick
         now = time.monotonic()
         for e in self.ambient_ids("random"):
             if any(a["effect"] == e for a in self.active):   # on: the next time counts from when it ends
@@ -837,6 +844,7 @@ async def handle_operator(msg: dict) -> str:
         if room.round_on:          # still on after the panic chord: a full step first, not what ran out while held.
             room.next_troll_at = time.monotonic() + room.round_step_s   # Before held goes: the round loop may tick
             room.ambient_next = {e: max(at, room.next_troll_at) for e, at in room.ambient_next.items()}
+            room.always_on_due = set(room.ambient_ids("round"))       # the panic chord stopped them: back on
         room.held = False                                               # while the resume below waits for its ack
         await room.command({"t": "resume", "epoch": room.epoch})
         room.say("Operator: resumed")
@@ -911,6 +919,8 @@ async def ws_agent(request: web.Request) -> web.StreamResponse:
                                         "epoch": room.epoch, "hold": True})
                 if room.test_mode:                             # TEMPORARY (test mode): survives an agent restart
                     await ws.send_json({"v": 1, "t": "test_mode", "id": f"c_test_{room.epoch}_{secrets.token_hex(2)}", "on": True})
+                if room.round_on:                              # a restarted agent lost its always-on ones
+                    room.always_on_due = set(room.ambient_ids("round"))
                 if room.round_on or state.get("round"):        # so does a round, and an agent still in one hears it is over
                     await ws.send_json({"v": 1, "t": "round", "id": f"c_round_{room.epoch}_{secrets.token_hex(2)}",
                                         "on": room.round_on})

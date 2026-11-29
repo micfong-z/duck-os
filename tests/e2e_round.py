@@ -26,6 +26,12 @@ def challenge(snap):
     return (snap or {}).get("room", {}).get("challenge") or {}
 
 
+def plain(snap):
+    """The trolls on screen that are not the OS's ambient ones (the operator's menu marks those)."""
+    ambient = {m["effect"] for m in (snap or {}).get("menu", []) if m.get("ambient")}
+    return [a for a in (snap or {}).get("active", []) if a["effect"] not in ambient]
+
+
 def keys_since(n):
     return [line.split(" ", 2)[1] for line in log_lines()[n:]]
 
@@ -45,10 +51,19 @@ async def run():
 
     # --- escalation ---------------------------------------------------------
     check("start a round", await op.call(t="op.round", on=True) == "ok")
-    snap = await op.until(lambda s: s["room"]["round"]["on"] and s["active"], 9)
-    first = snap["active"][0] if snap else {}
+    snap = await op.until(lambda s: s["room"]["round"]["on"] and plain(s), 9)
+    first = plain(snap)[0] if snap else {}
     check("the OS turns on a troll by itself", first.get("by") == "The OS", f"{first.get('name')} by {first.get('by')}")
     check("and it stays on (no 10-60 s limit)", first.get("remaining_ms", 0) > 300_000, f"{first.get('remaining_ms', 0) // 1000} s left")
+    always = [m["effect"] for m in (snap or {}).get("menu", []) if m.get("ambient") == "round"]
+    if always:                                               # the OS's always-on trolls (#109), when the agent has any
+        on = {a["effect"]: a for a in (snap or {}).get("active", [])}
+        check("the always-on trolls came on with the round, by The OS",
+              all(on.get(e, {}).get("by") == "The OS" and on[e].get("remaining_ms", 0) > 300_000 for e in always),
+              str({e: on.get(e, {}).get("by") for e in always}))
+        lines = [f["text"] for f in (snap or {}).get("feed", []) if f["text"].startswith("Always on:")]
+        check("  ... each said once in the feed as 'Always on'", len(lines) == len(always)
+              and not any("could not start" in x for x in lines), str(lines))
     await op.call(t="op.config", round_step_s=120)           # no more escalation during the rest of the test
     check("an operator troll in a round stays on too",
           await op.call(t="op.fire", effect="input.backspace_betrayal") == "ok")
@@ -69,7 +84,7 @@ async def run():
 
     # --- a failed challenge: penalty ----------------------------------------
     before_keys = len(log_lines())
-    count = len(snap["active"]) if snap else 0
+    count = len(plain(snap)) if snap else 0                 # a random ambient troll may come or go meanwhile
     rfb.tap(XK_F9)
     snap = await op.until(lambda s: challenge(s).get("state") == "running", 4)
     check("F9 starts a resync challenge", snap is not None, str(challenge(snap)))
@@ -79,7 +94,7 @@ async def run():
     snap = await op.until(lambda s: any(a["by"] == "Penalty" for a in s["active"]), 4)
     penalty = next((a["name"] for a in (snap or {}).get("active", []) if a["by"] == "Penalty"), None)
     names = [f"{a['name']} by {a['by']}" for a in (snap or {}).get("active", [])]
-    check("a failure adds a penalty troll", penalty is not None and len(snap["active"]) == count + 1,
+    check("a failure adds a penalty troll", penalty is not None and len(plain(snap)) == count + 1,
           f"{penalty}; running: {names}; before: {count}")
     check("F9 never reached the desktop", "F9" not in keys_since(before_keys), str(keys_since(before_keys)))
 

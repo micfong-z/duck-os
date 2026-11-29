@@ -963,6 +963,54 @@ async def always_on_with_every_round():
         await rt.stop_all("test")
 
 
+async def always_on_comes_back():
+    """An always-on troll held back at Start round (the rm -rf playing, a full room) comes on once it can,
+    and the panic chord followed by Resume turns it back on: it is never lost for the rest of a demo."""
+    room, rt, agent, t = make(Ambient("x.always", "round"))
+    await room.fire(NUKE, "Operator")                         # a phone's rm -rf is playing
+    await oos_server.handle_operator({"t": "op.round", "on": True})
+    for _ in range(3):
+        await room._round_tick()
+    check("ambient round: Start round during the rm -rf waits for the show", "x.always" not in effects(room)
+          and not feed(room, "could not start"), f"{effects(room)} {feed(room, 'Always on')}")
+    t["nuke"].done.set()
+    await settle()
+    await room._round_tick()
+    check("  ... and comes on once it is over", "x.always" in effects(room) and t["x.always"].running
+          and len(feed(room, "Always on")) == 1, f"{effects(room)} {feed(room, 'Always on')}")
+    await rt.stop_all("test")
+
+    room, rt, agent, t = make(Ambient("x.always", "round"))
+    saved = oos_server.ROUND_MAX_CONCURRENT
+    oos_server.ROUND_MAX_CONCURRENT = 1
+    try:
+        room.max_concurrent = 1
+        await room.fire("x.a", "Operator")
+        await room.set_round(True)
+        await room._round_tick()
+        check("ambient round: in a full room it waits, quietly", effects(room) == ["x.a"]
+              and not feed(room, "could not start"), f"{effects(room)} {feed(room, 'Always on')}")
+        await oos_server.handle_operator({"t": "op.disable", "activation": entry(room, "x.a")["activation"]})
+        await room._round_tick()
+        check("  ... and comes on once a slot frees", effects(room) == ["x.always"], str(effects(room)))
+    finally:
+        oos_server.ROUND_MAX_CONCURRENT = saved
+        await rt.stop_all("test")
+
+    room, rt, agent, t = make(Ambient("x.always", "round"))
+    await room.set_round(True)
+    await room._round_tick()
+    await rt.stop_all("panic", hold=True)                     # the panic chord: the agent stops and holds by itself
+    await settle()
+    await room._round_tick()
+    check("ambient round: the panic chord stops it", not rt.active and room.held and room.round_on)
+    await oos_server.handle_operator({"t": "op.resume"})
+    await room._round_tick()
+    check("  ... and Resume turns it back on", effects(room) == ["x.always"] and t["x.always"].running,
+          str(effects(room)))
+    await rt.stop_all("test")
+
+
 async def random_ambient_schedule():
     room, rt, agent, t = make(Ambient("x.sometimes", "random"))
     await room.set_round(True)
@@ -1065,7 +1113,7 @@ async def main():
                  a_slow_start_is_answered, hello_while_held, a_penalty_after_a_concurrent_buy,
                  resume_while_the_round_ticks, f9_skips_a_one_shot, round_full_flag,
                  ambient_never_reaches_the_audience, f9_and_resync_skip_ambient, always_on_with_every_round,
-                 random_ambient_schedule):
+                 always_on_comes_back, random_ambient_schedule):
         try:
             await test()
         except Exception as exc:                          # one broken case must not hide the others' results
