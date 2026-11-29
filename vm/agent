@@ -236,8 +236,8 @@ if ! compose stop desktop >/dev/null; then
   # Nothing about the VM's agent has changed yet, so it keeps the game.
   trap - INT TERM
   echo "vm: FAILED: couldn't stop the browser desktop (docker compose failed)." >&2
-  echo "vm: the VM keeps the game, its agent running as before (the code and settings just copied" >&2
-  echo "    take effect when it next restarts). Run vm/agent again once docker compose works." >&2
+  echo "vm: the VM keeps the game, its agent left as it was (the code and settings just copied take" >&2
+  echo "    effect when it next starts). Run vm/agent again once docker compose works." >&2
   exit 1
 fi
 if [ "$backend" = qemu ]; then
