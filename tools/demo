@@ -17,7 +17,8 @@
 # tools/mvp up and vm/agent set it up.
 #
 # The desktop is found as vm/agent finds it: the Docker VM if its agent is enabled, else the QEMU
-# guest if its agent service is enabled, else the browser desktop. Choose one by hand with
+# guest if its agent service is enabled, else the browser desktop; but if vm/agent's record says
+# the VM has the game and no VM answers, it stops rather than guess. Choose one by hand with
 #   --target browser|docker-vm|qemu    (or OOS_DEMO_TARGET)
 #   --control NAME   the game server's container   (default: the compose service "control")
 #   --desktop NAME   the browser desktop's container (default: the compose service "desktop")
@@ -70,25 +71,48 @@ compose_ctr() {
 }
 running() { [ -n "$1" ] && [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
 name_of() { docker inspect -f '{{.Name}}' "$1" 2>/dev/null | sed 's#^/##'; }
+# IdentitiesOnly: only this key, or a laptop whose ssh-agent has 6+ keys exhausts the guest's tries
+# and the VM looks as if it didn't answer.
 guest() {
-  ssh -i "$KEY" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
-    -o ConnectTimeout=4 -o BatchMode=yes ops@127.0.0.1 "$@"
+  ssh -i "$KEY" -p 2222 -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR -o ConnectTimeout=4 -o BatchMode=yes ops@127.0.0.1 "$@"
 }
 
 # ---- which desktop holds the game -------------------------------------------
+# The VM is asked directly, and its answer is the truth: its agent enabled or not. vm/agent's record
+# in .mvp.env (OOS_GAME=vm while the VM holds the game) is only a hint for when no VM answers (off,
+# booting or hung): then the VM is the stage but can't be reset, so this stops and says so, rather
+# than resetting the browser desktop (or telling tools/mvp up to start it, which it won't).
+hint=""
 if [ "$target" = auto ]; then
-  if running "$vmc" && docker exec "$vmc" test -f /etc/oos/agent.enabled 2>/dev/null; then
-    target=docker-vm
-  elif [ -f "$KEY" ] && guest 'systemctl is-enabled --quiet oos-agent' </dev/null 2>/dev/null; then
-    target=qemu
-  else
+  grep -q '^OOS_GAME=vm$' "$ROOT/.mvp.env" 2>/dev/null && hint=vm
+  answered=""                                   # a VM answered, whatever it said
+  if running "$vmc"; then
+    # on or off is its answer; anything else (docker exec itself failed: restarting, say) is none.
+    case "$(docker exec "$vmc" sh -c 'if [ -f /etc/oos/agent.enabled ]; then echo on; else echo off; fi' 2>/dev/null || true)" in
+      on) answered=1; target=docker-vm ;;
+      off) answered=1 ;;
+    esac
+  fi
+  if [ "$target" = auto ] && [ -f "$KEY" ]; then
+    # ssh's own failure (255) is no answer; anything else is the guest's.
+    rc=0; guest 'systemctl is-enabled --quiet oos-agent' </dev/null 2>/dev/null || rc=$?
+    case "$rc" in 0) target=qemu; answered=1 ;; 255) ;; *) answered=1 ;; esac
+  fi
+  if [ "$target" = auto ]; then
+    [ -n "$answered" ] || [ "$hint" != vm ] ||
+      die "vm/agent gave the VM the game (OOS_GAME=vm in .mvp.env), but no VM answers: start it with vm/up (or wait while it boots), or vm/agent stop gives the game to the browser desktop"
     target=browser
   fi
 fi
 case "$target" in
   browser)
     [ -n "$desktop" ] || desktop="$(compose_ctr desktop)"
-    running "$desktop" || die "the browser desktop isn't running (tools/mvp up; or --target docker-vm|qemu)"
+    if ! running "$desktop"; then
+      [ "$hint" != vm ] ||
+        die "the VM answered that its agent is off (after vm/up --fresh, say), and the browser desktop isn't running: vm/agent gives the VM the game again; vm/agent stop gives it to the browser desktop"
+      die "the browser desktop isn't running (tools/mvp up; or --target docker-vm|qemu)"
+    fi
     where="the browser desktop ($(name_of "$desktop"))"; notes=browser ;;
   docker-vm)
     running "$vmc" || die "the Docker VM ($vmc) isn't running (vm/up)"

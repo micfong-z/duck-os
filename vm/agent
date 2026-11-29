@@ -14,12 +14,21 @@
 # until vm/agent stop. It runs as root (it grabs /dev/input and writes /dev/uinput) and reaches
 # the desktop as the volunteer's X client. The QEMU guest reaches this machine as 10.0.2.2, the
 # Docker one as host.docker.internal.
+# The handover counts only once the VM's agent has connected to the game server (its log says
+# "connected to"), within OOS_VM_CONNECT_S seconds (default 25). If it doesn't, or this is
+# interrupted (Ctrl-C) before then, the VM's agent is switched off again, the browser desktop gets
+# the game back, and this fails with the agent's log. OOS_VM_CONNECT_S=skip doesn't check.
+# The resync beat's tick settings (agent/oos_agent/beatview.py) reach the VM's agent when they are
+# set here: OOS_BEAT_SOUND=0 silences the tick, OOS_BEAT_AUDIO_LEAD_MS=0..300 plays it that many ms
+# early. Unset, the agent's own defaults apply. For example: OOS_BEAT_AUDIO_LEAD_MS=60 vm/agent
+# (Each run writes them afresh: a later vm/agent without them goes back to the defaults.)
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
 KEY=images/id_ed25519
 CONTAINER=oos-vm-docker
 ENV_FILE="$ROOT/.mvp.env"
+die() { echo "vm: $*" >&2; exit 1; }
 compose() {
   # As tools/mvp runs it, uinput overlay included, so the desktop it starts is the one tools/mvp made.
   if grep -q '^OOS_UINPUT=1$' "$ENV_FILE" 2>/dev/null; then
@@ -54,6 +63,43 @@ need_guest() {
 # The agent's command line, as a pattern that doesn't match the shell running pkill.
 AGENT_RE='python3 -m oos_agen[t]'
 
+# Switch the VM's agent off, and keep it off across VM restarts. Best effort: this is the way back
+# when the VM has crashed, so it never stops there. Sets told (it is off) and reached (it answered).
+agent_off() {
+  told="" reached=""
+  if [ "$backend" = docker ]; then
+    if guest "rm -f /etc/oos/agent.enabled; pkill -TERM -f '$AGENT_RE'; true" </dev/null; then told=1; fi
+  elif [ -f "$KEY" ] && guest true </dev/null 2>/dev/null; then
+    # Off means the service isn't enabled afterwards, whatever disable said: a guest with no
+    # oos-agent unit at all (after vm/up --fresh) makes it fail, and that agent is off too.
+    reached=1
+    if guest 'sudo systemctl disable --now oos-agent >/dev/null 2>&1; ! systemctl is-enabled --quiet oos-agent 2>/dev/null' \
+      </dev/null >/dev/null 2>&1; then told=1; fi
+  fi
+}
+# What agent_off managed, and what to do by hand when it couldn't.
+agent_off_report() {
+  if [ -n "$told" ]; then
+    echo "vm: the VM's agent is off and stays off"
+  elif [ -n "$reached" ]; then
+    echo "vm: WARNING: the VM answered, but its agent is still switched on there and can take the game" >&2
+    echo "    back. Switch it off by hand: vm/up --ssh sudo systemctl disable --now oos-agent" >&2
+  else
+    where="the VM"; [ -n "$vm_state" ] && where="the Docker VM ($CONTAINER is $vm_state)"
+    echo "vm: WARNING: couldn't reach $where to switch its agent off. It is still on there and takes" >&2
+    echo "    the game back when the VM next starts: run vm/agent stop again once it is up." >&2
+  fi
+}
+# The browser desktop, started again ("up", not "start": after tools/mvp down and up while the VM
+# held the game there is no desktop container to start). --no-deps leaves the game server as it is.
+desktop_back() {
+  if compose up -d --no-deps desktop >/dev/null; then
+    echo "vm: the browser desktop has the game again"
+  else
+    echo "vm: the browser desktop didn't start: run tools/mvp up" >&2
+  fi
+}
+
 case "${1:-}" in
   logs)
     need_guest
@@ -64,35 +110,10 @@ case "${1:-}" in
     guest -t sudo journalctl -u oos-agent -f -n 50
     exit ;;
   stop)
-    # Best effort in the guest: this is the way back when the VM has crashed, so it never stops there.
-    told="" reached=""
-    if [ "$backend" = docker ]; then
-      guest "rm -f /etc/oos/agent.enabled; pkill -TERM -f '$AGENT_RE'; true" && told=1
-    elif [ -f "$KEY" ] && guest true </dev/null 2>/dev/null; then
-      # Off means the service isn't enabled afterwards, whatever disable said: a guest with no
-      # oos-agent unit at all (after vm/up --fresh) makes it fail, and that agent is off too.
-      reached=1
-      guest 'sudo systemctl disable --now oos-agent >/dev/null 2>&1; ! systemctl is-enabled --quiet oos-agent 2>/dev/null' \
-        </dev/null >/dev/null 2>&1 && told=1
-    fi
+    agent_off
     record_game ""
-    # "up", not "start": after tools/mvp down and up while the VM held the game there is no desktop
-    # container to start. --no-deps leaves the game server as it is.
-    if compose up -d --no-deps desktop >/dev/null; then
-      echo "vm: the browser desktop has the game again"
-    else
-      echo "vm: the browser desktop didn't start: run tools/mvp up" >&2
-    fi
-    if [ -n "$told" ]; then
-      echo "vm: the VM's agent is off and stays off"
-    elif [ -n "$reached" ]; then
-      echo "vm: WARNING: the VM answered, but its agent is still switched on there and can take the game" >&2
-      echo "    back. Switch it off by hand: vm/up --ssh sudo systemctl disable --now oos-agent" >&2
-    else
-      where="the VM"; [ -n "$vm_state" ] && where="the Docker VM ($CONTAINER is $vm_state)"
-      echo "vm: WARNING: couldn't reach $where to switch its agent off. It is still on there and takes" >&2
-      echo "    the game back when the VM next starts: run vm/agent stop again once it is up." >&2
-    fi
+    desktop_back
+    agent_off_report
     exit 0 ;;
   "") need_guest ;;
   *) sed -n '2,7p' "$(basename "$0")"; exit 1 ;;        # we are in vm/ now, so not "$0"
@@ -100,16 +121,41 @@ esac
 
 [ -f "$ENV_FILE" ] || { echo "vm: no .mvp.env; start the game server first with tools/mvp up" >&2; exit 1; }
 token="$(sed -n 's/^OOS_AGENT_TOKEN=//p' "$ENV_FILE")"
+# Checked before anything changes. agent.env is read as shell (the Docker VM) and by systemd, so
+# only plain numbers go into it.
+beat_sound="${OOS_BEAT_SOUND:-}" beat_lead="${OOS_BEAT_AUDIO_LEAD_MS:-}"
+case "$beat_sound" in ""|0|1) ;; *) die "OOS_BEAT_SOUND must be 0 (no tick) or 1 (the tick, the default)" ;; esac
+case "$beat_lead" in
+  "") ;;
+  *[!0-9]*|????*) die "OOS_BEAT_AUDIO_LEAD_MS must be a whole number of milliseconds from 0 to 300" ;;
+  *) [ "$beat_lead" -le 300 ] || die "OOS_BEAT_AUDIO_LEAD_MS must be a whole number of milliseconds from 0 to 300" ;;
+esac
+# 25 s: the agent retries 0.5, 1.5, 3.5, 7.5, 15.5 and 23.5 s after it starts, and on Docker it
+# starts a few seconds after the old one is stopped.
+CONNECT_S="${OOS_VM_CONNECT_S:-25}"
+case "$CONNECT_S" in
+  skip) ;;
+  ""|*[!0-9]*) die "OOS_VM_CONNECT_S must be a whole number of seconds, or skip" ;;
+  *) CONNECT_S=$((10#$CONNECT_S)) ;;          # decimal: 08 isn't a bad octal number
+esac
+if [ -n "$beat_sound$beat_lead" ]; then
+  echo "vm: beat tick, from this shell:${beat_sound:+ OOS_BEAT_SOUND=$beat_sound}${beat_lead:+ OOS_BEAT_AUDIO_LEAD_MS=$beat_lead}"
+else
+  echo "vm: beat tick: the agent's defaults (no OOS_BEAT_SOUND or OOS_BEAT_AUDIO_LEAD_MS set here)"
+fi
 
 echo "vm: copying agent/ into the guest ($backend backend)"
 COPYFILE_DISABLE=1 tar -C "$ROOT" --exclude=__pycache__ -cf - agent |
   guest 'sudo rm -rf /opt/oos/agent && sudo mkdir -p /opt/oos && sudo tar --warning=no-unknown-keyword -C /opt/oos -xf -'
 
 echo "vm: installing the agent as a service in the guest"
-printf '%s\n' \
-  "PYTHONPATH=/opt/oos/agent" "PYTHONUNBUFFERED=1" "DISPLAY=:0" "XAUTHORITY=/home/demo/.Xauthority" \
-  "OOS_SERVER=$server" "OOS_AGENT_TOKEN=$token" "OOS_ALLOW_TEST_MODE=1" |
-  guest 'sudo mkdir -p /etc/oos && sudo install -m 600 /dev/stdin /etc/oos/agent.env'
+{
+  printf '%s\n' \
+    "PYTHONPATH=/opt/oos/agent" "PYTHONUNBUFFERED=1" "DISPLAY=:0" "XAUTHORITY=/home/demo/.Xauthority" \
+    "OOS_SERVER=$server" "OOS_AGENT_TOKEN=$token" "OOS_ALLOW_TEST_MODE=1"
+  [ -z "$beat_sound" ] || echo "OOS_BEAT_SOUND=$beat_sound"
+  [ -z "$beat_lead" ] || echo "OOS_BEAT_AUDIO_LEAD_MS=$beat_lead"
+} | guest 'sudo mkdir -p /etc/oos && sudo install -m 600 /dev/stdin /etc/oos/agent.env'
 
 if [ "$backend" = qemu ]; then
   guest 'sudo install -m 644 /dev/stdin /etc/systemd/system/oos-agent.service' <<'UNIT'
@@ -135,23 +181,101 @@ WantedBy=graphical.target
 UNIT
 fi
 
+# The agent's log in the guest, its last $1 lines.
+agent_log() {
+  if [ "$backend" = qemu ]; then
+    guest sudo journalctl -u oos-agent -n "$1" --no-pager -o cat </dev/null
+  else
+    guest "tail -n $1 /var/log/oos-agent.log" </dev/null
+  fi
+}
+# Has the agent this handover started connected to the game server? Only its own lines count:
+# both logs also hold earlier runs' "connected to". QEMU: the unit's current run (its invocation
+# ID; a run systemd restarts after a crash is a new one). Docker: the log past log_from, its size
+# when the agent was restarted.
+log_from=0
+agent_connected() {
+  local out
+  if [ "$backend" = qemu ]; then
+    out="$(guest 'id="$(systemctl show -p InvocationID --value oos-agent)" && [ -n "$id" ] && sudo journalctl -o cat --no-pager _SYSTEMD_INVOCATION_ID="$id"' \
+      </dev/null 2>/dev/null)" || return 1
+  else
+    out="$(guest "tail -c +$((log_from + 1)) /var/log/oos-agent.log" </dev/null 2>/dev/null)" || return 1
+  fi
+  case "$out" in *"connected to "*) return 0 ;; esac
+  return 1
+}
+# The handover didn't take. Undo it as vm/agent stop does (the VM's agent off, so it can't take the
+# game later; the browser desktop back), so a desktop always holds the game, and say why, loudly.
+handover_failed() {
+  # Ctrl-C again doesn't stop the undoing. A no-op handler, not an ignored signal (ssh and docker
+  # would inherit that): Ctrl-C can still end a stuck guest command, and this carries on.
+  trap : INT TERM
+  echo >&2
+  echo "vm: FAILED: $1." >&2
+  echo "vm: the VM's agent log, last lines:" >&2
+  agent_log 15 >&2 || echo "    (couldn't read it: the VM didn't answer)" >&2
+  echo >&2
+  agent_off
+  record_game "" || true
+  desktop_back >&2
+  agent_off_report >&2
+  echo "vm: the VM does NOT have the game. Fix what the log says, then run vm/agent again." >&2
+  exit 1
+}
+
+# Did the VM hold the game already (vm/agent run again, say for new agent code)?
+held_before=""; grep -q '^OOS_GAME=vm$' "$ENV_FILE" && held_before=1
 echo "vm: handing the game to the VM (stopping the browser desktop)"
 record_game vm
-compose stop desktop >/dev/null
+# From here until the VM's agent has connected, an interruption (Ctrl-C) undoes the handover.
+trap 'handover_failed "interrupted before the agent had connected"' INT TERM
+# The game server takes one agent at a time: the browser desktop's must be gone first.
+if ! compose stop desktop >/dev/null; then
+  [ -n "$held_before" ] || handover_failed "couldn't stop the browser desktop"
+  # Nothing about the VM's agent has changed yet, so it keeps the game.
+  trap - INT TERM
+  echo "vm: FAILED: couldn't stop the browser desktop (docker compose failed)." >&2
+  echo "vm: the VM keeps the game, its agent left as it was (the code and settings just copied take" >&2
+  echo "    effect when it next starts). Run vm/agent again once docker compose works." >&2
+  exit 1
+fi
 if [ "$backend" = qemu ]; then
-  guest 'sudo systemctl daemon-reload && sudo systemctl enable oos-agent >/dev/null 2>&1 && sudo systemctl restart oos-agent'
-  sleep 4
-  guest sudo journalctl -u oos-agent -n 12 --no-pager -o cat
+  echo "vm: starting the VM's agent (it waits for the volunteer to be logged in to the VM's desktop)"
+  # restart returns once the agent is starting: after the unit's wait for the volunteer's desktop.
+  guest 'sudo systemctl daemon-reload && sudo systemctl enable oos-agent >/dev/null 2>&1 && sudo systemctl restart oos-agent' </dev/null ||
+    handover_failed "the VM's agent service didn't start"
   where="the VM window"
 else
   # The container's supervisor (vm/docker/oos-vm-init) runs the agent while agent.enabled exists,
   # and starts it again, with the new code, within 2 s of this stopping it.
-  guest "touch /etc/oos/agent.enabled; pkill -TERM -f '$AGENT_RE'; true"
-  sleep 5
-  guest 'tail -n 12 /var/log/oos-agent.log'
+  log_from="$(guest "wc -c 2>/dev/null </var/log/oos-agent.log || echo 0; touch /etc/oos/agent.enabled; pkill -TERM -f '$AGENT_RE'; true" </dev/null)" ||
+    handover_failed "couldn't start the agent in the Docker VM"
+  log_from="$(printf '%s' "$log_from" | tr -dc '0-9')"; log_from="${log_from:-0}"
   where="the VM's desktop in the browser (vm/up prints its address)"
 fi
+if [ "$CONNECT_S" = skip ]; then
+  echo "vm: NOT checking that the VM's agent connects (OOS_VM_CONNECT_S=skip); its log in 5 s"
+  sleep 5
+else
+  echo "vm: waiting for the VM's agent to connect to the game server (up to $CONNECT_S s)"
+  connected="" deadline=$((SECONDS + CONNECT_S))
+  while :; do
+    sleep 1
+    if agent_connected; then connected=1; break; fi
+    [ "$SECONDS" -lt "$deadline" ] || break
+  done
+  [ -n "$connected" ] || handover_failed "the VM's agent didn't connect to the game server within $CONNECT_S s
+    (if it is only slow: OOS_VM_CONNECT_S=60 vm/agent waits longer)"
+fi
+trap - INT TERM
+agent_log 12 || true
 echo
-echo "vm: the VM has the game, and keeps it across VM restarts until vm/agent stop."
+if [ "$CONNECT_S" = skip ]; then
+  echo "vm: the VM's agent is on, but nothing checked that it connected: its log above should say"
+  echo "    \"connected to\". It keeps the game across VM restarts until vm/agent stop."
+else
+  echo "vm: the VM has the game, and keeps it across VM restarts until vm/agent stop."
+fi
 echo "    Buy a troll on the phone page and watch $where."
 echo "    Logs: vm/agent logs     Back to the browser desktop: vm/agent stop"

@@ -23,7 +23,33 @@ class Dummy(Effect):
         pass
 
 
+class Running(Effect):
+    """Records whether it is running, so a check can see a stop path reach it."""
+    def __init__(self, id):
+        self.id, self.name, self.running = id, id, False
+
+    async def start(self, params):
+        self.running = True
+
+    async def stop(self):
+        self.running = False
+
+
+async def duplicate_activation():
+    # A restarted control server once reused activation ids: the agent replaced a live activation with
+    # the new one, and the old effect ran on outside every stop path (STOP ALL, panic, dead-man, TTL).
+    old, new = Running("x.old"), Running("x.new")
+    rt = Runtime([old, new])
+    await rt.enable("x.old", activation="a_1")
+    ack = await rt.enable("x.new", activation="a_1")
+    check("an activation id already running is refused", not ack["ok"] and ack.get("code") == "duplicate_activation", str(ack))
+    check("  ... nothing new starts, the running one stays tracked", not new.running and rt.active["a_1"].effect is old)
+    await rt.stop_all("test")
+    check("  ... and STOP ALL still reaches it", not old.running and not rt.active)
+
+
 async def main():
+    await duplicate_activation()
     hour = 3_600_000
     # An agent started without OOS_ALLOW_TEST_MODE=1: the server cannot lift time limits.
     rt = Runtime([Dummy()])

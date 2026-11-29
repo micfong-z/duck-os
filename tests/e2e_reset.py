@@ -225,8 +225,8 @@ async def mess_game(held):
     snap = await op.until(lambda s: True, 2) or op.snap
     room = snap["room"]
     want_active = 0 if held else 2
-    check("mess: round on, test mode on, audience paused, trolls running" + (", then held" if held else ""),
-          room["round"]["on"] and room["test_mode"] and room["paused"] and room["trolls"] >= 2
+    check("mess: round on, test mode on, audience paused, trolls running" + (", then held (round over)" if held else ""),
+          room["round"]["on"] != held and room["test_mode"] and room["paused"] and room["trolls"] >= 2
           and len(snap["active"]) >= want_active and room["held"] == held,
           f"round {room['round']['on']}, test {room['test_mode']}, paused {room['paused']}, held {room['held']}, "
           f"{len(snap['active'])} running, {room['trolls']} trolls so far, challenge {challenge}")
