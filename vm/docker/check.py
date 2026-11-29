@@ -5,7 +5,8 @@ It runs inside the container as root and drives the VM the way a browser does: a
 on the viewer port (oos-vnc-hw, :5901), so every key and pointer move goes through the
 virtual USB keyboard and tablet, the agent's kernel grab and its trolls, and the agent's own
 devices into Xorg. What arrives is read back from the desktop, as tests/e2e.py does for the
-browser desktop, whose helpers this reuses.
+browser desktop, whose helpers this reuses. The VM's sound is heard the way the viewer page
+hears it, through websockify (tests/test_vm_sound.py).
 """
 import asyncio
 import errno
@@ -19,6 +20,7 @@ import time
 sys.path.insert(0, "/opt/oos/tests")
 import e2e  # noqa: E402
 from e2e import Rfb, operator, pointer_at  # noqa: E402
+import test_vm_sound as sound  # noqa: E402
 
 from evdev import InputDevice, list_devices  # noqa: E402
 
@@ -226,6 +228,32 @@ async def main():
     check("an effect's hidden pointer stays hidden in the picture", hidden == bare,
           f"{sum(a != b for a, b in zip(hidden, bare))} bytes differ from the bare wallpaper")
     await op.clear()
+
+    # --- sound: what the viewer page hears (issue #68) -------------------------------------
+    why = sound.why_unavailable()
+    if why:
+        check("the VM's sound reaches the viewer page", False, f"{why} (a VM made before #68: vm/up --fresh)")
+    else:
+        stream = await sound.stream_checks(check)
+        if stream and any(m["effect"] == "audio.lag" for m in snap["menu"]):
+            # The stream's capture is pinned to the speakers. Unpinned, it would be moved in front
+            # of the troll's delay and the viewer would hear every sound on time.
+            check("fire lip-sync fail (audio.lag, 800 ms)",
+                  await op.call(t="op.fire", effect="audio.lag", params={"delay_ms": 800}, ttl_ms=15000) == "ok")
+            await asyncio.sleep(0.5)
+            ds, _ = await sound.click_delays(stream, clicks=3, period=1.2, window=1.1)
+            heard, text = sound.summary(ds)
+            check("the viewer page hears every sound ~800 ms late", len(heard) == len(ds) and
+                  all(0.7 <= d <= 1.05 for d in heard), text)
+            await op.clear()
+            await asyncio.sleep(0.5)
+            ds, _ = await sound.click_delays(stream)
+            heard, text = sound.summary(ds)
+            check("undo: the viewer page hears sounds on time again", len(heard) == len(ds) and max(heard) < 0.3, text)
+        elif stream:
+            print("      note: this agent has no audio.lag, so its delay through the stream is not checked", flush=True)
+        if stream:
+            await stream.close()
 
     # --- every troll starts --------------------------------------------------------------
     started = []

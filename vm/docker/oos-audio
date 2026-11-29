@@ -1,0 +1,55 @@
+#!/bin/bash
+# The VM container's sound. In the QEMU guest systemd's user units start PipeWire, WirePlumber
+# and pipewire-pulse; the container has no systemd, so oos-vm-init runs this as the desktop user
+# (XDG_RUNTIME_DIR set) and starts it again if it exits. The default output is the null sink
+# "speakers" (/etc/pipewire/pipewire.conf.d/oos-speakers.conf); oos-audio-stream sends what it
+# plays to the browser page. If any of the four exits, the rest are stopped too.
+set -u
+: "${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}"
+stop() { trap '' TERM INT EXIT; kill $(jobs -p) 2>/dev/null; wait; }
+trap stop EXIT
+trap 'exit 0' TERM INT
+
+# Repair first. If the last run of this script died without its EXIT trap (SIGKILL: it runs as
+# the desktop user, so the volunteer's terminal can do it), its four children are still running.
+# They hold the sockets and :5903, so the new PipeWire would fail and a second WirePlumber would
+# attach to the old one, and the waits below would pass on the old sockets.
+me=$(id -u)
+PARTS='pipewire|wireplumber|pipewire-pulse'
+STREAM='[o]os-audio-stream'                   # the streamer and its parec (--client-name=...)
+leftovers() { pgrep -u "$me" -x "$PARTS"; pgrep -u "$me" -f "$STREAM"; }
+if [ -n "$(leftovers)" ]; then
+  echo "oos-audio: stopping what an earlier run left behind (pids $(leftovers | tr '\n' ' '))"
+  pkill -TERM -u "$me" -x "$PARTS"; pkill -TERM -u "$me" -f "$STREAM"
+  for _ in $(seq 30); do [ -z "$(leftovers)" ] && break; sleep 0.1; done
+  pkill -KILL -u "$me" -x "$PARTS"; pkill -KILL -u "$me" -f "$STREAM"
+  sleep 0.2
+fi
+# None of ours runs now, so a socket file left here is stale: the waits below must not pass on it.
+rm -f "$XDG_RUNTIME_DIR/pipewire-0" "$XDG_RUNTIME_DIR/pipewire-0-manager" "$XDG_RUNTIME_DIR/pulse/native"
+
+# wait_for <pid> <test...>: up to 5 s for the test to pass, while <pid> still runs.
+wait_for() {
+  local pid=$1 end=$((${EPOCHREALTIME/./} + 5000000)); shift
+  until "$@"; do
+    kill -0 "$pid" 2>/dev/null && [ "${EPOCHREALTIME/./}" -lt "$end" ] || return 1
+    sleep 0.1
+  done
+}
+pipewire & pw=$!
+wait_for "$pw" test -S "$XDG_RUNTIME_DIR/pipewire-0" || { echo "oos-audio: pipewire did not start"; exit 1; }
+wireplumber & wp=$!
+pipewire-pulse & pp=$!
+# No pulse client before pipewire-pulse has its socket: an early one races it for the
+# directory and pipewire-pulse gives up ("mkdir() .../pulse failed: File exists").
+wait_for "$pp" test -S "$XDG_RUNTIME_DIR/pulse/native" || { echo "oos-audio: pipewire-pulse did not start"; exit 1; }
+speakers() { timeout 2 pactl get-sink-volume speakers >/dev/null 2>&1; }
+wait_for "$wp" speakers || { echo "oos-audio: no speakers sink"; exit 1; }
+oos-audio-stream & st=$!
+wait -n -p died
+rc=$?
+case "${died:-}" in
+  "$pw") name=pipewire ;; "$wp") name=wireplumber ;; "$pp") name=pipewire-pulse ;;
+  "$st") name=oos-audio-stream ;; *) name="pid ${died:-?}" ;;
+esac
+echo "oos-audio: $name exited ($rc): restarting all"
