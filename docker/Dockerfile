@@ -31,6 +31,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       xclip \
     && rm -rf /var/lib/apt/lists/*
 
+# Sound (issue #100): the same packages vm/user-data installs for it. The container has no sound
+# card, so PipeWire's default output is a null sink and the desktop page plays it (see below).
+# pipewire-audio conflicts with the real pulseaudio, so PipeWire is the only server apps can reach.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      pipewire pipewire-audio pipewire-bin pipewire-pulse pulseaudio-utils wireplumber \
+    && rm -rf /var/lib/apt/lists/*
+
 # A normal desktop user. The panel config is pre-seeded so XFCE does not open its first-run dialog.
 RUN useradd -m -s /bin/bash demo \
     && mkdir -p /home/demo/.config/xfce4/xfconf/xfce-perchannel-xml /home/demo/Desktop \
@@ -48,6 +55,20 @@ COPY web /opt/oos/web
 COPY tests /opt/oos/tests
 # Our own viewer page, served by websockify alongside noVNC's modules.
 RUN ln -s /opt/oos/web/desktop.html /usr/share/novnc/oos.html
+
+# Sound in the desktop page (issue #100), with the Docker VM's own pieces, unchanged (issue #68,
+# docs/VM.md "Hearing the VM"): PipeWire plays into the null sink "speakers", oos-audio-stream
+# sends that through websockify ("<token>-audio", docker/oos-desktop) to oos-audio.js, which is
+# added to this image's copy of the viewer page (web/desktop.html in the repo stays as it is).
+# The real pulseaudio daemon must never start beside pipewire-pulse: no autospawn.
+COPY vm/docker/oos-speakers.conf /etc/pipewire/pipewire.conf.d/
+COPY vm/docker/oos-audio vm/docker/oos-audio-stream /usr/local/bin/
+COPY vm/docker/oos-audio.js /usr/share/novnc/
+RUN mkdir -p /etc/pulse/client.conf.d \
+ && printf 'autospawn = no\n' > /etc/pulse/client.conf.d/00-oos-no-autospawn.conf \
+ && rm -f /etc/xdg/autostart/pulseaudio.desktop \
+ && sed -i 's|</body>|<script type="module" src="oos-audio.js"></script>\n</body>|' /opt/oos/web/desktop.html \
+ && grep -q 'src="oos-audio.js"' /usr/share/novnc/oos.html
 
 ENV PYTHONPATH=/opt/oos/agent PYTHONUNBUFFERED=1 OOS_WEB_DIR=/opt/oos/web
 EXPOSE 6080 8080
