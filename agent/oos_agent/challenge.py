@@ -12,6 +12,7 @@ For the overlay:
     challenge.on_tap(fn)     fn(index, offset_ms, hit) for every Space press; index is the
                              beat it was matched to, or -1 for a press that matched no beat
     challenge.on_done(fn)    fn(result) once, when it is over (result is the dict below)
+    challenge.on_cancel(fn)  fn() once, on stop-all or panic, even after the result: stop drawing now
 
 Scoring: each press is matched to the nearest beat. A press within tolerance of a beat
 that has not been hit yet is a hit. Anything else is a miss, so mashing Space scores
@@ -47,6 +48,7 @@ class Challenge:
         self.done = False
         self._tap_cbs: List[Callable] = []
         self._done_cbs: List[Callable] = []
+        self._cancel_cbs: List[Callable] = []
 
     # -- for whoever draws it ------------------------------------------------
     def on_tap(self, fn: Callable[[int, float, bool], None]) -> None:
@@ -54,6 +56,17 @@ class Challenge:
 
     def on_done(self, fn: Callable[[dict], None]) -> None:
         self._done_cbs.append(fn)
+
+    def on_cancel(self, fn: Callable[[], None]) -> None:
+        self._cancel_cbs.append(fn)
+
+    def cancel(self) -> None:
+        """Over now, with no result (stop-all, panic). Tells whoever draws it, even if it already
+        finished: its result may still be on screen."""
+        self.done = True
+        cbs, self._cancel_cbs = self._cancel_cbs, []
+        for fn in cbs:
+            self._safe(fn)
 
     @property
     def ends_at(self) -> float:
@@ -145,7 +158,7 @@ class ChallengeRunner:
             self._task.cancel()
             self._task = None
         if self.current:
-            self.current.done = True
+            self.current.cancel()
             self.current = None
 
     async def _finish_later(self, ch: Challenge) -> None:

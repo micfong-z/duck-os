@@ -22,6 +22,7 @@ import time
 
 import aiohttp
 
+from . import beatview  # noqa: F401  (shows and sounds each resync challenge: subscribes to challenge.ON_START)
 from . import effects
 from .challenge import ChallengeRunner
 from .core import Runtime
