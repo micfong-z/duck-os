@@ -256,7 +256,7 @@ html { background:var(--denim-deep); }
     <button class="btn bread">Open panel</button>
   </form>
   <div id="panel" hidden>
-    <div class="stopbar"><button id="stop" type="button">STOP ALL<small id="stopsub" role="status">stops everything now and holds the room</small></button></div>
+    <div class="stopbar"><button id="stop" type="button">STOP ALL<small id="stopsub" role="status">stops everything, ends the round, holds the room</small></button></div>
     <div class="top2">
       <div id="health" class="health"></div>
       <div id="statebar" class="statebar"><div class="s"><b id="sbt"></b><span id="sbs" role="status"></span></div><button id="sbb" class="btn" type="button"></button></div>
@@ -833,7 +833,7 @@ const SENT = window.__sent = [];
 let ws = null, snap = null, got = 0, cidN = 0, connAt = 0, lastMsg = 0, retryT = 0, panelShown = false, afterLogin = false;
 const pending = new Map();          // cid -> { key, t, on, quiet }
 
-const ANS_MS = { ok:1800, no:7000, wait:8000 };
+const ANS_MS = { ok:1800, no:7000, wait:11000 };
 function setAns(key, kind, text, ms) {
   const life = ms || ANS_MS[kind];
   ui.ans.set(key, { kind, text, until:performance.now() + life });
@@ -890,7 +890,7 @@ function onResult(msg) {
 }
 
 // STOP ALL: one plain POST per tap, whatever the socket is doing. Never disabled, debounced or cut short:
-// the server waits up to 3 s for the desktop before it answers. The answer goes in the button's own line.
+// the server waits up to 9 s for the desktop before it answers. The answer goes in the button's own line.
 // If the POST is refused (401: the login cookie has run out, after 4 h or a server restart) or cannot be
 // sent, and the socket is open, the same tap also sends op.stop_all over it (contract/protocol.md): the
 // socket was let in when it connected and the server does not check the cookie again. The line says which
@@ -1000,7 +1000,7 @@ function render(snap, age) {
 
   // STOP ALL's own line says what the last tap got back
   const sa = ans("stop");
-  setHtml($("stopsub"), sa ? (sa.kind === "no" ? ansHtml(sa) : esc(sa.text)) : "stops everything now and holds the room");
+  setHtml($("stopsub"), sa ? (sa.kind === "no" ? ansHtml(sa) : esc(sa.text)) : "stops everything, ends the round, holds the room");
 
   // health, then the room state. Held is loud, with Resume right next to it. A dropped link replaces both
   // the desktop pill and the state: what the last snapshot said is no longer known.
@@ -1024,8 +1024,8 @@ function render(snap, age) {
     else { act = "retry"; btn = `Retry now<small>${ui.nextAt > now ? "next try in " + secs(ui.nextAt - now) + " s" : "trying..."}</small>`; }
   } else {
     title = room.held ? "HELD: everything is stopped" : !room.agent_online ? "Waiting for the desktop" : room.paused ? "Audience paused" : "Live";
-    sub = room.held ? "Nothing can start until you resume." : !room.agent_online ? "The agent in the desktop is not connected. Nothing to do here but wait."
-      : room.paused ? "No new purchases. Running effects finish on their own." : "The audience can buy. STOP ALL holds the room until Resume.";
+    sub = room.held ? "Nothing can start until you resume. " + (rnd.on ? "The round carries on after Resume." : "No round is running: Start round after Resume for more trolls.") : !room.agent_online ? "The agent in the desktop is not connected. Nothing to do here but wait."
+      : room.paused ? "No new purchases. Running effects finish on their own." : "The audience can buy. STOP ALL stops everything, ends the round and holds the room until Resume.";
     // Held: a loud Resume (op.resume). Paused and not held: Open audience (op.pause off), because Resume
     // would not reopen the audience. Otherwise a quiet Resume.
     if (room.paused && !room.held && room.agent_online) { act = "reopen"; btn = "Open audience<small>let phones buy again</small>"; }
