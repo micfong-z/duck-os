@@ -20,18 +20,27 @@ requests, and copies the result to the window. No pixels travel per frame, which
 a software-rendered VM. The layers belong to the overlay's X connection, so if the agent dies the X
 server removes them.
 
+Every clock shows a date under its HH:MM:SS, and the dates are outrageous: decades and centuries
+apart. The date line is drawn with Pillow only when its text changes (rarely: about once a day of
+shown time) and kept on the X server like the face.
+
 The maths: clock i shows true time + e_i(t), and every e_i is a straight line between births, so
-it is continuous. The pair starts at +offset and -offset with opposite rates. Each later clock is
-born showing the true time (e = 0) with a rate faster than any clock so far, and at that instant the
-slowest existing clock's rate changes by minus that rate. The errors and the rates both still sum to
-zero. The new rate's sign is chosen so that no clock ever heads back towards the true time: every
-|e_i| only grows. There is no average readout anywhere: the punchline is spoken.
+it is continuous. The opening pair: one clock stuck at the Unix epoch (Thu 1 Jan 1970 00:00:00 UTC:
+its error falls at 1 s/s, so it stands still), and its mirror the same distance ahead, running at
+double speed (around 2083). Then births alternate: a single clock born showing the true time (e = 0)
+with a rate up to about 60 s/s, at which instant the slowest other clock's rate changes by minus that
+rate; and a mirrored pair born at +offset and -offset with opposite rates (the year 3000 and about
+1053; then days apart; then hours). The errors and the rates both still sum to zero, and no clock
+ever jumps. Every rate has the sign of its clock's error, so no clock ever heads back towards the
+true time: every |e_i| only grows. The stuck clock is never re-timed. There is no average readout
+anywhere: the punchline is spoken.
 
 Every second the clocks' current state goes to DEBUG_JSON, so tests can check the invariant.
 """
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import math
@@ -40,6 +49,7 @@ import random
 import re
 import subprocess
 import time
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 
 from Xlib import X
@@ -71,6 +81,30 @@ ACCENTS = [(255, 176, 0), (46, 230, 166), (51, 204, 255), (255, 92, 138), (182, 
 DIGITS = {0: "abcdef", 1: "bc", 2: "abdeg", 3: "abcdg", 4: "bcfg", 5: "acdfg", 6: "acdefg", 7: "abc",
           8: "abcdefg", 9: "abcdfg"}
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+# Tried in turn if FONT is missing (the VM guest gets its fonts through dependencies), then
+# Pillow's own scalable face, so the dates and numerals never silently vanish.
+FONTS = (FONT, "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+         "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf")
+
+# Calendar arithmetic by hand (datetime covers years 1 to 9999; time.localtime and strftime differ
+# between platforms outside 1900-2038, and strftime follows the locale).
+EPOCH = datetime(1970, 1, 1)
+WALL_MIN = (datetime(1, 1, 1) - EPOCH).total_seconds()
+WALL_MAX = (datetime(9999, 12, 31, 23, 59, 59) - EPOCH).total_seconds()
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def wall(shown: float, utc_off: float = 0.0) -> datetime:
+    """The calendar time a clock shows (epoch seconds) at a UTC offset, clamped to years 1..9999.
+    The offset is today's local one for every clock, so far years never get local mean time."""
+    return EPOCH + timedelta(seconds=min(max(shown + utc_off, WALL_MIN), WALL_MAX))
+
+
+def date_text(dt: datetime) -> str:
+    """The date line, e.g. "Thu 1 Jan 1970"."""
+    return f"{WEEKDAYS[dt.weekday()]} {dt.day} {MONTHS[dt.month - 1]} {dt.year}"
 
 
 # --- the panel clock --------------------------------------------------------------------------
@@ -278,23 +312,42 @@ PANEL = PanelClock()
 
 # --- the maths ---------------------------------------------------------------------------------
 
+def births(max_clocks: int) -> List[int]:
+    """How many clocks each birth after the opening pair brings: one, then a mirrored pair, in
+    turn, while there is room for a pair. 10 clocks: [1, 2, 1, 2, 1, 1]."""
+    out: List[int] = []
+    room = max(2, max_clocks) - 2
+    while room > 0:
+        k = 2 if len(out) % 2 == 1 and room >= 2 else 1
+        out.append(k)
+        room -= k
+    return out
+
+
 class Swarm:
     """The clocks' errors. Clock i shows true time + error(i, now). Pure arithmetic, no display.
 
     Each error is e0 + rate * (now - t0): a straight line, re-anchored (never moved) whenever its
     rate changes. Invariants, at every instant: sum of errors == 0, sum of rates == 0, and every
-    clock's |error| is non-decreasing (each rate has the same sign as its clock's error)."""
-    OFFSET = (150.0, 600.0)     # the pair starts this many seconds either side of the true time
-    PAIR_RATE = (1.4, 2.2)      # seconds per second: one runs 2.4-3.2x, the other backwards at 0.4-1.2x
-    R_FIRST, R_LAST = 3.0, 150.0   # the first and the last clock born after the pair, in s/s
+    clock's |error| is non-decreasing (each rate has the same sign as its clock's error). Clock 0
+    is stuck (rate -1: it shows STUCK_AT for ever) and is never re-timed."""
+    STUCK_AT = 0.25                 # the stuck clock: Thu 1 Jan 1970 00:00:00 UTC, a quarter second
+    #                                 past the epoch so clock jitter never shows 31 Dec 1969
+    PAIR_RATE = (1.5, 3.0)          # a later pair: one runs 2.5-4x, its mirror backwards at 0.5-2x
+    R_FIRST, R_LAST = 4.0, 60.0     # the first and the last single clock's rate, in s/s
+    FAR_YEARS = (2500, 3000, 3000)  # the first later pair: midnight, 1 Jan, and its mirror (~1553, ~1053)
+    MARGIN = 30 * 86400.0           # never closer than this to year 1 or year 9999
 
     def __init__(self, max_clocks: int, rng: Optional[random.Random] = None):
         self.max = max(2, max_clocks)
         self.rng = rng or random.Random()
+        self.plan = births(self.max)
+        self.events = 0                 # births so far, not counting the opening pair
         self.e0: List[float] = []
         self.rate: List[float] = []
         self.t0: List[float] = []
         self.born: List[float] = []
+        self.now0 = self.wall0 = 0.0
 
     def __len__(self) -> int:
         return len(self.e0)
@@ -308,6 +361,10 @@ class Swarm:
     def fastest(self) -> float:
         return max((abs(r) for r in self.rate), default=0.0)
 
+    def next_size(self) -> int:
+        """How many clocks the next birth brings; 0 when the swarm is complete."""
+        return self.plan[self.events] if self.events < len(self.plan) else 0
+
     def _add(self, e: float, r: float, now: float) -> None:
         self.e0.append(e)
         self.rate.append(r)
@@ -319,40 +376,75 @@ class Swarm:
         self.t0[i] = now
         self.rate[i] = rate
 
-    def start(self, now: float) -> None:
-        """The cancelling pair: +offset running fast, -offset running slow, opposite rates."""
-        offset = self.rng.uniform(*self.OFFSET)
-        r0 = self.rng.uniform(*self.PAIR_RATE)
-        sign = self.rng.choice((1.0, -1.0))
-        self._add(sign * offset, sign * r0, now)
-        self._add(-sign * offset, -sign * r0, now)
+    def start(self, now: float, wall: Optional[float] = None) -> None:
+        """The opening pair, at monotonic time now and epoch time wall: clock 0 stuck at the
+        epoch (error falling at 1 s/s), clock 1 as far ahead and running at double speed."""
+        wall = time.time() if wall is None else wall
+        self.now0, self.wall0 = now, wall
+        off = max(3600.0, min(wall - self.STUCK_AT, self._room(wall)))    # 1970 unless now is absurd
+        self._add(-off, -1.0, now)
+        self._add(off, 1.0, now)
+
+    def _room(self, wall: float) -> float:
+        """The most a pair born now may be apart and stay inside years 1..9999 (with a margin)."""
+        return min(wall - WALL_MIN, WALL_MAX - wall) - self.MARGIN
+
+    def _offset(self, tier: int, wall: float) -> float:
+        """How far apart a pair is born (each clock this far from the true time), in seconds."""
+        if tier == 0:                   # centuries: the clock ahead shows midnight, 1 Jan, year 3000
+            year = self.rng.choice(self.FAR_YEARS)
+            off = (datetime(year, 1, 1) - EPOCH).total_seconds() + self.STUCK_AT - wall
+        elif tier == 1:                 # days, and some hours so the time of day differs too
+            off = self.rng.uniform(2, 120) * 86400 + self.rng.uniform(2, 22) * 3600
+        else:                           # hours
+            off = self.rng.uniform(3, 11) * 3600
+        return max(3600.0, min(off, self._room(wall)))
 
     def spawn(self, now: float) -> int:
-        """One more clock, born at the true time. Returns the index of the clock whose rate changed."""
-        k = len(self.e0) - 1                            # 1 for the first clock after the pair
-        steps = max(1, self.max - 3)
-        target = self.R_FIRST * (self.R_LAST / self.R_FIRST) ** (min(k - 1, steps) / steps)
-        mag = max(target * self.rng.uniform(0.9, 1.1), self.fastest() * 1.1 + 0.5)
-        j = min(range(len(self.e0)), key=lambda i: abs(self.rate[i]))     # the slowest clock
+        """The next birth. Returns how many clocks it added (0 once the swarm is complete)."""
+        k = self.next_size()
+        if k == 0:
+            return 0
+        pairs = self.plan[:self.events].count(2)
+        singles = self.plan[:self.events].count(1)
+        self.events += 1
+        if k == 2:                      # a mirrored pair: errors +off and -off, rates opposite
+            off = self._offset(pairs % 3, self.wall0 + (now - self.now0))
+            r = self.rng.uniform(*self.PAIR_RATE)
+            self._add(off, r, now)
+            self._add(-off, -r, now)
+            return 2
+        steps = max(1, self.plan.count(1) - 1)
+        target = self.R_FIRST * (self.R_LAST / self.R_FIRST) ** (min(singles, steps) / steps)
+        mag = target * self.rng.uniform(0.9, 1.1)
+        j = min(range(1, len(self.e0)), key=lambda i: abs(self.rate[i]))     # the slowest, not stuck
         ej = self.error(j, now)
         side = ej if ej else self.rate[j]
         r_new = -mag if side > 0 else mag               # opposite to j's error: j only speeds up
         self._retime(j, self.rate[j] - r_new, now)
         self._add(0.0, r_new, now)
-        return j
+        return 1
 
 
 # --- what a clock looks like -------------------------------------------------------------------
 
+def _rows(d: int) -> Tuple[int, int, int, int]:
+    """Heights: how far the readout overlaps the face, the readout, the gap under it, the date."""
+    return round(d * 0.07), round(d * 0.27), max(2, round(d * 0.02)), round(d * 0.2)
+
+
 def size(d: int) -> Tuple[int, int]:
-    """A clock's window: the face's diameter wide, the face plus the readout tucked under it tall."""
-    return d, d - round(d * 0.07) + round(d * 0.27)
+    """A clock's window: the face's diameter wide; the face, the readout tucked under it and the
+    date line under that, tall."""
+    ov, ph, gap, th = _rows(d)
+    return d, d - ov + ph + gap + th
 
 
 def layout(d: int) -> dict:
     """Where everything goes in a clock of diameter d, in window coordinates. Tests use segments
-    to read the digital readout back off the screen."""
+    to read the digital readout back off the screen; date is the date line's tag (x, y, w, h)."""
     w, h = size(d)
+    _ov, _ph, gap, th = _rows(d)
     ph, ov, pw = round(d * 0.27), round(d * 0.07), round(d * 0.92)
     px, py = (d - pw) // 2, d - ov
     pad = round(ph * 0.2)
@@ -387,7 +479,7 @@ def layout(d: int) -> dict:
         })
         x += dw + g
     return {"d": d, "w": w, "h": h, "r": d / 2, "pill": (px, py, pw, ph),
-            "segments": segments, "colons": colons}
+            "segments": segments, "colons": colons, "date": (0, py + ph + gap, d, th)}
 
 
 def _mix(a, b, share: float):
@@ -397,8 +489,8 @@ def _mix(a, b, share: float):
 def face_image(d: int, accent):
     """The parts of a clock that never move, as a Pillow RGB image: the rim in the clock's own
     colour, the dial, and the readout with every segment unlit. Drawn three times over and scaled
-    down, so the edges are smooth. A missing font only loses the numerals."""
-    from PIL import Image, ImageDraw, ImageFont
+    down, so the edges are smooth. With no font at all (see _font), only the numerals go."""
+    from PIL import Image, ImageDraw
     s = 3
     lay = layout(d)
     w, h = lay["w"], lay["h"]
@@ -416,9 +508,9 @@ def face_image(d: int, accent):
         width = round(d * s * (0.028 if long else 0.01))
         draw.line([(r + r_in * math.sin(a), r - r_in * math.cos(a)),
                    (r + r_out * math.sin(a), r - r_out * math.cos(a))], fill=INK, width=max(1, width))
+    font = _font(round(d * s * 0.13))
     try:
-        font = ImageFont.truetype(FONT, round(d * s * 0.13))
-        for n, a in ((12, 0), (3, 90), (6, 180), (9, 270)):
+        for n, a in ((12, 0), (3, 90), (6, 180), (9, 270)) if font is not None else ():
             rad = math.radians(a)
             cx, cy = r + r * 0.54 * math.sin(rad), r - r * 0.54 * math.cos(rad)
             draw.text((cx, cy), str(n), fill=INK, font=font, anchor="mm")
@@ -433,7 +525,53 @@ def face_image(d: int, accent):
             draw.rectangle([x * s, y * s, (x + sw) * s - 1, (y + sh) * s - 1], fill=ghost)
     for (x, y, sw, sh) in lay["colons"]:
         draw.rectangle([x * s, y * s, (x + sw) * s - 1, (y + sh) * s - 1], fill=accent)
+    tx, ty, tw, th = (v * s for v in lay["date"])
+    draw.rounded_rectangle([tx, ty, tx + tw - 1, ty + th - 1], radius=th // 2, fill=PILL,
+                           outline=accent, width=max(2, round(d * 0.012)) * s)
     return img.resize((w, h), Image.LANCZOS)
+
+
+@functools.lru_cache(maxsize=8)
+def _font(px: int, paths=FONTS):
+    """The first of paths that loads at px pixels, else Pillow's built-in scalable face (Pillow
+    10.1 or later), else None (logged once per size)."""
+    from PIL import ImageFont
+    for path in paths:
+        try:
+            return ImageFont.truetype(path, px)
+        except (OSError, ValueError):
+            pass
+    try:
+        font = ImageFont.load_default(px)
+        if hasattr(font, "getbbox"):
+            log.warning("clock font %s missing: using Pillow's built-in face", FONT)
+            return font
+    except (TypeError, OSError, ValueError, AttributeError):
+        pass
+    log.warning("no clock font: dates and numerals left blank")
+    return None
+
+
+def date_image(tag, text: str):
+    """The date line: text in the dial's cream on the tag (a Pillow crop of the face), as tall as
+    the tag allows and squeezed sideways if it is too long, so the year reads from the back of a
+    hall. With no font at all (see _font), the tag stays empty."""
+    from PIL import Image, ImageDraw
+    w, h = tag.size
+    img = tag.copy()
+    font = _font(max(8, round(h * 0.58)))
+    if font is None:
+        return img
+    left, top, right, bottom = font.getbbox(text)
+    tw, th = max(1, right - left), max(1, bottom - top)
+    ink = Image.new("L", (tw, th), 0)
+    ImageDraw.Draw(ink).text((-left, -top), text, fill=255, font=font)
+    room = w - round(h * 0.6)               # clear of the rounded ends
+    if tw > room:
+        ink = ink.resize((room, th), Image.LANCZOS)
+        tw = room
+    img.paste(FACE, ((w - tw) // 2, (h - th) // 2), ink)
+    return img
 
 
 def plan(rng: random.Random, area: Tuple[int, int, int, int], n: int) -> Tuple[int, List[Tuple[int, int]]]:
@@ -474,7 +612,10 @@ class Clock:
         self.w, self.h = self.lay["w"], self.lay["h"]
         self.last = None
         self.layer: Optional[Layer] = None
-        self.face = self.back = self.lit = None
+        self.face = self.back = self.lit = self.date_pix = None
+        tx, ty, tw, th = self.lay["date"]
+        self.tag = face.crop((tx, ty, tx + tw, ty + th))      # the empty date tag, to draw dates on
+        self.date = None                                        # the date line now on date_pix
         self.wid = 0
         try:
             self._create(face)
@@ -498,6 +639,10 @@ class Clock:
         mask.fill_arc(m, px, py, ph, ph, 0, 360 * 64)
         mask.fill_arc(m, px + pw - ph, py, ph, ph, 0, 360 * 64)
         mask.fill_rectangle(m, px + ph // 2, py, pw - ph, ph)
+        tx, ty, tw, th = self.lay["date"]
+        mask.fill_arc(m, tx, ty, th, th, 0, 360 * 64)
+        mask.fill_arc(m, tx + tw - th, ty, th, th, 0, 360 * 64)
+        mask.fill_rectangle(m, tx + th // 2, ty, tw - th, th)
         m.free()
         # The same two steps overlay.sprite() takes: a click-through window, shaped, then shown.
         # Its background is the back buffer, not the bare face: when something that covered the
@@ -511,13 +656,13 @@ class Clock:
         self.layer = overlay._show(layer)
         self.wid = layer.win.id
 
-    def draw(self, shown: float) -> None:
-        """Show this time (epoch seconds), in local time: hands and HH:MM:SS. Skips the X requests
-        when nothing visible changed since the last frame."""
-        tm = time.localtime(shown)
-        sec = tm.tm_sec + (shown - math.floor(shown))
-        mins = tm.tm_min + sec / 60
-        hours = tm.tm_hour % 12 + mins / 60
+    def draw(self, shown: float, utc_off: float = 0.0) -> None:
+        """Show this time (epoch seconds) at this UTC offset: hands, HH:MM:SS and the date. Skips
+        the X requests when nothing visible changed since the last frame."""
+        tm = wall(shown, utc_off)
+        sec = tm.second + tm.microsecond / 1e6
+        mins = tm.minute + sec / 60
+        hours = tm.hour % 12 + mins / 60
         r, c = self.lay["r"], self.d // 2
 
         def at(turn: float, length: float) -> Tuple[int, int]:
@@ -526,13 +671,21 @@ class Clock:
 
         hour, minute = at(hours / 12, 0.5), at(mins / 60, 0.72)
         tip, tail = at(sec / 60, 0.8), at(sec / 60 + 0.5, 0.18)
-        text = "%02d%02d%02d" % (tm.tm_hour, tm.tm_min, tm.tm_sec)
-        key = (hour, minute, tip, text)
+        text = "%02d%02d%02d" % (tm.hour, tm.minute, tm.second)
+        date = date_text(tm)
+        key = (hour, minute, tip, text, date)
         if key == self.last:
             return
         self.last = key
         p, back = self.pens, self.back
+        if date != self.date:                   # rare: about once a day of shown time
+            old, self.date_pix = self.date_pix, _upload(self.overlay.root, date_image(self.tag, date))
+            self.date = date
+            if old is not None:
+                old.free()
         back.copy_area(p.copy, self.face, 0, 0, self.w, self.h, 0, 0)
+        tx, ty, tw, th = self.lay["date"]
+        back.copy_area(p.copy, self.date_pix, 0, 0, tw, th, tx, ty)
         back.line(p.hour, c, c, *hour)
         back.line(p.minute, c, c, *minute)
         back.line(p.second, *tail, *tip)
@@ -547,13 +700,13 @@ class Clock:
         if self.layer is not None:
             self.layer.destroy()
             self.layer = None
-        for res in (self.lit, self.back, self.face):
+        for res in (self.lit, self.back, self.face, self.date_pix):
             try:
                 if res is not None:
                     res.free()
             except Exception:
                 pass
-        self.lit = self.back = self.face = None
+        self.lit = self.back = self.face = self.date_pix = None
 
 
     def repaint(self) -> None:
@@ -615,8 +768,8 @@ class ClockSwarm(Effect):
     description = "Clocks everywhere, all wrong. On average, exactly right."
     category, tier = "time", 2
     # Every trigger that ships (phone, operator page, escalation, tools/mvp fire) sends no params,
-    # and outside a round an effect gets at most 60 s. A clock every 5 s fills the screen with all
-    # 10 by 40 s, the fastest at minutes per second; every 10 s would reach only 7, at ~35 s/s.
+    # and outside a round an effect gets at most 60 s. A birth every 5 s (one clock, then a pair,
+    # in turn) fills the screen with all 10 by 30 s, the fastest near 60 s/s.
     params = {"interval_s": Param(3, 60, 5, "s"), "max_clocks": Param(2, 16, 10, "")}
     default_duration_ms = 60_000
     max_duration_ms = 60_000
@@ -709,7 +862,7 @@ class ClockSwarm(Effect):
             self.pens = Pens(self.overlay, d)
             self.swarm = Swarm(count, rng)
             now_m = time.monotonic()
-            self.swarm.start(now_m)
+            self.swarm.start(now_m, time.time())
             for i in range(2):
                 self._add_clock(i)
             self.interval = interval
@@ -738,8 +891,9 @@ class ClockSwarm(Effect):
         if self.frames % FPS == 0:              # about once a second, every clock is drawn afresh
             for clock in self.clocks:
                 clock.repaint()
+        off = time.localtime(now).tm_gmtoff
         for i, clock in enumerate(self.clocks):
-            clock.draw(now + self.swarm.error(i, now_m))
+            clock.draw(now + self.swarm.error(i, now_m), off)
         self.overlay.flush()
         if self.overlay.d is None:              # flush() found the X connection gone, layers and all
             raise RuntimeError("the overlay's X connection is gone")
@@ -749,11 +903,12 @@ class ClockSwarm(Effect):
         try:
             while True:
                 now_m, now = time.monotonic(), time.time()
-                n = len(self.clocks)
-                born = n < self.swarm.max and now_m >= self.next_birth and self.faces[n] is not None
+                n, k = len(self.clocks), self.swarm.next_size()
+                born = (k > 0 and now_m >= self.next_birth
+                        and all(self.faces[n + i] is not None for i in range(k)))
                 if born:
-                    self.swarm.spawn(now_m)
-                    self._add_clock(n)
+                    for i in range(self.swarm.spawn(now_m)):
+                        self._add_clock(n + i)
                     self.next_birth += self.interval
                 self._frame(now, now_m)
                 if born or now_m >= next_debug:
@@ -782,11 +937,13 @@ class ClockSwarm(Effect):
     def _write_debug(self, now: float, now_m: float) -> None:
         """What every clock shows at one instant (one `now` for all of them), as exact floats."""
         clocks = []
+        off = time.localtime(now).tm_gmtoff
         for i, c in enumerate(self.clocks):
             e = self.swarm.error(i, now_m)
             clocks.append({"win": c.wid, "x": c.x, "y": c.y, "w": c.w, "h": c.h, "d": c.d,
                            "accent": "#%02x%02x%02x" % c.accent, "shown": now + e, "error": e,
-                           "rate": self.swarm.rate[i], "age": now_m - self.swarm.born[i]})
+                           "rate": self.swarm.rate[i], "age": now_m - self.swarm.born[i],
+                           "date": date_text(wall(now + e, off)), "utc_off": off})
         data = {"t": now, "panel_hidden": self.panel_hidden, "interval_s": self.interval,
                 "max_clocks": self.swarm.max, "fps": FPS, "clocks": clocks}
         try:
