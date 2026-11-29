@@ -1765,7 +1765,7 @@ function render(snap, age) {
   // round and challenge. While everything is held or the desktop is offline, no troll comes: the countdown says paused.
   const news = [], rnd = room.round || {}, ch = room.challenge;
   const rline = !rnd.on ? "" : `<div class="n">${icon("loop")}<span><b>Round on:</b> a new troll every <span class="num">${esc(numOr(rnd.step_s, 30))} s</span>` +
-    (room.held || !room.agent_online ? ", paused for now" : typeof rnd.next_troll_ms === "number" ? `, next in <b class="num">${secs(rnd.next_troll_ms - age)} s</b>` : "") + "</span></div>";
+    (room.held || !room.agent_online ? ", paused for now" : rnd.full === true ? ", waiting for a free slot" : typeof rnd.next_troll_ms === "number" ? `, next in <b class="num">${secs(rnd.next_troll_ms - age)} s</b>` : "") + "</span></div>";
   if (ch) {
     const sc = ch.score != null ? `score <b class="num">${esc(ch.score)}</b>, needed <span class="num">${esc(ch.need)}</span>` : "";
     const tduck = duckFor((snap.menu.find(m => m.name === ch.target) || {}).effect || "", "", 3);

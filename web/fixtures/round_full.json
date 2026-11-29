@@ -1,0 +1,264 @@
+{
+ "name": "round_full",
+ "title": "Round at its cap",
+ "notes": "Eight trolls on, the round's cap: the step is due but adds nothing until one is resynced (room.round.full).",
+ "join_url": "http://172.20.3.118:8080",
+ "snapshot": {
+  "v": 1,
+  "t": "snapshot",
+  "room": {
+   "agent_online": true,
+   "paused": false,
+   "held": false,
+   "max_concurrent": 3,
+   "fix_price": 30,
+   "test_mode": false,
+   "no_expiry": false,
+   "players": 112,
+   "round": {
+    "on": true,
+    "step_s": 30,
+    "next_troll_ms": 0,
+    "full": true
+   },
+   "challenge": null,
+   "cap": 8
+  },
+  "menu": [
+   {
+    "effect": "input.key_lag",
+    "name": "Keyboard lag",
+    "description": "Every keystroke arrives late.",
+    "category": "input",
+    "tier": 2,
+    "price": 40,
+    "duration_ms": 15000,
+    "cooldown_ms": 0,
+    "active": true
+   },
+   {
+    "effect": "input.key_shift",
+    "name": "Off-by-one keys",
+    "description": "Type a, get b. Every letter lands one further along the alphabet.",
+    "category": "input",
+    "tier": 3,
+    "price": 80,
+    "duration_ms": 10000,
+    "cooldown_ms": 0,
+    "active": false
+   },
+   {
+    "effect": "input.mouse_lag",
+    "name": "Mouse lag",
+    "description": "The pointer follows your hand half a second late.",
+    "category": "input",
+    "tier": 2,
+    "price": 40,
+    "duration_ms": 15000,
+    "cooldown_ms": 0,
+    "active": true
+   },
+   {
+    "effect": "input.mouse_mirror",
+    "name": "Mirrored mouse",
+    "description": "Left is right and up is down.",
+    "category": "input",
+    "tier": 3,
+    "price": 80,
+    "duration_ms": 10000,
+    "cooldown_ms": 0,
+    "active": false
+   },
+   {
+    "effect": "input.stale_click",
+    "name": "Stale click",
+    "description": "Clicks land where the pointer was a moment ago.",
+    "category": "input",
+    "tier": 2,
+    "price": 40,
+    "duration_ms": 15000,
+    "cooldown_ms": 0,
+    "active": true
+   },
+   {
+    "effect": "input.drunk_cursor",
+    "name": "Drunk cursor",
+    "description": "The pointer chases your hand on a rubber band: it overshoots and wobbles.",
+    "category": "input",
+    "tier": 3,
+    "price": 80,
+    "duration_ms": 10000,
+    "cooldown_ms": 0,
+    "active": true
+   },
+   {
+    "effect": "input.layout_drift",
+    "name": "Layout drift",
+    "description": "The keyboard turns Dvorak one key at a time.",
+    "category": "input",
+    "tier": 3,
+    "price": 80,
+    "duration_ms": 12000,
+    "cooldown_ms": 0,
+    "active": true
+   },
+   {
+    "effect": "input.backspace_betrayal",
+    "name": "Backspace betrayal",
+    "description": "Backspace types the last letter again instead of deleting it.",
+    "category": "input",
+    "tier": 2,
+    "price": 40,
+    "duration_ms": 15000,
+    "cooldown_ms": 0,
+    "active": false
+   },
+   {
+    "effect": "window.drift",
+    "name": "Drifting window",
+    "description": "The window you are using slides away and bounces off the screen edges.",
+    "category": "display",
+    "tier": 1,
+    "price": 20,
+    "duration_ms": 20000,
+    "cooldown_ms": 0,
+    "active": true
+   },
+   {
+    "effect": "display.freeze",
+    "name": "Frozen screen",
+    "description": "The picture stops, but your typing and clicks still land on the live desktop underneath.",
+    "category": "display",
+    "tier": 2,
+    "price": 40,
+    "duration_ms": 8000,
+    "cooldown_ms": 0,
+    "active": false
+   },
+   {
+    "effect": "display.cursor_lag",
+    "name": "Lagging cursor",
+    "description": "The arrow you see trails behind your hand. Clicks land where the hand really is.",
+    "category": "display",
+    "tier": 2,
+    "price": 40,
+    "duration_ms": 15000,
+    "cooldown_ms": 0,
+    "active": true
+   },
+   {
+    "effect": "display.cursor_mirror",
+    "name": "Wrong-side cursor",
+    "description": "The arrow you see is at the opposite point of the screen, flipped left-right and up-down. Clicks land where the hand really is.",
+    "category": "display",
+    "tier": 3,
+    "price": 80,
+    "duration_ms": 12000,
+    "cooldown_ms": 0,
+    "active": false
+   },
+   {
+    "effect": "app.stutter",
+    "name": "Stuttering app",
+    "description": "The app in front freezes for a moment, again and again.",
+    "category": "system",
+    "tier": 2,
+    "price": 40,
+    "duration_ms": 15000,
+    "cooldown_ms": 0,
+    "active": true
+   },
+   {
+    "effect": "terminal.fake_rm",
+    "name": "rm -rf /",
+    "description": "The terminal deletes everything, says it was joking, then the machine crashes anyway. (Nothing is deleted.)",
+    "category": "terminal",
+    "tier": 3,
+    "price": 80,
+    "duration_ms": 30000,
+    "cooldown_ms": 0,
+    "active": false
+   }
+  ],
+  "active": [
+   {
+    "activation": "a_70",
+    "effect": "input.key_lag",
+    "name": "Keyboard lag",
+    "by": "The OS",
+    "remaining_ms": 351000
+   },
+   {
+    "activation": "a_71",
+    "effect": "window.drift",
+    "name": "Drifting window",
+    "by": "The OS",
+    "remaining_ms": 381000
+   },
+   {
+    "activation": "a_72",
+    "effect": "input.drunk_cursor",
+    "name": "Drunk cursor",
+    "by": "Giddy Quokka",
+    "remaining_ms": 408000
+   },
+   {
+    "activation": "a_73",
+    "effect": "input.mouse_lag",
+    "name": "Mouse lag",
+    "by": "The OS",
+    "remaining_ms": 441000
+   },
+   {
+    "activation": "a_74",
+    "effect": "input.stale_click",
+    "name": "Stale click",
+    "by": "Calm Heron",
+    "remaining_ms": 472000
+   },
+   {
+    "activation": "a_75",
+    "effect": "display.cursor_lag",
+    "name": "Lagging cursor",
+    "by": "The OS",
+    "remaining_ms": 501000
+   },
+   {
+    "activation": "a_76",
+    "effect": "app.stutter",
+    "name": "Stuttering app",
+    "by": "Brave Ibis",
+    "remaining_ms": 528000
+   },
+   {
+    "activation": "a_77",
+    "effect": "input.layout_drift",
+    "name": "Layout drift",
+    "by": "The OS",
+    "remaining_ms": 561000
+   }
+  ],
+  "feed": [
+   {
+    "n": 40,
+    "text": "ROUND STARTED: a new troll every 30 s. Press F9 to fight back"
+   },
+   {
+    "n": 41,
+    "text": "Operator unleashed KEYBOARD LAG (until stopped)"
+   },
+   {
+    "n": 42,
+    "text": "Calm Heron unleashed STALE CLICK (until stopped)"
+   },
+   {
+    "n": 43,
+    "text": "Brave Ibis unleashed STUTTERING APP (until stopped)"
+   }
+  ],
+  "you": {
+   "nick": "Giddy Quokka",
+   "credits": 61
+  }
+ }
+}

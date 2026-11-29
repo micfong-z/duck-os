@@ -148,7 +148,8 @@ html, body { height:100%; overflow:hidden; }
 .round .l { display:flex; align-items:flex-end; justify-content:space-between; }
 .round .what { font-size:46px; font-weight:700; line-height:1; padding-bottom:16px; }
 .round .in { font-size:112px; font-weight:700; line-height:.9; color:var(--bread); } .round .in span { font-size:.42em; margin-left:.06em; }
-.round .in.still { font-size:60px; padding-bottom:14px; }                              /* "paused": held or offline, no troll comes */
+.round .in.still { font-size:60px; padding-bottom:14px; }
+.round.full .what { font-size:34px; padding-bottom:20px; white-space:nowrap; }       /* "Waiting for a free slot" on one line beside "full" */                              /* "paused" (held or offline) or "full" (at the cap): no troll comes */
 .round .thread { margin-top:8px; color:var(--linen); }
 .qr { flex:none; padding:18px 18px 14px; text-align:center; border-radius:24px; }
 .qr img { display:block; width:300px; height:300px; margin:0 auto; background:#fff; }
@@ -571,10 +572,12 @@ function render(snap, age) {
     setHtml(round, `<div class="eyebrow">Round on: a troll every <span class="num">${step} s</span></div><div class="l"><div class="what">Next troll in</div>` +
       `<div class="in num"></div></div><div class="thread"><i></i></div>`, "r" + step);
     const still = room.held || !room.agent_online;                 // held or offline: the server sends no troll, whatever next_troll_ms says
-    setHtml(round.querySelector(".what"), still ? "Next troll" : "Next troll in");
-    const inEl = round.querySelector(".in"); inEl.classList.toggle("still", still);
-    setHtml(inEl, still ? "paused" : `${known ? secs(left) : "?"}<span>s</span>`);
-    round.querySelector(".thread").style.setProperty("--frac", still ? 1 : known ? clamp01(left / (step * 1000)) : 1);
+    const full = !still && rnd.full === true;                      // at the cap: a due step adds nothing until a slot frees
+    setHtml(round.querySelector(".what"), still ? "Next troll" : full ? "Waiting for a free slot" : "Next troll in");
+    round.classList.toggle("full", full);
+    const inEl = round.querySelector(".in"); inEl.classList.toggle("still", still || full);
+    setHtml(inEl, still ? "paused" : full ? "full" : `${known ? secs(left) : "?"}<span>s</span>`);
+    round.querySelector(".thread").style.setProperty("--frac", still || full ? 1 : known ? clamp01(left / (step * 1000)) : 1);
   }
 
   // the feed: newest first; the line being announced joins it afterwards. Only the lines that fit are kept.

@@ -55,6 +55,11 @@
   "notes": "Trolls stay on until resynced; next troll in 12 s; the volunteer can press F9."
  },
  {
+  "name": "round_full",
+  "title": "Round at its cap",
+  "notes": "Eight trolls on, the round's cap: the step is due but adds nothing until one is resynced (room.round.full)."
+ },
+ {
   "name": "challenge_running",
   "title": "Resync challenge running",
   "notes": "8 beats at 100 bpm, needs 6. Beat 0 in 1.2 s. Beat visuals off-guest are decorative (network lag)."
