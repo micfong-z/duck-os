@@ -15,7 +15,8 @@ const SHORT = {
   "input.mouse_mirror":"Left is right", "input.stale_click":"Clicks land late", "input.drunk_cursor":"Pointer wobbles about",
   "input.layout_drift":"Keyboard turns Dvorak", "input.backspace_betrayal":"Backspace retypes", "window.drift":"Window floats off",
   "display.freeze":"Screen freezes", "display.cursor_lag":"Arrow trails behind", "display.cursor_mirror":"Arrow on the wrong side",
-  "app.stutter":"App keeps freezing", "display.color_swap":"Colours go wrong", "terminal.fake_rm":"Deletes everything (not really)"
+  "app.stutter":"App keeps freezing", "display.color_swap":"Colours go wrong", "time.clock_swarm":"Wrong clocks everywhere",
+  "audio.lag":"Sound arrives late", "network.reorder":"Packets arrive shuffled", "terminal.fake_rm":"Deletes everything (not really)"
 };
 const ownKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);    // a lookup that a key like "constructor" cannot fool
 const shortCopy = m => (ownKey(SHORT, m.effect) && SHORT[m.effect]) || String(m.description || "").split(/\s+/).slice(0, 5).join(" ").replace(/[.,;:]+$/, "");

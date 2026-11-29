@@ -105,6 +105,15 @@ svg.dk { display:block; overflow:visible; flex:none; }
 .dk .a-spin { transform-box:fill-box; transform-origin:50% 50%; animation:a-spin 3.4s linear var(--clk) infinite reverse; }
 @keyframes a-spin { to { transform:rotate(360deg); } }
 .dk .a-wheel { transform-box:fill-box; transform-origin:50% 50%; animation:a-spin 7s linear var(--clk) infinite; }   /* the colour wheel turns: every colour swaps round */
+.dk .a-tick { transform-box:fill-box; transform-origin:50% 100%; animation:a-spin 4.6s linear var(--clk) infinite; }   /* each clock keeps its own wrong time */
+.dk .a-tick.f { animation-duration:1.9s; } .dk .a-tick.r { animation-duration:6.8s; animation-direction:reverse; }
+.dk .a-notes { animation:a-notes 2.8s ease-in-out var(--clk) infinite alternate; }    /* the music trails behind */
+@keyframes a-notes { from { transform:translate(3px, 1px); } to { transform:translate(-4px, -3px); } }
+.dk .a-juggle > g { transform-box:fill-box; transform-origin:50% 50%; }
+.dk .a-juggle > g:nth-child(1) { animation:a-juggle 2.2s ease-in-out var(--clk) infinite alternate; }
+.dk .a-juggle > g:nth-child(2) { animation:a-juggle 2.2s ease-in-out calc(var(--clk) - .7s) infinite alternate; }
+.dk .a-juggle > g:nth-child(3) { animation:a-juggle 2.2s ease-in-out calc(var(--clk) - 1.4s) infinite alternate; }
+@keyframes a-juggle { from { transform:translateY(-2.5px) rotate(-8deg); } to { transform:translateY(2.5px) rotate(8deg); } }
 .dk .a-wob { animation:a-wob 2.2s ease-in-out var(--clk) infinite alternate; }
 @keyframes a-wob { 0% { transform:translate(-4px, 3px) rotate(-10deg); } 50% { transform:translate(3px, -3px) rotate(8deg); } 100% { transform:translate(-1px, 5px) rotate(-4deg); } }
 .dk .a-swag { transform-box:fill-box; transform-origin:50% 0%; animation:a-tilt 2.1s ease-in-out var(--clk) infinite alternate; }

@@ -24,6 +24,26 @@ const tile = (x, y, rot, ch, cls) => `<g class="${cls || ""}"><g transform="tran
 const star = (x, y, s, fill) => `<path transform="translate(${x} ${y}) scale(${s || 1})" d="${STAR_D}" fill="${fill || "#ffd23f"}" ${sk(1.2)}/>`;
 const zed = (x, y, s, i) => `<g class="a-zz" style="--i:${i}"><path transform="translate(${x} ${y}) scale(${s})" d="M0 0h7l-7 8h7" fill="none" ${sk(2.4)}/></g>`;
 // A colour wheel of six slices with a cream hub, in absolute units so its fill box is the wheel itself.
+// A small clock face: an hour hand at hourDeg and a minute hand that spins (cls " f" fast, " r" backwards)
+function clockSvg(cx, cy, r, hourDeg, cls) {
+  const hx = (Math.sin(hourDeg * Math.PI / 180) * r * 0.45).toFixed(1), hy = (-Math.cos(hourDeg * Math.PI / 180) * r * 0.45).toFixed(1);
+  return `<g transform="translate(${cx} ${cy})"><circle r="${r}" fill="#fff6e4" ${sk(1.9)}/>` +
+    `<path d="M0 ${-(r - 2.2).toFixed(1)}V${-(r - 3.6).toFixed(1)}M${(r - 2.2).toFixed(1)} 0H${(r - 3.6).toFixed(1)}M0 ${(r - 2.2).toFixed(1)}V${(r - 3.6).toFixed(1)}M${-(r - 2.2).toFixed(1)} 0H${-(r - 3.6).toFixed(1)}" stroke="${OL}" stroke-width="1.3" stroke-linecap="round"/>` +
+    `<path d="M0 0L${hx} ${hy}" stroke="${OL}" stroke-width="2.2" stroke-linecap="round"/>` +
+    `<path class="a-tick${cls}" d="M0 0V${-(r * 0.72).toFixed(1)}" stroke="#d1332b" stroke-width="1.6" stroke-linecap="round"/><circle r="1.5" fill="${OL}"/></g>`;
+}
+// A quaver drawn as paths (no font glyphs): head, stem and flag
+function noteSvg(x, y, o) {
+  return `<g transform="translate(${x} ${y})" opacity="${o}"><ellipse cx="0" cy="8" rx="3.6" ry="2.7" transform="rotate(-20 0 8)" fill="${OL}"/>` +
+    `<path d="M3.2 7V-4C6 -3 8 -1 8.6 2" fill="none" stroke="${OL}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+}
+// A numbered packet (a little parcel with a flap)
+function packetSvg(x, y, n) {
+  // the outer group is the one that moves (a CSS transform would replace the inner translate)
+  return `<g><g transform="translate(${x} ${y})"><rect x="-7.5" y="-6" width="15" height="12" rx="2.2" fill="#fff6e4" ${sk(1.8)}/>` +
+    `<path d="M-7.5 -3H7.5" stroke="${OL}" stroke-width="1.2" opacity=".5"/>` +
+    `<text y="4.6" text-anchor="middle" font-weight="700" font-size="9" fill="#d1332b">${n}</text></g></g>`;
+}
 function wheelSvg(cx, cy, r) {
   const cols = ["#ff5a47", "#ffd23f", "#5fd38a", "#5fc8f0", "#6a7cf5", "#e25cbf"];
   const pt = deg => (cx + r * Math.cos(deg * Math.PI / 180)).toFixed(2) + " " + (cy + r * Math.sin(deg * Math.PI / 180)).toFixed(2);
@@ -203,6 +223,34 @@ const DK = {
       `<g class="a-wheel">${wheelSvg(104, 30, 14)}</g>` +
       `<path d="M86.1 23.5A19 19 0 0 1 97.5 12.1M94.8 16.3L97.5 12.1L92.7 10.6M121.9 36.5A19 19 0 0 1 110.5 47.9M113.2 43.7L110.5 47.9L115.3 49.4" fill="none" ${sk(1.9)}/>` },
 
+  // Goldeneye (glossy green head, white cheek spot, golden eye) among clocks that all tell a different time,
+  // each ticking at its own speed: clocks everywhere, all wrong
+  clock_swarm: { body:"#fffdf6", wing:"#f1ece2", head:"#1f4d3e", bill:"#2b2a3a", feet:"#ffb02e", iris:"#ffd23f", tint:"#dff1ff", gaze:[1.2, -1.2], fit:"translate(-2 8) scale(.9)",
+    bm:`<path d="${BACK_D}" fill="#2b2a3a"/><path d="M30 80C42 74 56 72 66 74" fill="none" stroke="#2b2a3a" stroke-width="2.4" stroke-linecap="round"/>`,
+    hm:`<ellipse cx="56" cy="30" rx="10" ry="5" fill="#4fae8c" opacity=".55" transform="rotate(-25 56 30)"/><ellipse cx="59" cy="56" rx="4.6" ry="4" fill="#fffdf6"/>`,
+    front:`${clockSvg(101, 19, 11, 30, "")}${clockSvg(16, 25, 9, -60, " r")}${clockSvg(108, 76, 8.5, 110, " f")}${clockSvg(32, 6, 6, 200, " f")}` },
+
+  // Harlequin duck (slate blue, chestnut flanks, white crescents) in headphones: the music arrives after it,
+  // trailing behind in notes, and its own quack shows up late
+  audio_lag: { body:"#5b6f98", wing:"#4a5c82", head:"#43547a", bill:"#5d6472", feet:"#9aa3b4", cheek:"#ff9db0", tint:"#ffe0f0", gaze:[-1.4, 0.4], fit:"translate(6 6) scale(.9)",
+    bm:`<path d="M26 92C40 100 60 102 80 96L78 104C60 110 40 108 24 100Z" fill="#b5532c"/><path d="M60 70C64 80 64 90 60 98" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>`,
+    hm:`<path d="M58 50C61 54 62 58 61 62" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><path d="M52 24C58 22 64 22 70 24" fill="none" stroke="#c46a3c" stroke-width="2.6" stroke-linecap="round"/>`,
+    hat:`<path d="M40 44C38 22 52 11 68 11S98 22 96 44" fill="none" ${sk(7)}/><path d="M40 44C38 22 52 11 68 11S98 22 96 44" fill="none" stroke="#3a3d4a" stroke-width="4.2" stroke-linecap="round"/>` +
+      `<rect x="33" y="38" width="12" height="20" rx="5" fill="#ff6b5e" ${sk()}/><rect x="91" y="38" width="12" height="20" rx="5" fill="#ff6b5e" ${sk()}/>` +
+      `<path d="M36 42V54M100 42V54" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".7"/>`,
+    behind:`<g class="a-notes">${noteSvg(14, 30, 1)}${noteSvg(2, 52, 0.85)}${noteSvg(24, 12, 0.7)}</g>`,
+    front:`<g class="a-late"><g transform="translate(104 24)"><path d="M-14 -10H14Q18 -10 18 -6V5Q18 9 14 9H-2L-8 15L-7 9H-14Q-18 9 -18 5V-6Q-18 -10 -14 -10Z" fill="#fff6e4" ${sk(1.8)}/>` +
+      `<g fill="${OL}"><circle cx="-7" cy="0" r="2"/><circle cx="0" cy="0" r="2"/><circle cx="7" cy="0" r="2"/></g></g></g>` },
+
+  // Redhead (rusty head, grey back, black chest, blue bill with a black tip) juggling numbered packets that
+  // come down in the wrong order: 3, 1, 2
+  reorder: { body:"#c9ccd4", wing:"#aeb2bc", head:"#b5532c", bill:"#8fb3d9", feet:"#9aa3b4", iris:"#ffd23f", tint:"#e2f5d0", gaze:[1.3, -1.1], fit:"translate(-2 8) scale(.9)",
+    bm:`<path d="${CHEST_D}" fill="#2b2a3a"/><path d="M20 70C30 66 40 66 50 70M22 82C32 78 42 78 52 82" fill="none" stroke="#9ea3ae" stroke-width="1.8" stroke-linecap="round"/>`,
+    hm:`<ellipse cx="56" cy="30" rx="10" ry="5" fill="#e07a4c" opacity=".6" transform="rotate(-25 56 30)"/>`,
+    billm:`<path d="M80.500 53C83.500 54 84.600 56 84.500 57.500C84 59.200 82.400 60.400 80.500 61.200Z" fill="#241d3f"/>`,
+    front:`<path d="M86 32C92 12 112 10 116 30" fill="none" ${sk(1.8)} stroke-dasharray="3 4" opacity=".55"/>` +
+      `<g class="a-juggle">${packetSvg(88, 22, "3")}${packetSvg(103, 10, "1")}${packetSvg(110, 33, "2")}</g>` },
+
   // Any effect the page has no duck for yet
   generic: { body:"#fff0c4", wing:"#f6dfa0", bill:"#ffab2e", feet:"#ff9a2e", tint:"#e6e2d6",
     front:`<g transform="translate(101 17) rotate(10)"><circle r="13.500" fill="#fff6e4" ${sk()}/><text y="6.500" text-anchor="middle" font-weight="700" font-size="19" fill="${OL}">?</text></g>` },
@@ -239,7 +287,7 @@ const SPECIES_OF = {
   "input.stale_click":"stale_click", "input.drunk_cursor":"drunk_cursor", "input.layout_drift":"layout_drift",
   "input.backspace_betrayal":"backspace_betrayal", "window.drift":"window_drift", "display.freeze":"freeze",
   "display.cursor_lag":"cursor_lag", "display.cursor_mirror":"cursor_mirror", "app.stutter":"stutter",
-  "display.color_swap":"colour_swap"
+  "display.color_swap":"colour_swap", "time.clock_swarm":"clock_swarm", "audio.lag":"audio_lag", "network.reorder":"reorder"
 };
 
 // One duck, as the inner SVG of a 120 x 120 box. o.mood "sleep" closes the eyes and drops the props.
