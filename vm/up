@@ -39,7 +39,9 @@ case "${1:-}" in
   --fresh) rm -f "$DISK" "$SEED" "$IMG/provisioned" "$SUM" ;;
   --stop)
     # The window ignores its close button (and so the volunteer's Alt+F4): shut the guest down from inside.
-    if ssh_guest sudo systemctl poweroff </dev/null 2>/dev/null; then
+    # (poweroff's own exit status can be lost as the guest's sshd stops, so reachability decides.)
+    if ssh_guest true </dev/null 2>/dev/null; then
+      ssh_guest sudo systemctl poweroff </dev/null 2>/dev/null || true
       echo "vm: the guest is shutting down; its window closes when it is off"
     else
       echo "vm: the guest didn't answer over SSH. Switch it off from its window: Machine > Quit (Ctrl+Alt+Q)"
