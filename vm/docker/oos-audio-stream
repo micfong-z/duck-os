@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""The VM container's sound, for the browser page.
+
+The container has no sound card. PipeWire's default output is a null sink, "speakers"
+(/etc/pipewire/pipewire.conf.d/oos-speakers.conf), and this captures its monitor as raw PCM and
+sends it to every connected client. websockify carries it to the page (token "<token>-audio"),
+where oos-audio.js plays it with the Web Audio API.
+
+Each client first gets a 12-byte header, then raw interleaved PCM until it disconnects:
+    b"OOSA"  u32 sample rate  u16 channels  u16 bits per sample (16: signed little-endian)
+All little-endian. Chunks are always whole frames, but websockify may split them anyway.
+
+The capture never waits for a client: one whose unsent data here passes --max-buffer-ms misses
+chunks until it catches up. That keeps a stuck client from blocking the others, but it does not
+bound how stale its audio gets (the kernel and websockify still buffer a second or two), so the
+page skips stale audio itself.
+
+Run it as the desktop user, with XDG_RUNTIME_DIR set, so it reaches the session's PipeWire.
+oos-audio does (vm/docker/oos-audio; issue #68).
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import socket
+import struct
+
+log = logging.getLogger("oos.audio-stream")
+HEADER = struct.Struct("<4sIHH")
+
+
+class Fanout:
+    def __init__(self, args: argparse.Namespace):
+        self.args = args
+        self.frame = 2 * args.channels
+        self.max_buffer = args.rate * self.frame * args.max_buffer_ms // 1000
+        self.clients: dict[asyncio.StreamWriter, int] = {}     # writer -> bytes it missed
+
+    def capture_cmd(self) -> list[str]:
+        a = self.args
+        if a.backend == "pw-record":                 # measured slower: 4096-byte writes
+            return ["pw-record", "--raw", "--format", "s16", "--rate", str(a.rate),
+                    "--channels", str(a.channels), "--latency", f"{a.latency_ms}ms", "--target", a.sink,
+                    "-P", "{ stream.capture.sink = true node.dont-move = true node.dont-reconnect = true"
+                    " node.name = oos-audio-stream }", "-"]
+        # Pinned to this sink's monitor (node.dont-move, node.dont-reconnect). Otherwise WirePlumber
+        # moves the capture to the monitor of a sink that appears later: the audio-lag troll's
+        # smart filter (audio.py), or a delay sink made the default. The browser would then hear
+        # every sound before the troll delays it, and the troll would do nothing.
+        return ["parec", "--raw", "--format=s16le", f"--rate={a.rate}", f"--channels={a.channels}",
+                f"--latency-msec={a.latency_ms}", f"--device={a.sink}.monitor",
+                "--client-name=oos-audio-stream", "--stream-name=browser",
+                "--property=node.dont-move=true", "--property=node.dont-reconnect=true"]
+
+    def broadcast(self, data: bytes) -> None:
+        for w in list(self.clients):
+            if w.transport.is_closing():
+                self.clients.pop(w, None)
+            elif w.transport.get_write_buffer_size() > self.max_buffer:
+                self.clients[w] += len(data)         # too far behind: this one misses the chunk
+            else:
+                w.write(data)
+
+    async def capture(self) -> None:
+        while True:
+            cmd = self.capture_cmd()
+            log.info("capturing: %s", " ".join(cmd))
+            proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE)
+            rest = b""
+            while chunk := await proc.stdout.read(65536):
+                data = rest + chunk
+                cut = len(data) - len(data) % self.frame
+                rest = data[cut:]
+                if cut:
+                    self.broadcast(data[:cut])
+            log.warning("capture ended (%s): restarting in 1 s", await proc.wait())
+            await asyncio.sleep(1)
+
+    async def client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        sock = writer.get_extra_info("socket")
+        if sock is not None:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            # A small kernel buffer, so a stuck client backs up into our own check (and misses
+            # chunks) instead of into seconds of kernel buffer it would replay later.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, self.args.sndbuf)
+        writer.write(HEADER.pack(b"OOSA", self.args.rate, self.args.channels, 16))
+        self.clients[writer] = 0
+        log.info("client connected (%d)", len(self.clients))
+        try:
+            while await reader.read(4096):          # clients send nothing; EOF means gone
+                pass
+        except ConnectionError:
+            pass
+        finally:
+            missed = self.clients.pop(writer, 0)
+            writer.close()
+            log.info("client gone (%d left); it missed %d ms", len(self.clients),
+                     missed * 1000 // (self.args.rate * self.frame))
+
+    async def serve(self) -> None:
+        server = await asyncio.start_server(self.client, self.args.host, self.args.port)
+        log.info("serving %s Hz x%d s16le on %s:%d", self.args.rate, self.args.channels,
+                 self.args.host, self.args.port)
+        async with server:
+            await asyncio.gather(server.serve_forever(), self.capture())
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="oos-audio-stream")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=5903)
+    p.add_argument("--sink", default="speakers", help="the sink whose monitor is captured")
+    p.add_argument("--rate", type=int, default=48000)
+    p.add_argument("--channels", type=int, default=2)
+    p.add_argument("--latency-ms", type=int, default=10, help="capture latency asked of PipeWire")
+    p.add_argument("--max-buffer-ms", type=int, default=250, help="drop for a client this far behind")
+    p.add_argument("--sndbuf", type=int, default=16384, help="kernel send buffer per client, bytes")
+    p.add_argument("--backend", choices=["parec", "pw-record"], default="parec")
+    args = p.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    asyncio.run(Fanout(args).serve())
+
+
+if __name__ == "__main__":
+    main()
