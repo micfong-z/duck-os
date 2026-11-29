@@ -9,7 +9,7 @@ Every frame carries `"v": 1` and a type `"t"`. Frames that expect an answer carr
 | `t` | Fields | Meaning |
 |---|---|---|
 | `hello` | `agent {name, version}`, `min_epoch`, `manifest {effects[]}`, `state` | First frame after connecting |
-| `state` | `seq`, `min_epoch`, `held`, `active[] {activation, effect, params, remaining_ms}` | Sent on every change and every 3 s as the heartbeat. The agent's state always wins |
+| `state` | `seq`, `min_epoch`, `held`, `active[] {activation, effect, params, remaining_ms, paused}` | Sent on every change and every 3 s as the heartbeat. The agent's state always wins. `paused` is true while a solo effect (`terminal.fake_rm`) has the screen to itself: the effect is stopped but still active, its time limit still running, and it starts again when the solo show is over. While a solo show plays, every `enable` is refused with `busy` |
 | `ack` | `re` (the command `id`), `ok`, then `activation`, `applied`, `remaining_ms` or `code`, `msg` | Answer to every command |
 | `event` | `kind: "ended"`, `activation`, `effect`, `reason` | `reason` is `ttl`, `disabled`, `stop_all`, `deadman`, `panic` or `shutdown` |
 | `event` | `kind: "resync_request"` | The volunteer pressed F9 in the desktop. The server decides whether a challenge starts |
@@ -24,7 +24,9 @@ A manifest entry:
   "default_duration_ms": 15000, "max_duration_ms": 30000, "cooldown_ms": 20000 }
 ```
 
-`ack` error codes: `unknown_effect`, `held`, `stale_epoch`, `exclusive_conflict`, `plugin_error`, `unknown_type`, `challenge_running`.
+An entry may also carry `unlock_after` (optional, default 0): phones only get that effect once this many trolls have run in the room (see Phones). `terminal.fake_rm` has 5.
+
+`ack` error codes: `unknown_effect`, `busy` (a solo effect, `terminal.fake_rm`, is playing: nothing new starts until it is over), `held`, `stale_epoch`, `exclusive_conflict`, `plugin_error`, `unknown_type`, `challenge_running`.
 
 ## Server to agent
 
@@ -53,11 +55,15 @@ The agent repeats the stored `ack` for a command `id` it has already seen and do
 
 A phone sends an effect id and nothing else. Parameters and durations come from the manifest. `result` codes: `ok`, `insufficient_credits`, `cooldown`, `busy`, `already_active`, `exclusive_conflict`, `paused`, `held`, `agent_offline`, `agent_timeout`, `rate_limited`, `nothing_to_fix`, `not_available`.
 
+Locked trolls: a `snapshot`'s `room.trolls` counts the trolls that have started this round, from anyone (phones, the operator, rounds, penalties). Phones and the board get only the effects whose `unlock_after` is at most `room.trolls`; a phone that buys a locked one gets `not_available`. The operator's menu lists everything, and the operator, rounds and penalties can fire a locked troll. `op.reset_round` sets the count back to 0. Each `menu[]` entry carries its `unlock_after`.
+
+Each `active[]` entry in a `snapshot` carries `paused`: true while a solo effect (`terminal.fake_rm`) has the screen to itself and that troll is stopped until it is over (from the agent's `state`). Its countdown keeps running.
+
 Times in a `snapshot` are relative (`remaining_ms`, `cooldown_ms`), measured when it was built. Clients count down locally from the moment they receive it.
 
 ## Operator (`POST /api/op/login`, then `GET /ws?role=operator`; or a bearer token)
 
-`op.stop_all`, `op.resume`, `op.pause {on}`, `op.fire {effect, params?, ttl_ms?}`, `op.disable {activation}`, `op.reset_round` (wallets, cooldowns and the challenge cooldown), `op.config {max_concurrent?, round_step_s?}`, `op.round {on}`, `op.challenge` (the same as the volunteer pressing F9), and the temporary `op.test_mode {on}` (free purchases and re-syncs; effects stay on if the agent allows it). A `snapshot`'s `room` carries `test_mode` and `no_expiry`. `POST /api/op/stop_all` does the same as `op.stop_all` over plain HTTP.
+`op.stop_all`, `op.resume`, `op.pause {on}`, `op.fire {effect, params?, ttl_ms?}`, `op.disable {activation}`, `op.reset_round` (wallets, cooldowns, the challenge cooldown and the troll count that unlocks locked trolls), `op.config {max_concurrent?, round_step_s?}`, `op.round {on}`, `op.challenge` (the same as the volunteer pressing F9), and the temporary `op.test_mode {on}` (free purchases and re-syncs; effects stay on if the agent allows it). A `snapshot`'s `room` carries `test_mode` and `no_expiry`. `POST /api/op/stop_all` does the same as `op.stop_all` over plain HTTP.
 
 ## Rounds and the resync challenge
 
