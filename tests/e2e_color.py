@@ -87,7 +87,10 @@ def wait_for(predicate, timeout):
 
 async def swap(op, rfb, turns, order, before):
     await op.call(t="op.reset_round")                   # no cooldown between the two runs
-    fired = await op.call(t="op.fire", effect="display.color_swap", params={"turns": turns}, ttl_ms=20000)
+    # strength 0: the plain channel swap, so every pixel can be checked exactly (the default
+    # strength's neon and rainbow wash are checked in strong() below).
+    fired = await op.call(t="op.fire", effect="display.color_swap", params={"turns": turns, "strength": 0},
+                          ttl_ms=20000)
     check(f"fire the colour swap, {turns} turn(s)", fired == "ok", fired)
     share = 0.0
     end = time.monotonic() + 6
@@ -106,6 +109,27 @@ async def swap(op, rfb, turns, order, before):
     check(f"{turns} turn(s), stopped: picom gone, xfwm4's compositor back",
           wait_for(lambda: not picom_pids() and xfwm_compositing() == "true" and cm_owner() != 0, 5),
           f"{picom_pids()} {xfwm_compositing()} owner={cm_owner()}")
+
+
+async def strong(op, before):
+    """The default strength: every bar pixel changes, nothing goes black, and stop is exact."""
+    await op.call(t="op.reset_round")
+    fired = await op.call(t="op.fire", effect="display.color_swap", ttl_ms=20000)
+    check("default strength: fire", fired == "ok", fired)
+    moved = 0.0
+    end = time.monotonic() + 6
+    while time.monotonic() < end and moved < 0.97:
+        now = pixels(*ICONS)
+        moved = sum(1 for b, n in zip(before, now) if max(abs(x - y) for x, y in zip(b, n)) > 20
+                    and max(n) > 20) / max(1, len(before))
+        time.sleep(0.2)
+    check("default strength: every bar pixel recoloured, none black", moved >= 0.97, f"{moved:.1%}")
+    check("default strength: harsher than a plain swap", rotated(before, pixels(*ICONS), "gbr") < 0.5)
+    await op.clear()
+    check("default strength, stopped: every pixel exactly as before",
+          wait_for(lambda: pixels(*ICONS) == before, 5))
+    check("default strength, stopped: picom gone, xfwm4's compositor back",
+          wait_for(lambda: not picom_pids() and xfwm_compositing() == "true" and cm_owner() != 0, 5))
 
 
 async def run():
@@ -129,6 +153,7 @@ async def run():
         check("baseline: the bars are colourful", colourful(before) > 0.9 * len(before), f"{colourful(before)} pixels")
         await swap(op, rfb, 1, "gbr", before)
         await swap(op, rfb, 2, "brg", before)
+        await strong(op, before)
 
         # The agent dies mid-effect: picom must go with it, and the next agent repairs xfwm4.
         await op.call(t="op.reset_round")
