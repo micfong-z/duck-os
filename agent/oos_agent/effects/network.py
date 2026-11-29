@@ -34,7 +34,11 @@ stop() is an exact undo: the table goes first (steering off), then the prio root
 interface back to its kernel default (noqueue on a veth, fq_codel or mq on a NIC). Deleting the
 qdisc drops the packets still waiting in netem (up to delay + jitter of the desktop user's
 outgoing traffic), so a connection can hang for about a second more until TCP resends them.
-Waiting for the queue to drain instead would slow every stop path, panic included. If the agent
+Waiting for the queue to drain instead would slow every stop path, panic included. Swapping the
+root qdisc (every start and stop) can also, rarely, lose one packet of any flow leaving at that
+instant, root's included; TCP resends it after its 200 ms minimum timeout. Measured: about one
+~210 ms stall per 200-400 start/stop cycles, for the desktop user's exempt connection and for
+root's alike, with the exempt set filled every time. The dead-man allows 10 s. If the agent
 dies, even by SIGKILL, the kernel deletes the table by itself: it is created with "flags owner"
 over the agent's own netlink socket, so the lag stops at once. The qdisc left behind is harmless
 (its priomap sends nothing to netem), and the next agent removes it when it starts (repair()), as

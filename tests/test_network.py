@@ -346,6 +346,9 @@ async def live():
     subprocess.run([network._tool("tc"), "qdisc", "del", "dev", dev, "root"], check=True)
 
     beat = netcheck.finish(hb)
+    # A rare FAIL at about 210 ms (max_rtt_ms just over 200) is one packet lost while the root qdisc
+    # was swapped, resent after TCP's 200 ms minimum timeout. Root's traffic sees the same, about once
+    # per 200-400 start/stop cycles (network.py's docstring). A longer gap would be the shaping itself.
     check("the exempt connection never waited > 200 ms (start, run, stop)", beat.get("requests", 0) > 100
           and beat["errors"] == 0 and beat["max_gap_ms"] < 200, str(beat))
 
