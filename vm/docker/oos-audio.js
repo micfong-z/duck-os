@@ -176,8 +176,11 @@ async function start() {
       const ch = new MessageChannel();
       node.port.postMessage({ port: ch.port1 }, [ch.port1]);
       worker.postMessage({ url, port: ch.port2 }, [ch.port2]);
+      // The worklet answers only while the context renders: give up after a second, so stats()
+      // still says what state the context is in.
       stats = () => new Promise((resolve) => {
-        node.port.onmessage = (e) => resolve(e.data);
+        const late = setTimeout(() => resolve({ worklet: "no answer" }), 1000);
+        node.port.onmessage = (e) => { clearTimeout(late); resolve(e.data); };
         node.port.postMessage({ type: "stats" });
       });
       path = "worklet";
