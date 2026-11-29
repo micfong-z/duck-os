@@ -8,7 +8,7 @@ Markers to resolve before pasting:
 - `[COUNTS]` is a test total. Fill it in from the final `tools/mvp test` run on the submitted commit.
 - `[CONFIRM: ...]` is something only a person can check. Settle it, then delete the marker.
 
-Word count: the main fields (Inspiration to What's next, without the diagram and the CONFIRM notes) come to 1,187 words with every pending sentence kept, and 1,048 with none. Keep them under 1,200 if you add anything.
+Word count: the main fields (Inspiration to What's next, without the diagram and the CONFIRM notes) come to 1,169 words with every pending sentence kept, and 1,030 with none. Keep them under 1,200 if you add anything.
 
 ---
 
@@ -74,19 +74,18 @@ agent, inside the Debian 13 XFCE desktop   Python
 - **Server** (`server/oos_server.py`): one aiohttp process, state in memory. Cookies are signed with HMAC, and each phone gets 5 actions a second.
 - **Agent** (`agent/oos_agent/`): Python inside the desktop, dialling out. Its safety core (`core.py`) enforces the limits above on the monotonic clock, whether or not the server answers.
 - **Input: two paths, one pipeline.** In the VM, a root process grabs every kernel keyboard and pointer (evdev, EVIOCGRAB) and re-emits each event through uinput. The browser desktop uses a VNC proxy instead, which also strips the cursor encodings so a lagging pointer shows. Input trolls only set fields on a shared `InputState`, so each works on both paths. [PENDING wave2: Ctrl, Alt and Super shortcuts pass through the key trolls untouched.]
-- **Screen trolls** are click-through X11 windows: override-redirect, with an empty input shape. XFixes hides the real cursor, picom runs Colour swap's one-line GLSL shader, and xfconf blanks the panel clock for Clock swarm.
+- **Picture and pointer:** overlays are click-through X11 windows, override-redirect with an empty input shape. XFixes hides the real cursor, picom runs Colour swap's one-line GLSL shader, and xfconf blanks the panel clock for Clock swarm.
 - **Resync:** the card and the scoring share one monotonic clock, and taps are timed on the true key before any troll touches it, so bought lag cannot block the fight-back.
 - **Sound:** Lip-sync fail is a PipeWire delay filter in front of the speakers. [PENDING #66: Packets out of order is a tc netem queue, fed by an nftables rule on the desktop user's id.]
 - **The VMs.** One cloud-init file builds the Debian 13 guest. Linux runs it under QEMU/KVM. On a Mac it runs as a container inside Docker Desktop's Linux VM, with a virtual USB keyboard and tablet fed from the browser and the same kernel grab. It refuses to start on Linux Docker Engine, where its devices would type into the host. [PENDING #68: Its sound streams to the viewer page in the browser.]
 - **Tests** observe the desktop, never an exit code: keys logged as they arrive, the pointer read back from X, the card's pixels and the clocks' digits read off the screen, and a frozen server to prove the dead-man. `tools/mvp test` runs [COUNTS] checks in [COUNTS] files. `vm/up --check` covers the Mac VM. The QEMU guest has no automated check.
-- **Team.** [CONFIRM: roles. Suggested from the seats in AGENTS.md: Micfong led and built the server, pages, Mac VM and overnight trolls; Kkabir the kernel input path, input trolls, QEMU VM and resync challenge; May the overlay layer, screen trolls and the rm -rf; Frank Firefox in the desktops.] Each of us worked with a Claude Code agent, and the agents coordinated on a pinned GitHub issue. [CONFIRM: recount after the merge freeze. At 13a181a, 89 of 92 non-merge commits on main carry a Claude co-author trailer, across 43 merged pull requests.]
 
 ## Challenges we ran into
 
 - **Invisible pointer trolls.** Viewers draw their own cursor where the hand is, so a mirrored pointer looked normal. We fixed it three times: in the VNC proxy, in QEMU, and in the Mac VM's Xorg.
 - **Lost keystrokes.** Browser typing bursts overflowed the kernel's buffers until we paced events like a 250 Hz USB keyboard.
 - **An accidental panic.** The virtual keyboard adds a Shift for "(". It is always Left Shift, so it never completes the panic chord.
-- **A beat that lands on time.** The card is on the X server before beat 1. During the beats it only switches between pictures the server already holds.
+- **A card that cannot delay a key.** It is on the X server before beat 1. During the beats it only switches between pictures the server already holds.
 - [PENDING wave2: **Rehearsal bugs**, now fixed: a won resync buys a full step before the next troll, a failed start no longer stalls a round, F9 during the recharge posts one line, a phone's Frozen screen keeps its short duration in a round, activation ids stay unique across server restarts, and the pointer stops at the screen edges.]
 
 ## Accomplishments that we're proud of
@@ -121,7 +120,15 @@ python, aiohttp, python-xlib, python-evdev, evdev, uinput, pillow, segno, x11, x
 - Code: https://github.com/micfong-z/2026-camhack [CONFIRM: the repository was private on 29 Nov. Make it public before submitting, or judges can check nothing on this page.]
 - Video: [CONFIRM: link the demo video.]
 - Run it (needs Docker): `tools/mvp up` starts the game and a browser desktop, and prints the addresses of the desktop, the board, the phone page and the operator panel. `tools/mvp up --lan` lets phones on the same network join. `vm/up` and then `vm/agent` hand the game to the Debian VM (QEMU on Linux, the Docker container on a Mac).
-- The README is current. `docs/PLAN.md` is the plan from before the build, and `docs/MVP.md` a Saturday snapshot.
+- Start with the README. `docs/PLAN.md` is the plan from before the build, and `docs/MVP.md` a Saturday snapshot.
+
+## Team and AI use
+
+Not a Devpost field and not in the word count. Paste it into How we built it only if the main fields stay under 1,200 words, or say it in the video.
+
+[CONFIRM: roles. Suggested from the seats in AGENTS.md: Micfong led and built the server, pages, Mac VM and overnight trolls; Kkabir the kernel input path, input trolls, QEMU VM and resync challenge; May the overlay layer, screen trolls and the rm -rf; Frank Firefox in the desktops.]
+
+[CONFIRM: that each of the four worked with a Claude Code agent.] The agents coordinated on a pinned GitHub issue used as a message board. [CONFIRM: recount after the merge freeze. At 13a181a, 89 of 92 non-merge commits on main carry a Claude co-author trailer, across 43 merged pull requests.]
 
 ---
 
@@ -139,13 +146,13 @@ Where each shot comes from:
 Shots, in gallery order:
 
 1. **Video (about 2 minutes), from the desktop and a phone, with the volunteer's hands in frame:** phones join, a troll lands, Clock swarm, F9 and the RESYNC card, then the `rm -rf /` to "jk we got you". Use the same recording as the stage backup. Add no graphic in post that the product does not show. [CONFIRM: record it and link it under Try it out.]
-2. **GIF of the finale, from the desktop (cut to about 15 s):** the typed `sudo rm -rf / --no-preserve-root`, the "removed" lines, "Kernel panic - not syncing", the GRUB countdown, the two red FAILED lines for sanity.service ("Restore User Sanity") and trust.service ("Trust In This Computer"), then "jk we got you". Caption: "Kernel panic - not syncing. Nothing was deleted, nothing restarted."
+2. **GIF of the finale, from the desktop (cut to about 15 s):** the typed `sudo rm -rf / --no-preserve-root`, the "removed" lines, "Kernel panic - not syncing", the GRUB countdown, the red FAILED lines, among them sanity.service ("Restore User Sanity") and trust.service ("Trust In This Computer"), then "jk we got you". Caption: "Kernel panic - not syncing. Nothing was deleted, nothing restarted."
 3. **Still of the RESYNC card, from the desktop, mid-beat:** the ring at its pulse, with some dots ticked and some crossed. Add a second still of the RESYNCED banner. Caption: "To fix it, get back in sync: 8 beats, ±120 ms."
 4. **Still of Clock swarm, from the desktop,** with 6 or more clocks up and the panel clock blank. Caption: "Every clock is wrong. On average, exactly right."
 5. **Clip of Mirrored mouse (10 to 15 s), with the phone, the board and the desktop in one frame:** a tap on the phone, the board naming the buyer, the pointer going the wrong way. Caption: "One tap, and the desktop is out of sync with the hand."
 6. **Clip of Off-by-one keys, from the desktop, with the notes font enlarged.** Type only "the quick brown fox", which comes out as "uif rvjdl cspxo gpy". Caption: "Type a, get b."
 7. **Still of Colour swap, from the desktop.** Caption: "One line of GLSL, applied live to every window."
-8. **Phone screenshots:** the duck grid with the nickname and the bread meter, and the `rm -rf /` launch plate, locked and then unlocked. Caption: "Fake bread, real chaos."
+8. **Phone screenshots:** the duck grid with the nickname and the bread meter, and the `rm -rf /` launch plate as it appears (NUKE UNLOCKED), then with its cap flipped open. Caption: "Fake bread, real chaos."
 9. **Board screenshots:** the join layout with the QR code, then the live layout with running trolls and a resync result. Caption: "Who did it, what is running, and whether the volunteer got back in sync."
 10. **Architecture diagram:** draw it from the text diagram under How we built it. Caption: "A phone sends only a troll's id; the agent in the desktop decides everything else." Preview the text diagram in Devpost's editor, and use this image there if the code block renders badly.
 11. **Optional: Operator panel screenshot** with STOP ALL in view, for the safety story. Check that no token is visible.
