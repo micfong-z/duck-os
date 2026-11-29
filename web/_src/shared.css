@@ -13,8 +13,8 @@
   --coral:#ff6b5e; --coral-soft:#ffc9c0; --mint:#86e3c7; --mint-deep:#157a61; --sky:#b7dbff; --lilac:#d2c5ff; --butter:#ffe690; --rose:#ffb3c7;
   /* STOP ALL only */
   --red:#c8281e; --red-deep:#8a1812;
-  /* the launch console */
-  --olive:#59633a; --olive-deep:#3b4324; --olive-hi:#76824f; --steel:#9aa4a9; --steel-deep:#30363b; --hazard:#f7c61d; --soot:#17170f; --stencil:#f6efcf;
+  /* rm -rf /: hazard yellow on soot (the launch plate and the doomsday block bring their own colours, nuke-card.js) */
+  --hazard:#f7c61d; --soot:#17170f;
   --font:"Fredoka", system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "DejaVu Sans", sans-serif;
   --mono:ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
   --clk:0s;                                   /* fixture &t=<ms> seeks every loop by this much */
@@ -45,7 +45,7 @@ svg.ic, svg.bread, svg.nki { display:inline-block; flex:none; }
 
 /* ================= ducks ================= */
 svg.dk { display:block; overflow:visible; flex:none; }
-.dk text, .con text { font-family:var(--font); }
+.dk text { font-family:var(--font); }
 .dk .dk-all { transform-box:fill-box; transform-origin:50% 100%; animation:dk-bob var(--bp, 3.2s) ease-in-out calc(var(--ph, 0s) + var(--lag, 0s) + var(--clk)) infinite; }
 .dk .dk-head { transform-box:fill-box; transform-origin:50% 92%; animation:dk-nod var(--bp, 3.2s) ease-in-out calc(var(--ph, 0s) + var(--lag, 0s) + var(--clk) - .4s) infinite; }
 .dk .dk-eye { transform-box:fill-box; transform-origin:50% 60%; animation:dk-blink var(--kp, 4.3s) linear calc(var(--kd, 0s) + var(--clk)) infinite; }
@@ -121,44 +121,6 @@ svg.dk { display:block; overflow:visible; flex:none; }
 .dk .a-flap.far { animation-delay:calc(var(--clk) - .12s); }
 @keyframes a-flap { from { transform:rotate(-16deg); } to { transform:rotate(30deg); } }
 .dk .a-scarf { transform-box:fill-box; transform-origin:100% 50%; animation:a-tilt 1.1s ease-in-out var(--clk) infinite alternate; }
-
-/* ================= the launch console ================= */
-/* State classes sit on any ancestor and are independent: .locked / .unlocked (the padlock), .open (the cap
-   is flipped up), .on (the button is pressed in). Every end state is a plain class style; only transitions
-   move between them, so a frozen still and reduced motion show the same states without the swing. */
-svg.con { display:block; overflow:visible; }
-/* the cap is two drawings: the closed square and the open lid in perspective. Flipping folds the closed
-   one up into its hinge, then stands the lid up from the same hinge. */
-.con .con-cap { transform-box:fill-box; transform-origin:50% 0%; transition:transform .2s cubic-bezier(.3, 1.4, .5, 1) .13s, opacity 0s linear .13s; }
-.con .con-lid { transform-box:fill-box; transform-origin:50% 100%; transform:scaleY(.04); opacity:0; transition:transform .13s ease-in, opacity 0s linear .13s; }
-.open .con-cap { transform:scaleY(.04); opacity:0; transition:transform .13s ease-in, opacity 0s linear .13s; }
-.open .con-lid { transform:none; opacity:1; transition:transform .26s cubic-bezier(.3, 1.6, .5, 1) .13s, opacity 0s linear .13s; }
-/* the padlock: shut by default. Unlocked, it swings a little on the staple and the body drops off the
-   free leg of the shackle and hangs askew, so the two silhouettes differ even at phone size */
-.con .con-lock { transform-origin:188px 121px; transition:transform .28s cubic-bezier(.3, 1.9, .5, 1); }
-.con .con-pad { transform-origin:180.5px 130.5px; transition:transform .28s cubic-bezier(.3, 1.9, .5, 1); }
-.unlocked .con-lock { transform:rotate(-9deg); }
-.unlocked .con-pad { transform:translateY(3.5px) rotate(25deg); }
-.rattle .con-lock { animation:con-rattle .5s ease-in-out; }                          /* a tap on a locked cap: the padlock shakes on its staple, nothing flashes */
-@keyframes con-rattle { 0%, 100% { transform:rotate(0deg); } 18% { transform:rotate(-11deg); } 40% { transform:rotate(9deg); } 62% { transform:rotate(-6deg); } 82% { transform:rotate(3deg); } }
-.con .con-key { transform-box:fill-box; transform-origin:50% 86.7%; transition:transform .3s ease-out, opacity .2s; }
-.open .con-key, .on .con-key { transform:rotate(90deg); }
-.locked:not(.on) .con-key { opacity:0; }                                             /* locked and not running: key out, beacon still, needles parked. The button is never dimmed */
-.con .con-btn { transition:transform .12s ease-out; }
-.on .con-btn { transform:translateY(4.5px); }
-.con .con-sunk { opacity:0; transition:opacity .12s; }
-.on .con-sunk { opacity:1; }
-.con .con-sweep { animation:con-sweep 3.2s linear var(--clk) infinite; }           /* a turning reflector: a slow sweep, never a blink */
-.locked:not(.on) .con-sweep { animation-play-state:paused; opacity:.25; }
-@keyframes con-sweep { from { transform:translateX(-22px); } to { transform:translateX(22px); } }   /* in from outside the dome, out the other side: no jump back */
-.con .con-needle { transform-box:fill-box; transform-origin:50% 100%; animation:con-needle 3.1s ease-in-out var(--clk) infinite alternate; }
-.con .con-needle.n2 { animation-duration:2.3s; animation-delay:calc(var(--clk) - .9s); }
-.on .con-needle { animation-name:con-needle-hot; animation-duration:.9s; }
-.on .con-needle.n2 { animation-duration:1.3s; }
-.locked:not(.on) .con-needle { animation:none; transform:rotate(-52deg); }
-@keyframes con-needle { from { transform:rotate(-38deg); } to { transform:rotate(8deg); } }
-@keyframes con-needle-hot { from { transform:rotate(44deg); } to { transform:rotate(58deg); } }
-.con .con-gen .dk-all { animation-duration:3.6s; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation:none !important; transition:none !important; }

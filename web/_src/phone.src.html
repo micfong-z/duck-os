@@ -30,7 +30,7 @@ html { background:var(--denim-deep); }
 .status.blocked { background:var(--linen-shade); color:var(--ink); box-shadow:none; }
 .jump { position:relative; flex:none; width:38px; height:38px; padding:0; border:0; border-radius:11px; background:none; }
 .jump::before { content:""; position:absolute; inset:-3px; }                          /* a 44 px target round the 38 px chip (50 px round the 32 px one in landscape) */
-.jump .nki { width:38px; height:38px; display:block; }                             /* the trefoil chip is never dimmed, whatever the console can do */
+.jump .nki { width:38px; height:38px; display:block; }                             /* the trefoil chip is never dimmed, whatever the plate can do */
 .status .n { display:none; }
 @container app (max-width: 429px) { .status .w { display:none; } .status .n { display:inline; } }      /* narrow: "0 of 3 on", never a bare "0 of 3" */
 /* The longest nickname ("Patient Wombat") is never cut: under 390 px the avatar goes, under 370 px the slot dots go too. The words stay. */
@@ -74,7 +74,7 @@ main { flex:1; padding:10px 10px 18px; }
 
 .card { display:flex; flex-direction:column; min-width:0; padding:6px 6px 7px; transform-origin:50% 100%; transition:transform .3s cubic-bezier(.3, 1.8, .5, 1); }
 .card.press { transform:scale(1.03, .94); transition-duration:.07s; }                /* squash under the finger */
-@media (prefers-reduced-motion: reduce) { .card.press, .nuke.press { transform:none; } }
+@media (prefers-reduced-motion: reduce) { .card.press { transform:none; } }
 .card.on { box-shadow:0 0 0 3px var(--mint), 0 3px 0 3px var(--mint-deep), 0 9px 18px rgba(8,12,40,.38); }
 .art { position:relative; height:76px; padding-left:16px; border-radius:11px; background:var(--tint, #e6e2d6); display:flex; align-items:flex-end; justify-content:center; }
 .art .dk { width:74px; height:74px; }
@@ -112,50 +112,35 @@ main { flex:1; padding:10px 10px 18px; }
 .tip .bread, .tip .ic { width:26px; height:26px; color:var(--bread); }
 .tip b { color:var(--bread); font-weight:600; }
 
-/* ---- the launch console: one full-width card. A padlocked cap over the button; two taps once it is unlocked ---- */
-.nuke { grid-column:1 / -1; position:relative; overflow:hidden; padding:0 8px 8px; border:2px solid var(--olive-deep); border-radius:16px; color:var(--stencil);
-  background:radial-gradient(circle at 9px 24px, #c9d0d4 0 2.4px, #2b3118 2.5px 3.6px, transparent 3.7px), radial-gradient(circle at calc(100% - 9px) 24px, #c9d0d4 0 2.4px, #2b3118 2.5px 3.6px, transparent 3.7px), linear-gradient(#5e693d, var(--olive));
-  box-shadow:0 3px 0 #23280f, 0 9px 18px rgba(8,12,40,.38); transform-origin:50% 100%; transition:transform .3s cubic-bezier(.3, 1.8, .5, 1); }
-.nuke.press { transform:scale(1.015, .97); transition-duration:.07s; }
-.nk-hz { height:11px; margin:0 -8px 9px; background:repeating-linear-gradient(-45deg, var(--hazard) 0 9px, var(--soot) 9px 18px); border-bottom:2px solid var(--soot); }
-.nk-main { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 60%); gap:8px; align-items:center; padding:0 4px 0 8px; }
-.nk-txt h3 { font:700 22px/1.1 var(--mono); white-space:nowrap; }
-.nk-txt p { margin-top:3px; font-size:13.5px; font-stretch:92%; line-height:1.2; }
-.nk-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 7px; margin-top:6px; font-size:13px; font-weight:600; }
-.nk-meta .dur { white-space:nowrap; padding:0 6px; border-radius:8px; background:var(--stencil); color:var(--soot); line-height:1.4; }
-.nk-txt .plate { display:block; width:108px; max-width:100%; margin-top:5px; }
-@container app (max-width: 369px) { .nk-main { grid-template-columns:minmax(0, 1fr) minmax(0, 55%); padding:0 2px 0 6px; } .nk-txt h3 { font-size:20px; } }
-.nk-con { position:relative; cursor:pointer; -webkit-tap-highlight-color:transparent; }
-.nuke.locked .nk-con { cursor:default; }
-/* the hint sits in the strip above the cap, only while the padlock hangs open and the cap is still down */
-.nk-hint { position:absolute; left:75.2%; top:13.3%; transform:translate(-50%, -50%); padding:1px 7px 2px; border:1.5px solid var(--soot); border-radius:9px; background:var(--hazard); color:var(--soot);
-  font-size:12px; font-weight:700; font-stretch:82%; line-height:1.2; white-space:nowrap; pointer-events:none; visibility:hidden; }
-.nuke.unlocked:not(.open):not(.on) .nk-hint { visibility:visible; animation:hint-bob 1.8s ease-in-out var(--clk) infinite; }
-@keyframes hint-bob { 0%, 100% { transform:translate(-50%, -50%); } 50% { transform:translate(-50%, calc(-50% - 2.5px)); } }
-@container app (max-width: 369px) { .nk-hint { left:76.5%; padding:0 5px 1px; font-size:11px; font-stretch:78%; } }
-.nuke .buy { margin-top:8px; }
-.nuke .buy.go { background:var(--hazard); box-shadow:0 3px 0 #8a6a00; color:var(--soot); }
-.nuke .buy.armed { background:#d3261c; box-shadow:0 3px 0 #6d0f0a; color:#fff; position:relative; overflow:hidden; }
-.nuke .buy.armed::after { content:""; position:absolute; left:0; bottom:0; height:5px; width:100%; background:rgba(255,255,255,.75); transform-origin:0 50%; animation:fuse 4s linear forwards; }
-.nuke.hold .buy.armed::after { animation:none; }                                     /* &nuke=open holds the cap up for a still: no fuse */
-@keyframes fuse { to { transform:scaleX(0); } }
-.nuke .buy.poor, .nuke .buy.room, .nuke .buy.cool, .nuke .buy.full { border-color:#8a8f6a; }
-/* a tap on a locked cap rattles the padlock (.rattle .con-lock in the shared console styles); the card itself stays put */
-/* NUKE UNLOCKED: the console was missing from the menu and has just appeared (not on first load). For about
-   2 s the card slides up into place and a hazard stamp lands on it, holds, and fades. One movement each, no
+/* ---- rm -rf /: the launch plate, one full-width cell. The plate is NukeCard's (nuke-card.js, its own CSS is
+   injected at start-up) and is one button: the first tap flips the clear cap up, the second presses the launch
+   button. This only places it. It is .79 as tall as it is wide, so wide layouts cap its width. ---- */
+.nuke { grid-column:1 / -1; position:relative; padding:1px 0 4px; --nk-clk:var(--clk); }      /* &t= seeks the plate's loops too */
+.nuke .nkc { max-width:440px; margin:0 auto; }
+/* A phone on its side: the plate is also narrowed until the whole of it, padlock included, fits between the pinned
+   header and the dock and clear of their stitched seams (9 px each). The page measures the two (--top-h, --dock-h; the
+   header grows with the room banner). svh: the height with the browser's bars showing, so scrolling never resizes it. */
+@media (max-height: 480px) {
+  .nuke .nkc { max-width:340px; }
+  @supports (height:100svh) { .nuke .nkc { max-width:min(340px, max(200px, calc((100svh - var(--top-h, 38px) - var(--dock-h, 57px) - 24px) * 358 / 284))); } }
+}
+.nuke .sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; border:0; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }   /* for screen readers only */
+.nuke.hold .nk-fuse { animation:none; }                                      /* &nuke=open holds the cap up for a still: the fuse stays full */
+/* NUKE UNLOCKED: the plate was missing from the menu and has just appeared (not on first load). For about
+   2 s it slides up into place and a hazard stamp lands on it, holds, and fades. One movement each, no
    flash. Reduced motion: no slide, the stamp simply shows for the 2 s (its visibility is the class, not the animation). */
-.nuke.fresh { animation:nk-in .7s cubic-bezier(.2, .9, .3, 1.12); }
-@keyframes nk-in { from { transform:translateY(36px) scale(.97); opacity:0; } to { transform:none; opacity:1; } }
-.nk-stamp { position:absolute; left:50%; top:50%; z-index:3; padding:5px 14px 6px; border:3px solid var(--soot); border-radius:10px; background:var(--hazard); color:var(--soot);
+.nuke.fresh { animation:nuke-in .7s cubic-bezier(.2, .9, .3, 1.12); }
+@keyframes nuke-in { from { transform:translateY(36px) scale(.97); opacity:0; } to { transform:none; opacity:1; } }
+.nuke-stamp { position:absolute; left:50%; top:50%; z-index:3; padding:5px 14px 6px; border:3px solid var(--soot); border-radius:10px; background:var(--hazard); color:var(--soot);
   font:700 21px/1.1 var(--mono); letter-spacing:.05em; white-space:nowrap; box-shadow:0 3px 0 rgba(0,0,0,.35), 0 8px 18px rgba(0,0,0,.35);
   transform:translate(-50%, -50%) rotate(-6deg); pointer-events:none; visibility:hidden; }
-.nuke.fresh .nk-stamp { visibility:visible; animation:nk-stamp 2.1s ease-out forwards; }
-@keyframes nk-stamp { 0% { transform:translate(-50%, -50%) rotate(-6deg) scale(1.7); opacity:0; } 14% { transform:translate(-50%, -50%) rotate(-6deg) scale(.95); opacity:1; }
+.nuke.fresh .nuke-stamp { visibility:visible; animation:nuke-stamp 2.1s ease-out forwards; }
+@keyframes nuke-stamp { 0% { transform:translate(-50%, -50%) rotate(-6deg) scale(1.7); opacity:0; } 14% { transform:translate(-50%, -50%) rotate(-6deg) scale(.95); opacity:1; }
   22%, 80% { transform:translate(-50%, -50%) rotate(-6deg) scale(1); opacity:1; } 100% { transform:translate(-50%, -50%) rotate(-6deg) scale(1); opacity:0; } }
-.nuke.hold.fresh, .nuke.hold .nk-stamp { animation:none; }                             /* &nuke=unlock holds the stamp for a still */
+.nuke.hold.fresh, .nuke.hold .nuke-stamp { animation:none; }                     /* &nuke=unlock holds the stamp for a still */
 .jump.fresh .nki { animation:jump-pop .7s cubic-bezier(.3, 1.6, .5, 1); }             /* the header chip pops in with it */
 @keyframes jump-pop { 0% { transform:scale(.2) rotate(-30deg); } 60% { transform:scale(1.15) rotate(8deg); } 100% { transform:none; } }
-@container app (max-width: 369px) { .nk-stamp { font-size:18px; padding:4px 10px 5px; } }
+@container app (max-width: 369px) { .nuke-stamp { font-size:18px; padding:4px 10px 5px; } }
 
 .feedh { margin-top:16px; font-size:13.5px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--peri); }
 .feed li { display:flex; gap:8px; align-items:baseline; padding:6px 0; border-bottom:2px dashed rgba(188,198,240,.25); font-size:14.5px; line-height:1.3; color:var(--linen); }
@@ -237,10 +222,12 @@ main { flex:1; padding:10px 10px 18px; }
 <script>
 /*@shared.js*/
 /*@ducks.js*/
+/*@nuke-card.js*/
 
 // ================= phone: data =================
 const $ = id => document.getElementById(id);
 $("defs").innerHTML = DUCK_DEFS;
+document.head.appendChild(Object.assign(document.createElement("style"), { textContent:NukeCard.css }));     // the launch plate's own styles, once
 $("av").innerHTML = duckSvg("duckling", "", 2);
 $("loaf").innerHTML = "<i class=\"slice\"><u></u></i>".repeat(10);
 
@@ -283,19 +270,19 @@ const REFUSAL = { poor:"insufficient_credits", cool:"cooldown", full:"busy", on:
 const ROOM_CODE = { held:"held", paused:"paused", offline:"agent_offline" };
 const RESULT_WAIT_MS = 6000;      // a buy with no answer after this long no longer holds the card (the server waits up to 3 s for the desktop)
 const UNLOCK_MS = 2100;           // how long the NUKE UNLOCKED entrance lasts
-const NUKE_ARM_MS = 600;          // the cap's first tap opens it; a tap sooner than this after it (a reflex double tap) never launches
+const NUKE_ARM_MS = 600;          // the plate's first tap opens the cap; a tap sooner than this after it (a reflex double tap) never launches
 const FIX_GUARD_MS = 1200;        // after a Re-sync is sent, more taps are ignored this long, even once it is answered: a double tap pays once
 
 // link: "connecting" (no snapshot yet), "reconnecting" (had one, lost the socket), "roomfull" (the join was refused) or "ok".
 // gotAt: when the current snapshot arrived (performance.now()); its times count down from then.
 let state = { snap:null, age:0, link:"connecting", gotAt:0 };
-// Interaction state lives here, not in class names, because render() repaints every tick.
+// Interaction state lives here, not in class names, because render() repaints every tick. The launch plate keeps
+// its own cap and button (nuke-card.js); the page only screens its taps (nukeTap) and sends its buy (launchNuke).
 //   pending: cid -> { kind:"buy"|"fix", effect, price, at }, one per message the server has not answered yet
-//   nukeWait: until when the console waits, cap up and button in, for the answer to its buy
-//   hadNuke: whether the last non-empty menu had the console (null before the first one); fresh: NUKE UNLOCKED until then
-//   openedAt: when the cap was last flipped up; fixAt: when the last Re-sync was sent
-const ui = { openUntil:0, openedAt:-Infinity, pushedAt:-Infinity, firedAt:-Infinity, rattle:0, away:new Map(), pending:new Map(), bought:new Map(),
-  nukeWait:0, hadNuke:null, freshUntil:0, joined:null, credits:null, cols:2, fixAt:-Infinity };
+//   hadNuke: whether the last non-empty menu had the plate (null before the first one); freshUntil: NUKE UNLOCKED until then
+//   openedAt: when the plate's cap was last flipped up; openUntil: Infinity holds it up (&nuke=open); fixAt: when the last Re-sync was sent
+const ui = { openUntil:0, openedAt:-Infinity, away:new Map(), pending:new Map(), bought:new Map(),
+  hadNuke:null, freshUntil:0, joined:null, credits:null, cols:2, fixAt:-Infinity };
 
 // The one place a message leaves the page. Fixture mode sends nothing: it records the message in
 // window.__sent so the interactions can be checked. Live: one frame { v:1, t, cid, ... } on the socket,
@@ -342,7 +329,7 @@ function normalise(s) {
   return { room, menu, active, feed, you };
 }
 
-// One button state per effect: the structure spec's table, in priority order. Ducks and the console share it.
+// One button state per effect: the structure spec's table, in priority order. Ducks and the launch plate share it.
 function buyState(m, ctx) {
   const run = ctx.snap.active.find(a => a.effect === m.effect);
   if (run) return { cls:"on", main:"ON", sub:run.paused ? "paused" : isEndless(run) ? "until stopped" : secs(run.remaining_ms - ctx.age) + " s left", run };
@@ -358,7 +345,6 @@ function buyState(m, ctx) {
 }
 const btnInner = st => `<b class="num">${st.loaf ? breadIcon() : ""}${esc(st.main)}</b>${st.sub ? `<small class="num">${esc(st.sub)}</small>` : ""}`;
 const btnLabel = (m, st) => m.name + ": " + (st.cls === "on" ? "on" + (st.sub ? ", " + st.sub : "")
-  : st.cls === "armed" ? (st.cost ? st.cost + ", " : "") + (st.tap ? "the cap is open, tap again to launch" : "launching, waiting for the answer")
   : st.loaf ? st.main + " bread" + (st.sub ? ", " + st.sub : "") : st.main + (st.sub ? ", " + st.sub : ""));
 const pips = tier => { const t = Math.max(1, Math.min(3, tier | 0)); return `<span class="pips t${t}" role="img" aria-label="intensity ${t} of 3"><i></i><i></i><i></i></span>`; };
 // Credits rise 1 a second between snapshots, capped at 100, counted from the snapshot's you.credits. A server
@@ -459,7 +445,7 @@ function render(snap, age) {
   const ck = ch ? ch.id + "/" + ch.state + "/" + ch.score + "/" + ch.penalty : "";   // the challenge line is rebuilt only when it changes
   if ($("nchal").dataset.k !== ck) { $("nchal").innerHTML = news.join(""); $("nchal").dataset.k = ck; }
 
-  // the menu: groups by price, cheapest first; the console closes its price group
+  // the menu: groups by price, cheapest first; the launch plate closes its price group
   const menu = $("menu"), want = [], groups = new Map();
   snap.menu.forEach((m, i) => { if (!groups.has(m.price)) groups.set(m.price, []); groups.get(m.price).push({ m, i }); });
   let tip = 0;
@@ -487,13 +473,15 @@ function render(snap, age) {
     }
     const hole = ducks.length % ui.cols;                      // an odd card out leaves a hole: a quiet tip takes one cell of it, never more
     if (hole) { const t = document.createElement("div"); t.className = "tip"; t.innerHTML = TIPS[tip % TIPS.length](ctx); t.dataset.k = "t" + tip + t.innerHTML; tip++; want.push(t); }
-    if (nuke) want.push(nukeCard(nuke.m, ctx, now));
+    if (nuke) want.push(nukeCard(nuke.m, now));
   }
   const key = want.map(e => e.dataset.effect ? e.dataset.effect + "#" + e.dataset.sig : e.dataset.k).join("|") + "|" + ui.cols;
   if (menu.dataset.k !== key) { menu.replaceChildren(...want); menu.dataset.k = key; }
-  // the trefoil chip in the header only while the console is on the menu (it may be left out until enough trolls have run)
+  // the trefoil chip in the header only while the plate is on the menu (it is left out until enough trolls have run)
   const hasNuke = snap.menu.some(m => m.effect === NUKE), jump = $("jump");
   jump.hidden = !hasNuke; jump.classList.toggle("fresh", hasNuke && ui.freshUntil > now);
+  if (!hasNuke) dropNuke();                                   // locked again (a new round): the plate goes, and comes back with NUKE UNLOCKED
+  else if (nukeEl && !nukeEl.dataset.fit && nukeEl.isConnected) { nukeEl.dataset.fit = "1"; nukeCtl.update(true); }   // its lettering is measured once it is on the page
 
   // re-sync: pinned, pays fix_price to end the oldest effect
   const fix = $("fix"), poor = !ctx.free && ctx.credits < room.fix_price, fixing = fixPending(now), off = !!b || !ctx.n || poor || fixing;
@@ -512,43 +500,61 @@ function render(snap, age) {
   }
 }
 
-// The launch console card. Same buyState as every duck: the padlock, the cap and the key only repeat it.
-//   cannot be bought (too dear, cooling, full, held, paused, offline, running)  ->  .locked    padlock shut, cap down
-//   can be bought (or free in rehearsal)                                        ->  .unlocked  padlock hanging open, "flip to open"
-//   first tap                                                                   ->  .open      the cap stands up for about 4 s
-//   second tap                                                                  ->  .on        the button goes in; then the cap shuts and locks
-const FIRE_OPEN_MS = 750, FIRE_SHOW_MS = 1700;      // after the server's ok: the cap stays up this long over the pressed button; the mock "running" look lasts this long
-let nukeEl = null;
-//   NUKE UNLOCKED                                                             ->  .fresh     for about 2 s after it first appears (not on first load)
-function nukeCard(m, ctx, now) {
-  if (!nukeEl || nukeEl.dataset.sig !== cardSig(m)) {
-    nukeEl = document.createElement("article"); nukeEl.dataset.effect = m.effect; nukeEl.dataset.sig = cardSig(m);
-    nukeEl.innerHTML = `<div class="nk-hz"></div><div class="nk-main"><div class="nk-txt"><h3>${esc(m.name)}</h3><p>${esc(shortCopy(m))}</p>` +
-      `<div class="nk-meta"><span class="dur num">${Math.round(m.duration_ms / 1000)} s</span>${pips(m.tier)}<span>${esc(TIER_WORD[m.tier] || "")}</span></div>` +
-      plateSvg("ПЕРИМЕТР") + plateSvg("ОПАСНО", "hazard") + `</div><div class="nk-con">${consoleSvg("")}<span class="nk-hint" aria-hidden="true">flip to open</span></div></div><button class="buy" type="button"></button>` +
-      `<span class="nk-stamp" aria-hidden="true">NUKE UNLOCKED</span>`;
+// The rm -rf / launch plate: NukeCard (nuke-card.js) draws it and keeps its cap and button. The whole plate is one
+// role=button whose aria-label carries the price and the state. What it shows comes from the same buyState as every
+// duck (nukeState); the padlock, the cap, the gauge and the status window only repeat it:
+//   cannot be bought (too dear, cooling, full, held, paused, offline, wait)  ->  padlock shut, cap down; a tap rattles it
+//   can be bought (or free in rehearsal)                                     ->  padlock hanging open, "flip to open"
+//   first tap                                                                ->  the cap flips up for about 4 s: LAUNCH
+//   second tap                                                               ->  the button goes in (LAUNCHED) and launchNuke sends the buy
+//   running                                                                  ->  ON and the seconds, lid and padlock open
+//   NUKE UNLOCKED                                                            ->  .fresh for about 2 s after it first appears (not on first load)
+// The page screens every tap before the plate sees it (nukeTap), so the plate never shows a launch that is not sent.
+let nukeEl = null, nukeCtl = null;
+const nukeMenu = () => state.snap ? state.snap.menu.find(m => m.effect === NUKE) : null;
+const ROOM_KIND = { held:"held", paused:"paused", offline:"offline" };       // the link states (connecting and so on) read "wait"
+function nukeState() {
+  const m = nukeMenu();
+  if (!m) return { kind:"busy" };                                            // only until the plate is dropped
+  const ctx = context(), st = buyState(m, ctx);
+  const s = { priceBread:m.price / 10, durationS:Math.round(m.duration_ms / 1000), tier:m.tier, name:m.name, short:shortCopy(m), bread:ctx.credits / 10 };
+  if (st.cls === "on") return Object.assign(s, { kind:"running", remainingS:isEndless(st.run) ? null : Math.max(0, st.run.remaining_ms - ctx.age) / 1000 });
+  if (st.cls === "room") return Object.assign(s, { kind:ROOM_KIND[ctx.block] || "busy" });
+  if (st.cls === "cool") return Object.assign(s, { kind:"cooldown", cooldownS:(m.cooldown_ms - ctx.age) / 1000 });
+  if (st.cls === "full") return Object.assign(s, { kind:"full", full:{ n:ctx.n, max:ctx.max } });
+  if (st.cls === "poor") return Object.assign(s, { kind:"locked-bread", readyInS:m.price <= 100 ? m.price - ctx.credits : null });
+  // A buy on its way (or just answered ok, before the snapshot says ON) reads "wait". The plate holds its button in
+  // for 2.6 s by itself; an answer slower than that must not leave a "flip to open" plate whose taps go nowhere.
+  if (st.tap && (inFlight(m.effect) || justBought(m.effect))) return Object.assign(s, { kind:"busy" });
+  return Object.assign(s, { kind:!st.tap ? "busy" : ui.openUntil === Infinity ? "open" : ctx.free ? "free" : "unlocked" });   // "open": &nuke=open holds the cap up
+}
+function nukeCard(m, now) {
+  if (nukeEl && nukeEl.dataset.sig !== cardSig(m)) dropNuke();              // a new manifest (name, duration): built again
+  if (!nukeEl) {
+    nukeEl = document.createElement("article"); nukeEl.className = "nuke"; nukeEl.dataset.effect = m.effect; nukeEl.dataset.sig = cardSig(m);
+    // The plate's drawing is hidden from screen readers and its label says only the price and the state, so what a
+    // duck card shows as text (name as a heading, what it does, how long, how intense) is here for them, unseen.
+    const tier = Math.max(1, Math.min(3, m.tier | 0));
+    nukeEl.innerHTML = `<h3 class="sr">${esc(m.name)}</h3><p class="sr">${esc(shortCopy(m))}. Lasts ${Math.round(m.duration_ms / 1000)} s, intensity ${tier} of 3.</p>` +
+      `<div class="nuke-plate"></div><span class="nuke-stamp" aria-hidden="true">NUKE UNLOCKED</span>`;
+    nukeEl.addEventListener("click", nukeTap, true); nukeEl.addEventListener("keydown", nukeTap, true);   // capture: before the plate's own
+    nukeCtl = NukeCard.mount(nukeEl.querySelector(".nuke-plate"), nukeState, launchNuke);
     cards.set(m.effect, nukeEl);
-  }
-  let st = buyState(m, ctx);
-  const run = st.cls === "on", sinceFire = now - ui.firedAt, firing = sinceFire < FIRE_SHOW_MS;
-  const waiting = !firing && ui.nukeWait > now;                                       // the buy is sent and the server has not answered yet
-  const open = firing ? sinceFire < FIRE_OPEN_MS : waiting || (st.tap && ui.openUntil > now);   // the cap is up
-  const unlocked = firing ? sinceFire < FIRE_OPEN_MS : waiting || !!st.tap;          // the padlock hangs open
-  const down = run || firing || waiting || now - ui.pushedAt < 450;                  // the button is in (at once under the finger, until the server answers)
-  const cost = ctx.free ? "free" : bread(m.price) + " bread";                        // the screen reader hears the price as the user commits to it
-  if (waiting && !run) st = { cls:"armed", main:"LAUNCH", sub:"launching", cost };    // sent; nothing more goes until the answer
-  else if (open && !firing && !run) st = { cls:"armed", main:"LAUNCH", sub:"press the button", tap:true, cost };
-  else if (firing && !run) st = { cls:"on", main:"LAUNCHED", sub:"" };                // the server said ok; the next snapshot turns this into ON and the seconds
-  const fresh = ui.freshUntil > now;
-  nukeEl.className = "nuke " + (unlocked ? "unlocked" : "locked") + (open ? " open" : "") + (down ? " on" : "") +
-    (ui.openUntil === Infinity || ui.freshUntil === Infinity ? " hold" : "") + (fresh ? " fresh" : "") +
-    (ui.pressed === m.effect ? " press" : "") + (ui.rattle > now ? " rattle" : "");
-  const btn = nukeEl.querySelector(".buy");
-  btn.className = "buy " + st.cls; btn.setAttribute("aria-disabled", st.tap ? "false" : "true");
-  btn.setAttribute("aria-label", btnLabel(m, st.cls === "go" ? Object.assign({}, st, { sub:"padlock open, tap to flip the cap" }) : st));
-  const inner = btnInner(st.cls === "go" ? Object.assign({}, st, { sub:"flip to open" }) : st);
-  if (btn.dataset.k !== inner) { btn.innerHTML = inner; btn.dataset.k = inner; }
+  } else nukeCtl.update();
+  const cls = "nuke" + (ui.openUntil === Infinity || ui.freshUntil === Infinity ? " hold" : "") + (ui.freshUntil > now ? " fresh" : "");
+  if (nukeEl.className !== cls) nukeEl.className = cls;
   return nukeEl;
+}
+function dropNuke() {
+  if (nukeCtl) nukeCtl.destroy();
+  if (nukeEl) cards.delete(nukeEl.dataset.effect);
+  nukeEl = nukeCtl = null;
+}
+// The plate's cap and button are its own: after a refusal, or a buy whose answer can never come, it is mounted
+// again on the same drawing, which pops the button up and shuts the cap at once.
+function resetNuke() {
+  if (!nukeCtl) return;
+  const el = nukeCtl.el; nukeCtl.destroy(); nukeCtl = NukeCard.mount(el, nukeState, launchNuke);
 }
 
 // ================= phone: interactions =================
@@ -603,12 +609,12 @@ function flyOff(effect) {
 function onResult(msg) {
   const p = ui.pending.get(msg.cid); ui.pending.delete(msg.cid);
   const ok = msg.ok === true, code = ok ? "ok" : String(msg.code || "error");
-  if (p && p.effect === NUKE) ui.nukeWait = 0;                 // the console stops waiting: on a refusal its button comes back up
+  if (p && p.effect === NUKE && !ok) resetNuke();             // refused: the plate's button comes back up at once
   if (!p && ok) return;                                        // an answer to nothing this page remembers: say nothing
   toast(ok ? (p.kind === "fix" ? FIX_OK : WHY.ok) : why(code), ok);
   if (ok && p.kind === "buy") {
     ui.bought.set(p.effect, performance.now());
-    if (p.effect === NUKE) { ui.firedAt = performance.now(); ui.openUntil = 0; setTimeout(paint, FIRE_OPEN_MS + 10); setTimeout(paint, FIRE_SHOW_MS + 10); }   // pressed in, then the cap shuts and locks
+    if (p.effect === NUKE) ui.openUntil = 0;                   // the button stays in (LAUNCHED) until the snapshot says ON
     else flyOff(p.effect);
   }
   if (code === "insufficient_credits") wobble(p && p.price);
@@ -623,36 +629,43 @@ function refuse(m, st, ctx) {                                  // a tap on somet
   const code = ctx.block ? ROOM_CODE[ctx.block] : REFUSAL[st.cls];
   toast(LINK_TEXT[ctx.block] || why(code));
   if (st.cls === "poor") wobble(m.price);
-  if (m.effect === NUKE) rattle();
 }
-function rattle() {                                            // the padlock shakes on its staple; a second tap restarts it
-  if (!nukeEl) return;
-  nukeEl.classList.remove("rattle"); void nukeEl.offsetWidth;
-  ui.rattle = performance.now() + 500; paint();
-  clearTimeout(rattle.h); rattle.h = setTimeout(paint, 520);
-}
-function buy(m) {
+function buy(m) {                                              // a duck's button (the launch plate has nukeTap and launchNuke)
   const ctx = context(), st = buyState(m, ctx), el = cards.get(m.effect), now = performance.now();
   if (!st.tap) { quack(el); refuse(m, st, ctx); return; }
   if (inFlight(m.effect)) { quack(el); return; }                            // tapped again before the server answered: nothing more is sent
   if (justBought(m.effect)) { quack(el); toast(WHY.already_active); return; }
-  if (m.effect === NUKE && !(ui.openUntil > now)) {                         // first tap, padlock open: flip the cap up, turn the key. Nothing is sent
-    ui.openUntil = now + 4000; ui.openedAt = now; paint();
-    clearTimeout(buy.h); buy.h = setTimeout(paint, 4050);                   // about 4 s of hesitation and the cap swings shut again
-    return;
-  }
-  if (m.effect === NUKE && now - ui.openedAt < NUKE_ARM_MS) {               // a reflex double tap: the cap is still swinging up, nothing is sent
-    toast("The cap is still opening. Tap LAUNCH again to launch.");
-    return;
-  }
   const cid = send({ t:"buy", effect:m.effect });                           // the message goes first; the show comes after
   if (!cid) { toast(LINK_TEXT.reconnecting); return; }                      // the socket is not open: nothing was sent
   ui.pending.set(cid, { kind:"buy", effect:m.effect, price:m.price, at:now });
-  if (m.effect === NUKE) {                                                  // second tap: the exposed button goes in under the finger
-    ui.pushedAt = now; ui.nukeWait = now + RESULT_WAIT_MS;                  // cap up, button in, until the server answers
-    paint(); setTimeout(paint, 460); setTimeout(paint, RESULT_WAIT_MS + 20);
-  }
   quack(el);
+  if (IS_FIXTURE) setTimeout(() => onResult({ t:"result", cid, ok:true, code:"ok" }), 160);
+}
+// Every tap and Enter or Space on the launch plate comes here first (capture), before the plate's own handler.
+// Letting it through lets the plate act: rattle its padlock when it is locked, flip the cap up on the first tap,
+// press the button on the second (which calls launchNuke). Stopping it here means the plate never sees it.
+function nukeTap(ev) {
+  if (ev.type === "keydown" && ((ev.key !== "Enter" && ev.key !== " ") || ev.repeat)) return;   // a held key: the plate ignores the repeats itself
+  if (nukeCtl && !nukeCtl.el.contains(ev.target)) return;                      // the empty row beside the plate (a wide or sideways screen): not a tap on it
+  const stop =() => { ev.stopPropagation(); if (ev.type === "keydown") ev.preventDefault(); };
+  const m = nukeMenu(); if (!m || !nukeCtl) return stop();
+  const ctx = context(), st = buyState(m, ctx), card = nukeCtl.el, now = performance.now();
+  if (!st.tap) { refuse(m, st, ctx); return; }                                 // explain; the plate rattles its padlock (running: it stays put)
+  if (inFlight(m.effect) || card.classList.contains("nk-is-on")) return stop(); // sent and not answered yet: nothing more goes
+  if (justBought(m.effect)) { toast(WHY.already_active); return stop(); }
+  if (!card.classList.contains("nk-is-open")) { ui.openedAt = now; return; }   // first tap: the plate flips its cap up (shut again after about 4 s). Nothing is sent
+  if (now - ui.openedAt < NUKE_ARM_MS) { toast("The cap is still opening. Tap LAUNCH again to launch."); return stop(); }   // a reflex double tap
+  if (!IS_FIXTURE && !(ws && ws.readyState === 1)) { toast(LINK_TEXT.reconnecting); return stop(); }   // never press a button that cannot send
+}
+// The plate's onBuy: its button has just gone in under the finger. One buy frame per press.
+function launchNuke() {
+  const m = nukeMenu(), now = performance.now();
+  if (!m) return resetNuke();
+  const st = buyState(m, context());
+  if (!st.tap || inFlight(m.effect) || justBought(m.effect)) return resetNuke();   // screened in nukeTap already; this only makes sure
+  const cid = send({ t:"buy", effect:m.effect });
+  if (!cid) { toast(LINK_TEXT.reconnecting); return resetNuke(); }                 // the socket is not open: nothing was sent
+  ui.pending.set(cid, { kind:"buy", effect:m.effect, price:m.price, at:now });
   if (IS_FIXTURE) setTimeout(() => onResult({ t:"result", cid, ok:true, code:"ok" }), 160);
 }
 function fixIt() {
@@ -675,24 +688,37 @@ function fixIt() {
 
 // Buying is a click, so a scroll never buys. The press squash is pointerdown and purely visual.
 $("menu").addEventListener("click", ev => {
-  const el = ev.target.closest("[data-effect]"); if (!el || !state.snap) return;
+  const el = ev.target.closest("[data-effect]"); if (!el || !state.snap || el.dataset.effect === NUKE) return;   // the launch plate takes its own taps
   const m = state.snap.menu.find(x => x.effect === el.dataset.effect); if (!m) return;
-  if (ev.target.closest(".buy") || (m.effect === NUKE && ev.target.closest(".nk-con"))) buy(m);
+  if (ev.target.closest(".buy")) buy(m);
   else if (ev.target.closest(".art")) quack(el);                           // poking a duck just makes it quack
 });
 $("menu").addEventListener("pointerdown", ev => { const el = ev.target.closest("[data-effect]"); if (el) { ui.pressed = el.dataset.effect; el.classList.add("press"); } }, { passive:true });
 for (const t of ["pointerup", "pointercancel", "pointerleave"]) addEventListener(t, () => { if (ui.pressed) { const el = cards.get(ui.pressed); ui.pressed = null; if (el) el.classList.remove("press"); } }, { passive:true });
 $("fix").addEventListener("click", fixIt);
 $("jump").innerHTML = nukeIcon();
-$("jump").addEventListener("click", () => { if (nukeEl) nukeEl.scrollIntoView({ block:"center", behavior:REDUCED ? "auto" : "smooth" }); });
+$("jump").addEventListener("click", () => showNuke(true));
 watchPointer(document);
 
 // columns follow the width of the page: 2, then 3 in landscape or on a tablet, then 4
 function measure() { const c = getComputedStyle($("menu")).gridTemplateColumns.split(" ").filter(Boolean).length || 2; if (c !== ui.cols) { ui.cols = c; paint(); } }
 new ResizeObserver(measure).observe($("menu"));
 
+// The pinned header and dock, measured for the launch plate: on a short screen the CSS narrows the plate until it
+// fits between them (--top-h, --dock-h; the header grows with the room banner), and showing the plate centres it
+// in the band they leave rather than in the whole window, so none of it sits under either.
+const TOP = document.querySelector("header.top"), DOCK = document.querySelector("footer.dock");
+function measureBars() { const s = document.documentElement.style; s.setProperty("--top-h", TOP.offsetHeight + "px"); s.setProperty("--dock-h", DOCK.offsetHeight + "px"); }
+const barsRO = new ResizeObserver(measureBars); barsRO.observe(TOP, { box:"border-box" }); barsRO.observe(DOCK, { box:"border-box" }); measureBars();
+function showNuke(smooth) {
+  if (!nukeCtl) return;
+  measureBars();                                                             // the observer runs after layout: measure now, so the plate has its final size
+  const r = nukeCtl.el.getBoundingClientRect(), mid = (TOP.getBoundingClientRect().bottom + DOCK.getBoundingClientRect().top) / 2;
+  scrollTo({ top:scrollY + r.top + r.height / 2 - mid, behavior:smooth && !REDUCED ? "smooth" : "auto" });
+}
+
 // ================= phone: driver =================
-// A snapshot noted for the NUKE UNLOCKED entrance: the console was missing from the last non-empty menu
+// A snapshot noted for the NUKE UNLOCKED entrance: the plate was missing from the last non-empty menu
 // and is there now. The first menu only sets the baseline, and an empty one (no desktop yet) says nothing.
 function noteNuke(snap) {
   if (!snap.menu.length) return;
@@ -702,7 +728,7 @@ function noteNuke(snap) {
 }
 
 if (IS_FIXTURE) {
-  // Stills of the console: &nuke=view scrolls it into view, &nuke=open also holds its cap open (only if it can
+  // Stills of the launch plate: &nuke=view scrolls it into view, &nuke=open also holds its cap open (only if it can
   // be bought), &nuke=unlock holds the NUKE UNLOCKED stamp on it.
   const NUKE_STILL = QS.get("nuke");
   if (NUKE_STILL === "open") ui.openUntil = Infinity;
@@ -715,7 +741,7 @@ if (IS_FIXTURE) {
     state.link = ["reconnecting", "connecting", "roomfull", "nocookie"].includes(QS.get("link")) ? QS.get("link") : "ok";   // &link=reconnecting previews that state
     measure();
     fixtureClock(age => render(snap, age));
-    if (NUKE_STILL && nukeEl) { const show = () => { const r = nukeEl.getBoundingClientRect(); scrollTo(0, scrollY + r.top + r.height / 2 - innerHeight / 2); }; show(); if (document.fonts && document.fonts.ready) document.fonts.ready.then(show); }
+    if (NUKE_STILL && nukeEl) { const show = () => showNuke(false); show(); if (document.fonts && document.fonts.ready) document.fonts.ready.then(show); }
     if (fx.toast) toast(why(fx.toast), fx.toast === "ok", true);
   }).catch(() => setLine("roomline offline", "Fixture not found: " + FIXTURE));
 }
@@ -774,7 +800,9 @@ async function connect() {
 function dropped() {                                                 // the socket closed, failed to open, or went silent
   const old = ws; ws = null;
   if (old) { old.onopen = old.onmessage = old.onclose = null; try { old.close(); } catch (e) {} if (!old.opened) noOpen++; }
-  ui.pending.clear(); ui.nukeWait = 0;                               // answers to those will never come
+  const nukeSent = [...ui.pending.values()].some(p => p.effect === NUKE);
+  ui.pending.clear();                                                // answers to those will never come
+  if (nukeSent) resetNuke();                                         // so the plate's button comes back up
   setLink(noOpen >= NOCOOKIE_AFTER ? "nocookie" : state.snap ? "reconnecting" : state.link === "roomfull" ? "roomfull" : "connecting");
   later();
 }

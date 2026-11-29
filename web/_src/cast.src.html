@@ -14,7 +14,9 @@ body { padding:20px; }
 <script>
 /*@shared.js*/
 /*@ducks.js*/
+/*@nuke-card.js*/
 document.getElementById("defs").innerHTML = DUCK_DEFS;
+document.head.appendChild(Object.assign(document.createElement("style"), { textContent:NukeCard.css + NukeCard.boardCss }));
 const only = QS.get("only");
 const keys = Object.keys(DK).filter(k => !only || only.split(",").includes(k));
 let h = "";
@@ -23,13 +25,15 @@ keys.forEach((k, i) => { if (k === "tufted" || k === "tufted_neg") return;
   h += `<div class="cell"><div class="t" style="background:${t}">${duckSvg(k, "big", i)}</div><div class="t" style="background:${t}">${duckSvg(k, "mid", i)}</div><div class="t" style="background:${t}">${duckSvg(k, "sm", i)}</div><b>${k}</b></div>`; });
 if (!only || only.includes("extras")) {
   h += `<div class="cell"><div class="t" style="background:#d9dcff">${duckSvg("key_lag", "big", 1, { mood:"sleep" })}</div><div class="t" style="background:#d9dcff">${duckSvg("stutter", "mid", 1, { mood:"sleep" })}</div><div class="t">${duckSvg("window_drift", "mid", 1, { mood:"sleep" })}</div><b>mood sleep</b></div>`;
-  const con = (cls, w, label) => `<figure style="margin:0;width:${w}px" class="${cls}"><div style="padding:8px 0 6px">${consoleSvg("")}</div><figcaption style="color:#fff;font:600 13px var(--font)">${label}</figcaption></figure>`;
-  h += `<div class="cell" style="background:var(--olive);gap:18px;padding-top:14px">` + con("locked", 330, "locked: cannot be bought") + con("unlocked", 330, "unlocked: can be bought") + con("unlocked open", 330, "open: the cap is flipped up") +
-    con("unlocked open on", 330, "open and pressed (board doomsday)") + con("locked on", 330, "running: shut, locked, pressed in") + con("locked", 160, "locked, small") + con("unlocked", 160, "unlocked, small") + con("unlocked open", 160, "open, small") + `<b style="color:#fff">the launch console: cap and padlock states</b></div>`;
-  h += `<div class="cell dark"><div style="width:300px">${duckCloudSvg("")}</div><div style="width:130px">${plateSvg("ПЕРИМЕТР")}${plateSvg("ОПАСНО", "hazard")}</div><div style="width:96px">${nukeIcon()}</div><div style="width:32px">${nukeIcon()}</div>` +
+  // the rm -rf / launch plate (nuke-card.js), a few of its states at the 320 px phone's width, and the board's doomsday block
+  const plate = (kind, x, label) => `<figure style="margin:0;width:288px">${NukeCard.render(Object.assign({ kind }, x))}<figcaption style="margin-top:6px;font:600 13px var(--font)">${label}</figcaption></figure>`;
+  h += `<div class="cell dark" style="gap:18px">` + plate("locked-bread", { readyInS:30 }, "locked for bread") + plate("unlocked", {}, "unlocked: flip to open") + plate("open", {}, "first tap: cap up") +
+    plate("running", { remainingS:28 }, "running: lid and padlock open") + plate("cooldown", { cooldownS:12 }, "cooling") + plate("free", {}, "rehearsal: free") + `<b>the launch plate (nuke-card.js)</b></div>`;
+  h += `<div class="cell dark" style="padding-top:150px"><div style="width:1236px">${NukeCard.renderBoard({ by:"Sleepy Walrus", remainingS:28, durationS:30 })}</div><b>the board's doomsday block</b></div>`;
+  h += `<div class="cell dark"><div style="width:96px">${nukeIcon()}</div><div style="width:32px">${nukeIcon()}</div>` +
     `<div style="width:40px">${breadIcon()}</div><div style="width:20px">${breadIcon()}</div><div style="width:60px">${eggSvg()}</div>` +
     `<div style="width:32px;color:var(--bread)">${icon("foot")}</div><div style="width:32px">${icon("phone")}</div><div style="width:32px">${icon("monitor")}</div><div style="width:48px">${icon("loop")}</div><div style="width:32px">${icon("sync")}</div>` +
-    `<svg viewBox="0 0 120 120" style="width:160px;background:#ffd21f;border-radius:50%"><path d="${trefoilD(60, 60, 50)}" fill="#17170f"/></svg><b>cloud, plates, icons, trefoil</b></div>`;
+    `<svg viewBox="0 0 120 120" style="width:160px;background:#ffd21f;border-radius:50%"><path d="${trefoilD(60, 60, 50)}" fill="#17170f"/></svg><b>icons, trefoil</b></div>`;
 }
 document.getElementById("g").innerHTML = h;
 if (QS.get("state")) for (const d of document.querySelectorAll("svg.dk")) d.classList.add(...QS.get("state").split(","));
