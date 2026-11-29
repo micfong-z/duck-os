@@ -35,7 +35,7 @@ tools/mvp down      # stop it
 | Phone page | http://localhost:8080/ | The audience. They spend fake credits on trolls |
 | Operator panel | http://localhost:8080/operator | You. Log in with the token from `.mvp.env`, and never show it on the projector |
 
-To let real phones join, run `tools/mvp up --lan`. That puts your machine's network address in the QR code. The phones must be on the same network, and a phone hotspot works better than venue Wi-Fi. If it picks the wrong address (a VPN can do that), give it the right one: `OOS_LAN_IP=192.168.1.20 tools/mvp up --lan`.
+To let real phones join, run `tools/mvp up --lan`. That puts your machine's network address in the QR code. The phones must be on the same network, and a phone hotspot works better than venue Wi-Fi. If it picks the wrong address (a VPN can do that), give it the right one: `OOS_LAN_IP=192.168.1.20 tools/mvp up --lan`. LAN mode sticks: a later plain `tools/mvp up` (to rebuild, say) stays on the network and refreshes the address. `tools/mvp up --local` goes back to this machine only.
 
 ### Playing a round
 
