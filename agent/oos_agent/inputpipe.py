@@ -24,6 +24,8 @@ from typing import Callable, Optional, Tuple
 XK_SHIFT_L, XK_SHIFT_R, XK_ESCAPE = 0xFFE1, 0xFFE2, 0xFF1B
 XK_BACKSPACE, XK_DELETE = 0xFF08, 0xFFFF
 PANIC_CHORD = frozenset({XK_SHIFT_L, XK_SHIFT_R, XK_ESCAPE})
+# Control, Meta, Alt and Super, left and right. While one is held a key is a shortcut, not typing.
+SHORTCUT_MODIFIERS = frozenset({0xFFE3, 0xFFE4, 0xFFE7, 0xFFE8, 0xFFE9, 0xFFEA, 0xFFEB, 0xFFEC})
 
 MAX_DELAY_MS = 2000
 PTR_HISTORY_S = 2.0
@@ -83,6 +85,7 @@ class InputState:
     _ptr_mask: int = 0
     _ptr_out: Optional[Tuple[int, int]] = None      # the last position handed to a source
     _spring: Optional[Spring] = None
+    _screen: Tuple[int, int] = (1 << 16, 1 << 16)  # the last width and height a source gave
     flushers: list = field(default_factory=list)   # each input source registers flush(cls)
 
     def reset(self) -> None:
@@ -147,6 +150,11 @@ class InputState:
             return self._mapped.pop(keysym, keysym)
         if keysym in self._mapped:
             return self._mapped[keysym]
+        if self._raw_down & SHORTCUT_MODIFIERS:
+            # A shortcut, not typing: it keeps its key. Ctrl+C turned into Ctrl+D would end the
+            # volunteer's shell and close their terminal; Ctrl+X into Ctrl+Q would quit the app.
+            self._mapped[keysym] = keysym
+            return keysym
         out = self.key_remap.get(keysym, keysym)
         if self.key_shift:
             if 0x61 <= out <= 0x7A:
@@ -177,7 +185,8 @@ class InputState:
         if self.swap_buttons:
             left, right = mask & 1, (mask >> 2) & 1
             mask = (mask & ~0b101) | (right) | (left << 2)
-        x, y = max(0, min(width - 1, x)), max(0, min(height - 1, y))
+        self._screen = (width, height)
+        x, y = self._on_screen(x, y)
         now = time.monotonic()
         self._remember(now, x, y)
         if self.ptr_drunk:
@@ -185,7 +194,7 @@ class InputState:
                 sx, sy = self._ptr_out or (x, y)
                 self._spring = Spring(sx, sy, now, c=self.ptr_drunk_damping)
             self._spring.tx, self._spring.ty = x, y
-            x, y = self._spring.pos()
+            x, y = self._on_screen(*self._spring.pos())
         elif self.ptr_stale_ms and mask != self._ptr_mask:
             # Motion stays live; a press or release lands where the pointer was a moment ago.
             x, y = self._position_at(now - self.ptr_stale_ms / 1000)
@@ -203,12 +212,19 @@ class InputState:
             self._spring = None
             self._ptr_out = (round(spring.tx), round(spring.ty))
             return (self._ptr_mask, *self._ptr_out)
-        before = spring.pos()
+        # The spring itself may swing past an edge; what is sent stops at it (and the VNC proxy can
+        # only send positions from 0 up).
+        before = self._on_screen(*spring.pos())
         spring.step(time.monotonic() if now is None else now)
-        if spring.pos() == before:
+        after = self._on_screen(*spring.pos())
+        if after == before:
             return None
-        self._ptr_out = spring.pos()
-        return (self._ptr_mask, *self._ptr_out)
+        self._ptr_out = after
+        return (self._ptr_mask, *after)
+
+    def _on_screen(self, x: int, y: int) -> Tuple[int, int]:
+        width, height = self._screen
+        return max(0, min(width - 1, x)), max(0, min(height - 1, y))
 
     def _remember(self, now: float, x: int, y: int) -> None:
         hist = self._ptr_hist

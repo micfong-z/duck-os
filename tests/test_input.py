@@ -153,11 +153,108 @@ async def pointer():
     ev = st.pointer_tick(st._spring.t + 5.0)            # five seconds without a tick
     check("drunk: a starved tick moves a little, not wildly", ev is None or 0 <= ev[1] < 200, str(ev))
 
+    await edges()
+
     # -- reset clears everything --
     st = InputState(key_shift=1, bksp_mode=1, ptr_stale_ms=300, ptr_drunk=True, key_remap={1: 2})
     st.reset()
     check("reset turns every input effect off",
           not (st.key_shift or st.bksp_mode or st.ptr_stale_ms or st.ptr_drunk or st.key_remap))
+
+
+async def edges():
+    """The drunk cursor flung at each screen edge: it overshoots past the edge, but every position
+    handed to an input source stays on the screen (the VNC proxy packs them unsigned), and it still
+    settles on the hand."""
+    flicks = {"top": ((640, 400), (640, 10)), "left": ((640, 360), (10, 360)),
+              "bottom": ((640, 300), (640, H - 10)), "right": ((640, 360), (W - 10, 360)),
+              "corner": ((640, 360), (3, 3))}
+    for wobble in (1, 2, 3):
+        worst = []
+        for edge, ((x0, y0), (x1, y1)) in flicks.items():
+            st = InputState()
+            st.map_pointer(0, x0, y0, W, H)
+            fx = DrunkCursor(st)
+            await fx.start({"wobble": wobble})
+            t, sent = 1000.0, []
+            for i in range(1, 5):                       # a 40 ms flick
+                hand = (x0 + (x1 - x0) * i // 4, y0 + (y1 - y0) * i // 4)
+                sent.append(st.map_pointer(0, *hand, W, H))
+                t += 0.01
+                sent.append(st.pointer_tick(t))
+            for _ in range(700):                        # 7 s at 100 Hz
+                t += 0.01
+                sent.append(st.pointer_tick(t))
+            sent = [ev for ev in sent if ev]
+            off = [ev for ev in sent if not (0 <= ev[1] < W and 0 <= ev[2] < H)]
+            if off:
+                worst.append(f"{edge}: {off[0]}")
+            if sent[-1][1:] != (x1, y1):
+                worst.append(f"{edge}: settled at {sent[-1][1:]}")
+            await fx.stop()
+        check(f"drunk, wobble {wobble}: flung at every edge, stays on screen and settles", not worst,
+              "; ".join(worst[:3]))
+    # It pins at the edge while the spring is past it, then swings back.
+    st = InputState()
+    st.map_pointer(0, 640, 400, W, H)
+    st.ptr_drunk, st.ptr_drunk_damping = True, 2.5
+    t, ys = 1000.0, []
+    for y in (302, 205, 107, 10):
+        st.map_pointer(0, 640, y, W, H)
+        t += 0.01
+        st.pointer_tick(t)
+    for _ in range(700):
+        t += 0.01
+        ev = st.pointer_tick(t)
+        if ev:
+            ys.append(ev[2])
+    check("drunk: an overshoot past the top pins at y=0 and swings back", ys and min(ys) == 0 and ys[-1] == 10,
+          f"min {min(ys) if ys else None}, last {ys[-1] if ys else None}")
+
+
+def shortcuts():
+    """Ctrl, Alt and Super shortcuts keep their key: Ctrl+C must never become Ctrl+D (bash exits and
+    the volunteer's terminal closes) or Ctrl+J (runs the half-typed line)."""
+    CTRL_L, CTRL_R, ALT_L, SUPER_L, META_L = 0xFFE3, 0xFFE4, 0xFFE9, 0xFFEB, 0xFFE7
+
+    def key(st, sym, down=True):
+        sym = sym if isinstance(sym, int) else ord(sym)
+        st.observe_raw_key(sym, down)                   # as both input sources do, before map_key
+        return st.map_key(sym, down)
+
+    def chord(st, mod, ch):
+        key(st, mod)
+        out = key(st, ch)
+        key(st, ch, False)
+        key(st, mod, False)
+        return out
+
+    st = InputState(key_shift=1)
+    got = {hex(m): chr(chord(st, m, "c")) for m in (CTRL_L, CTRL_R, ALT_L, SUPER_L, META_L)}
+    bad = {m: out for m, out in got.items() if out != "c"}
+    check("off-by-one: Ctrl/Alt/Super + c stays c", not bad, str(bad))
+    check("off-by-one: c alone is still d", key(st, "c") == ord("d") and key(st, "c", False) == ord("d"))
+    check("off-by-one: Shift is not a shortcut, Shift+c still shifts", chord(st, 0xFFE1, "C") == ord("D"))
+
+    st = InputState(key_remap=dict(TO_DVORAK))
+    got = "".join(chr(chord(st, CTRL_L, ch)) for ch in "cxvzwq")
+    check("layout drift: Ctrl+C/X/V/Z/W/Q keep their keys", got == "cxvzwq", repr(got))
+    check("layout drift: x alone still drifts", key(st, "x") == TO_DVORAK[ord("x")])
+    key(st, "x", False)
+
+    st = InputState(key_shift=1)
+    key(st, CTRL_L)
+    down = key(st, "c")
+    key(st, CTRL_L, False)                              # Ctrl let go before the c
+    check("a key pressed with Ctrl releases as it was pressed", key(st, "c", False) == down == ord("c"))
+
+    st = InputState(bksp_mode=1)
+    key(st, "a")
+    key(st, "a", False)
+    chord(st, CTRL_L, "c")
+    check("backspace betrayal: Ctrl+Backspace stays Backspace", chord(st, CTRL_L, XK_BACKSPACE) == XK_BACKSPACE)
+    check("backspace betrayal: a shortcut is not 'typed' (Backspace echoes a)",
+          key(st, XK_BACKSPACE) == ord("a"))
 
 
 def blocked():
@@ -201,6 +298,7 @@ def blocked():
 async def main():
     await keys()
     await pointer()
+    shortcuts()
     blocked()
 
 

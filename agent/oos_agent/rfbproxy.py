@@ -29,6 +29,12 @@ log = logging.getLogger("oos.rfb")
 # QEMU extended key event (so keys always arrive as plain keysym KeyEvents).
 STRIP_ENCODINGS = {-239, -240, -314, 0x574D5664, 0x574D5666, -258}
 TICK_S = 0.01
+COMPLAIN_S = 5.0                # an error that repeats is logged at most this often
+
+
+def pointer_event(mask: int, x: int, y: int) -> bytes:
+    """A PointerEvent message. Its fields are unsigned, so clamp: no position may raise here."""
+    return struct.pack(">BBHH", 5, mask & 0xFF, max(0, min(0xFFFF, x)), max(0, min(0xFFFF, y)))
 
 
 class RfbProxy:
@@ -41,6 +47,7 @@ class RfbProxy:
         self.clients = 0
         self._pending: dict = {}
         self._ptr_writer = None         # the upstream of the connection the hand last moved on
+        self._complained = {}           # what -> when it was last logged
         state.flushers.append(self.flush)
 
     async def serve(self) -> None:
@@ -57,10 +64,20 @@ class RfbProxy:
         """Send pointer motion that effects make between real events (InputState.pointer_tick)."""
         while True:
             await asyncio.sleep(TICK_S)
-            ev = self.state.pointer_tick()
-            w = self._ptr_writer
-            if ev and w is not None and not w.is_closing():
-                self._emit(w, "ptr", struct.pack(">BBHH", 5, *ev), self.state.ptr_delay_ms)
+            try:                        # one bad tick must never stop the ticker for good
+                ev = self.state.pointer_tick()
+                w = self._ptr_writer
+                if ev and w is not None and not w.is_closing():
+                    self._emit(w, "ptr", pointer_event(*ev), self.state.ptr_delay_ms)
+            except Exception:
+                self._complain("pointer tick")
+
+    def _complain(self, what: str) -> None:
+        """Log the exception being handled, but at most once per COMPLAIN_S for the same thing."""
+        now = time.monotonic()
+        if now - self._complained.get(what, -COMPLAIN_S) >= COMPLAIN_S:
+            self._complained[what] = now
+            log.exception("%s failed; dropped it and carrying on", what)
 
     async def _handle(self, creader, cwriter) -> None:
         try:
@@ -129,18 +146,24 @@ class RfbProxy:
                 t = (await rd(1))[0]
                 if t == 4:                              # KeyEvent
                     down, keysym = struct.unpack(">BxxI", await rd(7))
-                    self.state.observe_raw_key(keysym, bool(down))
-                    if not self.state.intercept(keysym, bool(down)):
-                        mapped = self.state.map_key(keysym, bool(down))
-                        self._emit(w, "key", struct.pack(">BBxxI", 4, down, mapped),
-                                   self.state.key_delay_ms)
+                    try:                                # the message is read: a failure drops only it
+                        self.state.observe_raw_key(keysym, bool(down))
+                        if not self.state.intercept(keysym, bool(down)):
+                            mapped = self.state.map_key(keysym, bool(down))
+                            self._emit(w, "key", struct.pack(">BBxxI", 4, down, mapped),
+                                       self.state.key_delay_ms)
+                    except Exception:
+                        self._complain("key event")
                 elif t == 5:                            # PointerEvent
                     mask, x, y = struct.unpack(">BHH", await rd(5))
-                    width, height = self.geometry()
-                    out = self.state.map_pointer(mask, x, y, width, height)
                     self._ptr_writer = w
-                    if out is not None:
-                        self._emit(w, "ptr", struct.pack(">BBHH", 5, *out), self.state.ptr_delay_ms)
+                    try:                                # the message is read: a failure drops only it
+                        width, height = self.geometry()
+                        out = self.state.map_pointer(mask, x, y, width, height)
+                        if out is not None:
+                            self._emit(w, "ptr", pointer_event(*out), self.state.ptr_delay_ms)
+                    except Exception:
+                        self._complain("pointer event")
                 elif t == 2:                            # SetEncodings
                     (count,) = struct.unpack(">xH", await rd(3))
                     encodings = struct.unpack(f">{count}i", await rd(4 * count))

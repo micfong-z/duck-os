@@ -39,6 +39,9 @@ KEYSYM.update({
     E.KEY_COMMA: ord(","), E.KEY_DOT: ord("."), E.KEY_SLASH: ord("/"), E.KEY_SPACE: 0x20,
     E.KEY_BACKSPACE: 0xFF08, E.KEY_TAB: 0xFF09, E.KEY_ENTER: 0xFF0D, E.KEY_ESC: 0xFF1B, E.KEY_DELETE: 0xFFFF,
     E.KEY_LEFTSHIFT: 0xFFE1, E.KEY_RIGHTSHIFT: 0xFFE2, E.KEY_F9: 0xFFC6,
+    # Named so InputState sees a shortcut held (Ctrl+C must stay Ctrl+C); they pass through unchanged.
+    E.KEY_LEFTCTRL: 0xFFE3, E.KEY_RIGHTCTRL: 0xFFE4, E.KEY_LEFTALT: 0xFFE9, E.KEY_RIGHTALT: 0xFFEA,
+    E.KEY_LEFTMETA: 0xFFEB, E.KEY_RIGHTMETA: 0xFFEC,
 })
 KEYCODE = {sym: code for code, sym in KEYSYM.items()}
 BUTTONS = {E.BTN_LEFT: 1, E.BTN_MIDDLE: 2, E.BTN_RIGHT: 4}
@@ -115,6 +118,7 @@ class EvdevPipe:
 
     def _write_pointer(self, mask: int, x: int, y: int) -> None:
         width, height = self.geometry()
+        x, y = max(0, min(width - 1, x)), max(0, min(height - 1, y))     # never outside the axis range
         self.ptr.write(E.EV_ABS, E.ABS_X, round(x * OUT_MAX / max(1, width - 1)))
         self.ptr.write(E.EV_ABS, E.ABS_Y, round(y * OUT_MAX / max(1, height - 1)))
         for btn, bit in BUTTONS.items():
@@ -145,6 +149,15 @@ class EvdevPipe:
         if out is not None:
             self._emit("ptr", lambda: self._write_pointer(*out), self.state.ptr_delay_ms)
 
+    @staticmethod
+    def _guarded(handle, *args) -> None:
+        """Run one event through InputState. If that fails the event is dropped, but the device's read
+        loop goes on: a dead loop would leave the volunteer's keyboard or mouse grabbed and silent."""
+        try:
+            handle(*args)
+        except Exception:
+            log.exception("dropped an input event that failed")
+
     async def _read(self, dev) -> None:
         absinfo = {code: info for code, info in dev.capabilities(absinfo=True).get(E.EV_ABS, [])}
         moved = False
@@ -155,7 +168,7 @@ class EvdevPipe:
                     self.held = (self.held | bit) if ev.value else (self.held & ~bit)
                     moved = True
                 elif ev.type == E.EV_KEY:
-                    self._key(ev.code, ev.value)
+                    self._guarded(self._key, ev.code, ev.value)
                 elif ev.type == E.EV_ABS and ev.code in (E.ABS_X, E.ABS_Y):
                     info = absinfo[ev.code]
                     size = self.geometry()[0 if ev.code == E.ABS_X else 1]
@@ -168,20 +181,25 @@ class EvdevPipe:
                     self.hand[axis] = max(0.0, min(size - 1.0, self.hand[axis] + ev.value))
                     moved = True
                 elif ev.type == E.EV_REL and ev.code in (E.REL_WHEEL, E.REL_HWHEEL):
+                    if self.state.input_blocked:     # the fake crash and reboot ignore the wheel too
+                        continue
                     code, value = ev.code, ev.value
                     self._emit("ptr", lambda c=code, v=value: self._write_wheel(c, v), self.state.ptr_delay_ms)
                 elif ev.type == E.EV_SYN and moved:
                     moved = False
-                    self._pointer()
+                    self._guarded(self._pointer)
         except OSError as exc:
             log.warning("%s went away: %s", dev.name, exc)
 
     async def _tick(self) -> None:
         while True:
             await asyncio.sleep(TICK_S)
-            ev = self.state.pointer_tick()
-            if ev:
-                self._emit("ptr", lambda ev=ev: self._write_pointer(*ev), self.state.ptr_delay_ms)
+            try:                        # one bad tick must never stop the ticker for good
+                ev = self.state.pointer_tick()
+                if ev:
+                    self._emit("ptr", lambda ev=ev: self._write_pointer(*ev), self.state.ptr_delay_ms)
+            except Exception:
+                log.exception("pointer tick failed; ticking on")
 
     def _seed_hand(self) -> None:
         """Start the hand where an absolute pointer already is. An absolute device only reports an
