@@ -50,15 +50,15 @@ Keep your mouse off the VM's browser tab while it runs, or close the tab: the ta
 | Command | What it does |
 |---|---|
 | `vm/up` | Start the VM, building the image if needed, and print its addresses. If it's already running, just print them |
-| `vm/up --stop` | Switch it off. `vm/up` brings it back as it was (QEMU: close the window) |
+| `vm/up --stop` | Switch it off. `vm/up` brings it back as it was. (QEMU: the window's close button does nothing, so Alt+F4 can't switch the VM off. Use this, or Machine > Quit in the window's menu, pressing Ctrl+Alt+M there first if the menu is hidden) |
 | `vm/up --fresh` | Throw this VM away and start a clean one from `vm/user-data`. Run `vm/agent` again afterwards |
 | `vm/up --ssh` | A shell in the VM as `ops`, with passwordless sudo. `vm/up --ssh <command>` runs one command |
 | `vm/up --check` | The end-to-end check above (Docker backend; run `vm/agent` first) |
 | `vm/agent` | Copy `agent/` into the VM, run it as a service, and give it the game |
 | `vm/agent logs` | Follow the agent's log in the VM |
-| `vm/agent stop` | Stop the VM's agent and give the game back to the browser desktop |
+| `vm/agent stop` | Stop the VM's agent and give the game back to the browser desktop. Works even when the VM is down |
 
-The game server takes one desktop at a time. Whichever holds the game is where the trolls land, and `vm/agent` and `vm/agent stop` switch between the two.
+The game server takes one desktop at a time. Whichever holds the game is where the trolls land, and `vm/agent` and `vm/agent stop` switch between the two. `vm/agent` records `OOS_GAME=vm` in `.mvp.env` and `vm/agent stop` removes it. While it is there, `tools/mvp up` starts only the game server, `tools/mvp urls` says the VM holds the game, and `tools/mvp panic` resets the VM's agent.
 
 ## Working on effects against the VM
 
@@ -131,6 +131,7 @@ So test anything that depends on systemd, LightDM, sound or x86 on the QEMU gues
 | The page says "Connecting to the desktop…" forever | Use the full address `vm/up` prints, with `?token=`. Check `docker ps` shows `oos-vm-docker` |
 | Port 6081 is taken | `OOS_VM_PORT=6091 vm/up --fresh`. The VM keeps that port, and later `vm/up` runs print it |
 | `vm/user-data or vm/docker/ changed` | `vm/up --fresh`, then `vm/agent` |
+| QEMU: `WARNING: vm/user-data has changed since this guest was made` | The guest reads `vm/user-data` only on its first boot. `vm/up --fresh` (about 10 minutes, needs internet, so not just before a demo), then `vm/agent` |
 | Trolls don't show up on the VM | `vm/agent` (the browser desktop may hold the game), then `vm/agent logs`: it should say `grabbed … oos-vm-keyboard`, `grabbed … oos-vm-tablet` and `connected` |
 | A character doesn't arrive | The VM has a US layout. Each character you type is sent as the US key that makes it, so anything a US keyboard has arrives as typed. Characters it lacks (Option-key symbols, accents) are dropped, and `£` arrives as `#` |
 | `refusing: this Docker shares this machine's kernel` | You're on Linux: use the QEMU guest (`vm/up` with KVM) |

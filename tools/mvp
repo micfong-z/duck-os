@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Out of Sync MVP launcher. Needs only Docker.
-# Usage: tools/mvp <up [--lan] [--uinput]|down|urls|test [file]|fire <effect> [ms]|uinput-check|panic|shot [file]|logs>
+# Usage: tools/mvp <up [--lan|--local] [--uinput]|down|urls|test [file]|fire <effect> [ms]|uinput-check|panic|shot [file]|logs>
+# --lan sticks across later "up" runs until "up --local".
 set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 ENV_FILE=.mvp.env
@@ -22,20 +23,96 @@ dc() {
     docker compose --env-file "$ENV_FILE" "$@"
   fi
 }
+# Interfaces phones can't reach: Docker's and VMs' bridges, VPN tunnels.
+NOT_LAN='^(docker|br-|veth|virbr|vnet|lxc|lxd|cni|flannel|podman|tun|tap|wg|tailscale|zt)'
 lan_ip() {
-  local ip=""
-  if command -v ipconfig >/dev/null 2>&1; then
+  local ip="${OOS_LAN_IP:-}"                     # set it by hand if the guess below is wrong
+  if [ -z "$ip" ] && command -v ipconfig >/dev/null 2>&1; then
     ip="$(ipconfig getifaddr "$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')" 2>/dev/null || true)"
+  fi
+  if [ -z "$ip" ] && command -v ip >/dev/null 2>&1; then
+    # Linux: the address the default route leaves from. (hostname -I lists addresses in no useful
+    # order: the first can be Docker's bridge, 172.17.0.1, and the QR code would point phones there.)
+    ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk -v not="$NOT_LAN" '
+      { for (i = 1; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "src") s = $(i + 1) } }
+      END { if (s != "" && d !~ not) print s }')"
+    # No default route (a network without internet): the first global address on a real interface.
+    [ -n "$ip" ] || ip="$(ip -4 -o addr show scope global 2>/dev/null |
+      awk -v not="$NOT_LAN" '$2 !~ not { sub(/\/.*/, "", $4); print $4; exit }')"
   fi
   [ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
   printf '%s' "$ip"
 }
+
+# The VM (vm/up, vm/agent). vm/agent records OOS_GAME=vm in .mvp.env while the VM holds the game,
+# and vm/agent stop removes it. A VM handed the game before that record existed is asked directly.
+VM_CONTAINER=oos-vm-docker
+VM_KEY=vm/images/id_ed25519
+docker_vm_up() { [ "$(docker inspect -f '{{.State.Running}}' "$VM_CONTAINER" 2>/dev/null)" = true ]; }
+qemu_guest() {
+  [ -f "$VM_KEY" ] || return 1
+  # IdentitiesOnly: offer only this key. Otherwise ssh offers every ssh-agent key first, and with
+  # 6 or more of them the guest's sshd (6 tries) hangs up before this one is tried.
+  ssh -i "$VM_KEY" -p 2222 -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR -o ConnectTimeout=4 -o BatchMode=yes ops@127.0.0.1 "$@"
+}
+vm_holds_game() {
+  grep -q '^OOS_GAME=vm$' "$ENV_FILE" 2>/dev/null && return 0
+  if docker_vm_up; then docker exec "$VM_CONTAINER" test -f /etc/oos/agent.enabled 2>/dev/null; return; fi
+  qemu_guest 'systemctl is-enabled --quiet oos-agent' </dev/null 2>/dev/null
+}
+# panic's second path on the VM, past the server and the agent's own logic: the agent stopped (it
+# reverts every effect on SIGTERM; killed if it hangs), anything the trolls froze resumed, and the
+# agent started again fresh, with every effect off. The Docker VM gets docker/oos-reset itself,
+# and its supervisor (vm/docker/oos-vm-init) starts the agent again within 2 s.
+vm_reset() {
+  if docker_vm_up; then
+    docker exec -i "$VM_CONTAINER" sh -s < docker/oos-reset
+    return
+  fi
+  qemu_guest 'sudo sh -s' <<'EOF'
+systemctl kill --signal=TERM oos-agent 2>/dev/null
+i=0
+while [ "$i" -lt 20 ] && pgrep -f 'python3 -m oos_agen[t]' >/dev/null; do i=$((i + 1)); sleep 0.1; done
+pkill -KILL -f 'python3 -m oos_agen[t]' 2>/dev/null && echo "agent killed" || echo "agent stopped"
+for pid in $(ps -u demo -o pid=,state= | awk '$2 == "T" {print $1}'); do kill -CONT "$pid" 2>/dev/null && echo "resumed $pid"; done
+if systemctl is-enabled --quiet oos-agent; then systemctl restart --no-block oos-agent && echo "agent restarting"; fi
+echo "reset done"
+EOF
+}
+
 urls() {
   load_env
   # After --lan every address uses this machine's network address, so it works from other devices.
   local base="${OOS_PUBLIC_URL:-http://localhost:8080}"
   local host="${base#http://}"; host="${host%%:*}"
   local vnc="http://$host:6080/oos.html?token=$OOS_DESKTOP_TOKEN"
+  # warn: "off" the VM answered and its agent is switched off; "quiet" the VM didn't answer (still
+  # booting, or not running); "down" the Docker VM isn't running.
+  local game="the browser desktop (the desktop address above)" warn="" rc
+  if vm_holds_game; then
+    if docker_vm_up; then
+      local port; port="$(docker port "$VM_CONTAINER" 6080/tcp 2>/dev/null | head -n 1 || true)"; port="${port##*:}"
+      vnc="http://$host:${port:-6081}/oos.html?token=$OOS_DESKTOP_TOKEN"
+      game="the VM (Docker backend, at the desktop address above)"
+      case "$(docker exec "$VM_CONTAINER" sh -c 'if [ -f /etc/oos/agent.enabled ]; then echo on; else echo off; fi' 2>/dev/null || true)" in
+        on) ;;
+        off) warn=off ;;
+        *) warn=quiet ;;        # docker exec itself failed
+      esac
+    elif [ -f "$VM_KEY" ]; then
+      vnc="the QEMU window (the browser desktop on :6080 is off)"
+      game="the VM (QEMU)"
+      # ssh's own failure (255) is no answer: the guest is still booting, or isn't running.
+      rc=0; qemu_guest 'systemctl is-enabled --quiet oos-agent' </dev/null 2>/dev/null || rc=$?
+      case "$rc" in 0) ;; 255) warn=quiet ;; *) warn=off ;; esac
+    else
+      vnc="the VM's address, which vm/up prints (the browser desktop on :6080 is off)"
+      game="the VM (Docker backend)"
+      warn=down
+    fi
+    game="$game. vm/agent stop gives it back to the browser desktop"
+  fi
   cat <<EOF
 
   Desktop (projector)      $vnc
@@ -43,10 +120,25 @@ urls() {
   Phone page               $base/
   Operator panel           $base/operator     token: $OOS_OPERATOR_TOKEN
 
+  The game is on           $game
   The desktop address carries the desktop's token: whoever has it can use the desktop.
   Give phones the phone page (it is in the QR code), never the desktop address.
   Out-of-band stop: tools/mvp panic      Panic chord in the desktop: both Shift keys + Esc
 EOF
+  case "$warn" in
+    off)
+      echo "  WARNING: the VM holds the game, but its agent is off (after vm/up --fresh, say), so no desktop"
+      echo "  is playing. vm/agent gives the VM the game again; vm/agent stop gives it to the browser desktop."
+      ;;
+    quiet)
+      echo "  WARNING: the VM holds the game but isn't answering yet. If it is still booting, wait, then run"
+      echo "  tools/mvp urls again: its agent starts by itself. If it isn't running, vm/up starts it."
+      ;;
+    down)
+      echo "  WARNING: the VM holds the game but isn't running, so no desktop is playing. vm/up starts it,"
+      echo "  and its agent with it; vm/agent stop gives the game to the browser desktop instead."
+      ;;
+  esac
   if grep -q '^OOS_BIND=0.0.0.0$' "$ENV_FILE"; then
     echo "  Reachable from this network (--lan). If another device can't connect, check the firewall"
     echo "  allows TCP 8080 and 6080 (Ubuntu: sudo ufw allow 8080,6080/tcp)."
@@ -56,14 +148,16 @@ EOF
 case "${1:-help}" in
   up)
     ensure_env
-    grep -v '^OOS_BIND=\|^OOS_PUBLIC_URL=\|^OOS_UINPUT=' "$ENV_FILE" > "$ENV_FILE.tmp" && mv "$ENV_FILE.tmp" "$ENV_FILE"
+    # LAN mode sticks: a plain "up" (say, to rebuild mid-afternoon) must not move the server back to
+    # 127.0.0.1 under the phones. "up --local" is how to leave it.
+    lan=""; grep -q '^OOS_BIND=0.0.0.0$' "$ENV_FILE" && lan=sticky
+    # Rewritten with umask 077: the file holds the tokens.
+    ( umask 077; grep -v '^OOS_BIND=\|^OOS_PUBLIC_URL=\|^OOS_UINPUT=' "$ENV_FILE" > "$ENV_FILE.tmp" ) &&
+      mv "$ENV_FILE.tmp" "$ENV_FILE"
     for flag in "${@:2}"; do
       case "$flag" in
-        --lan)
-          ip="$(lan_ip)"; [ -n "$ip" ] || { echo "mvp: could not find a LAN address" >&2; exit 1; }
-          printf 'OOS_BIND=0.0.0.0\nOOS_PUBLIC_URL=http://%s:8080\n' "$ip" >> "$ENV_FILE"
-          echo "mvp: reachable from this network: the game at http://$ip:8080, the desktop at http://$ip:6080 (token-gated)"
-          ;;
+        --lan) lan=asked ;;
+        --local) lan="" ;;
         --uinput)
           if [ "$(uname -s)" = "Linux" ]; then
             echo "mvp: --uinput would hand this machine's real /dev/uinput to the container. Refusing on a Linux host." >&2
@@ -75,7 +169,22 @@ case "${1:-help}" in
         *) echo "mvp: unknown option $flag" >&2; exit 1 ;;
       esac
     done
-    dc up -d --build
+    if [ -n "$lan" ]; then
+      ip="$(lan_ip)"; [ -n "$ip" ] || { echo "mvp: could not find a LAN address" >&2; exit 1; }
+      printf 'OOS_BIND=0.0.0.0\nOOS_PUBLIC_URL=http://%s:8080\n' "$ip" >> "$ENV_FILE"
+      echo "mvp: reachable from this network: the game at http://$ip:8080, the desktop at http://$ip:6080 (token-gated)"
+      [ "$lan" = sticky ] && echo "mvp: (still on the LAN, as last time; tools/mvp up --local goes back to this machine only)"
+    fi
+    if vm_holds_game; then
+      # Not the browser desktop: its agent would take the game from the VM's (the server keeps the
+      # newest agent). vm/agent stop starts it when the game should go back.
+      dc up -d --build control
+      dc stop desktop >/dev/null 2>&1 || true
+      echo "mvp: the VM holds the game (vm/agent), so only the game server started. The browser desktop"
+      echo "     stays off until vm/agent stop gives the game back to it."
+    else
+      dc up -d --build
+    fi
     urls
     ;;
   down) ensure_env; dc down ;;
@@ -88,11 +197,33 @@ case "${1:-help}" in
     ;;
   panic)
     # Two independent paths: the server's plain-HTTP stop, then a reset inside the guest
-    # that does not involve the server at all.
+    # that does not involve the server at all: the VM when it holds the game, and the browser
+    # desktop when it is running.
     load_env
     curl -fsS -m 3 -X POST -H "Authorization: Bearer $OOS_OPERATOR_TOKEN" http://127.0.0.1:8080/api/op/stop_all || echo "(server stop failed, continuing)"
     echo
-    dc exec -T desktop oos-reset
+    rc=0; reset=""
+    reset_vm() {
+      echo "the VM holds the game: resetting its agent"
+      if vm_reset; then reset=1; else rc=1; echo "(the VM's reset failed: is the VM running? vm/agent stop hands the game to the browser desktop)"; fi
+    }
+    reset_desktop() {
+      if [ -n "$(dc ps -q desktop 2>/dev/null)" ]; then
+        if dc exec -T desktop oos-reset; then reset=1; else rc=1; fi
+      fi
+    }
+    # The desktop that has the game first. Without vm/agent's record that is the browser desktop, so its
+    # reset never waits behind an SSH probe of a VM that is booting or hung (up to 4 s).
+    if grep -q '^OOS_GAME=vm$' "$ENV_FILE"; then
+      reset_vm; reset_desktop
+    else
+      reset_desktop
+      if vm_holds_game; then reset_vm; fi
+    fi
+    if [ -z "$reset" ] && [ "$rc" = 0 ]; then
+      echo "no desktop to reset: neither the VM nor the browser desktop is running"; rc=1
+    fi
+    exit "$rc"
     ;;
   uinput-check)
     ensure_env
@@ -128,11 +259,16 @@ case "${1:-help}" in
       run "$(basename "$t")" -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 "$t"
     done
     echo "=== dead-man: freezing the control server while an effect is on"
+    # Never leave the server frozen, even when this is interrupted (Ctrl-C) or fails mid-check.
+    paused=""
+    trap '[ -z "$paused" ] || dc unpause control >/dev/null 2>&1 || true' EXIT
+    trap 'exit 130' INT TERM
     if dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e.py --deadman-arm; then
+      paused=1
       dc pause control >/dev/null
       sleep 13
       dc exec -T desktop python3 /opt/oos/tests/e2e.py --deadman-check || failed="$failed dead-man"
-      dc unpause control >/dev/null
+      dc unpause control >/dev/null && paused=""
     else
       failed="$failed dead-man-arm"
     fi

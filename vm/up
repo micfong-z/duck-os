@@ -4,7 +4,7 @@
 #   vm/up            boot it (the first run downloads or builds and provisions it, once)
 #   vm/up --fresh    throw the guest away and start again from the clean image
 #   vm/up --ssh      open a shell in the running guest as ops (passwordless sudo)
-#   vm/up --stop     switch it off (Docker backend; for QEMU, close its window)
+#   vm/up --stop     switch it off (the QEMU window's close button doesn't, so Alt+F4 can't)
 #
 # Two backends run the same guest with the same commands (docs/VM.md):
 #   QEMU    Linux with KVM: the guest in a QEMU window. That is the rest of this file.
@@ -28,19 +28,39 @@ BASE=$IMG/debian-13-generic-amd64.qcow2
 DISK=$IMG/oos.qcow2
 SEED=$IMG/seed.iso
 KEY=$IMG/id_ed25519
+SUM=$IMG/user-data.sha256        # the vm/user-data the guest was made from (a guest never rereads it)
 SSH_PORT=2222
 
 die() { echo "vm: $*" >&2; exit 1; }
-ssh_guest() { ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR ops@127.0.0.1 "$@"; }
+# Every ssh to the guest offers only its key (IdentitiesOnly): otherwise ssh offers every ssh-agent key
+# first, and with 6 or more of them the guest's sshd (6 tries) hangs up before this one is tried.
+ssh_guest() { ssh -i "$KEY" -p "$SSH_PORT" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes ops@127.0.0.1 "$@"; }
 
 case "${1:-}" in
-  --ssh) shift; exec ssh -t -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR ops@127.0.0.1 "$@" ;;
-  --fresh) rm -f "$DISK" "$SEED" "$IMG/provisioned" ;;
-  --stop) echo "vm: close the QEMU window to switch the guest off"; exit 0 ;;
+  --ssh) shift; exec ssh -t -i "$KEY" -p "$SSH_PORT" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR ops@127.0.0.1 "$@" ;;
+  --fresh) rm -f "$DISK" "$SEED" "$IMG/provisioned" "$SUM" ;;
+  --stop)
+    # The window ignores its close button (and so the volunteer's Alt+F4): shut the guest down from inside.
+    # (poweroff's own exit status can be lost as the guest's sshd stops, so reachability decides.)
+    if ssh_guest true </dev/null 2>/dev/null; then
+      ssh_guest sudo systemctl poweroff </dev/null 2>/dev/null || true
+      echo "vm: the guest is shutting down; its window closes when it is off"
+    else
+      echo "vm: the guest didn't answer over SSH. Switch it off from its window: press Ctrl+Alt+M there if its"
+      echo "    menu is hidden, then choose Machine > Quit. (Or, when QEMU runs in Docker: docker stop oos-vm)"
+    fi
+    exit 0 ;;
   "") ;;
   *) sed -n '2,7p' "$(basename "$0")"; exit 1 ;;        # we are in vm/ now, so not "$0"
 esac
 
+# The window's keyboard grab is proven on X11 only. On a Wayland session (GNOME's default) QEMU runs
+# under XWayland, in Docker or (GDK_BACKEND=x11, below) on the host, and GNOME keeps Super and Alt+Tab.
+if [ -z "${OOS_IN_CONTAINER:-}" ] && { [ "${XDG_SESSION_TYPE:-}" = wayland ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+  echo "vm: note: this is a Wayland session, so the VM window can't take Super and Alt+Tab from your" >&2
+  echo "    desktop (Alt+F4 still can't close it). For the demo, log in with \"Ubuntu on Xorg\" (the gear" >&2
+  echo "    on the login screen), where the window takes the whole keyboard." >&2
+fi
 [ -r /dev/kvm ] && [ -w /dev/kvm ] || die "/dev/kvm is not usable by $(id -un): sudo usermod -aG kvm $(id -un), then log in again"
 if ! command -v qemu-system-x86_64 >/dev/null; then
   [ -z "${OOS_IN_CONTAINER:-}" ] && command -v docker >/dev/null ||
@@ -68,24 +88,48 @@ if [ ! -f "$BASE" ]; then
 fi
 
 [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C "oos-vm" -f "$KEY"
+seed_user_data() { sed "s|@SSH_KEY@|$(cat "$KEY.pub")|" user-data; }      # as the seed CD carries it
+sha() { sha256sum | cut -d' ' -f1; }
 
 if [ ! -f "$DISK" ]; then
   echo "vm: creating the guest's disk (20 GB, copy-on-write over the base image)"
   # A relative backing path, so the disk works whether QEMU runs on the host or in the container.
   qemu-img create -q -f qcow2 -b "$(basename "$BASE")" -F qcow2 "$DISK" 20G
   seed_dir="$(mktemp -d)"
-  sed "s|@SSH_KEY@|$(cat "$KEY.pub")|" user-data > "$seed_dir/user-data"
+  seed_user_data > "$seed_dir/user-data"
   printf 'instance-id: oos-%s\nlocal-hostname: oos\n' "$(date +%s)" > "$seed_dir/meta-data"
   xorriso -as mkisofs -quiet -o "$SEED" -V cidata -J -r "$seed_dir" 2>/dev/null
+  sha < "$seed_dir/user-data" > "$SUM"
   rm -rf "$seed_dir"
   echo "vm: first boot installs the desktop (several minutes, the window shows the console), then reboots into XFCE"
+else
+  # cloud-init applies vm/user-data once, at the first boot, so a change to it never reaches this
+  # guest. Say so. A guest made before vm/up kept $SUM: read it back from the guest's seed CD.
+  if [ ! -s "$SUM" ] && [ -f "$SEED" ]; then
+    seed_dir="$(mktemp -d)"
+    xorriso -osirrox on -indev "$SEED" -extract /user-data "$seed_dir/user-data" >/dev/null 2>&1 &&
+      sha < "$seed_dir/user-data" > "$SUM"
+    rm -rf "$seed_dir"
+  fi
+  if [ ! -s "$SUM" ]; then
+    echo "vm: note: vm/up can't tell which vm/user-data this guest was made from. If that file has changed" >&2
+    echo "    since, the guest lacks the change: vm/up --fresh rebuilds it (about 10 minutes, needs internet," >&2
+    echo "    then vm/agent)." >&2
+    sleep 3                                       # the VM window is about to cover the terminal
+  elif [ "$(cat "$SUM")" != "$(seed_user_data | sha)" ]; then
+    echo "vm: WARNING: vm/user-data has changed since this guest was made, and a guest never rereads it:" >&2
+    echo "    it lacks whatever was added since (packages for new effects, say). vm/up --fresh rebuilds" >&2
+    echo "    it from the current file: about 10 minutes, then vm/agent again. The rebuild downloads" >&2
+    echo "    packages, so it needs internet: don't start one just before a demo." >&2
+    sleep 3                                       # the VM window is about to cover the terminal
+  fi
 fi
 if [ ! -f "$IMG/provisioned" ]; then
   # Mark the guest provisioned once its desktop session is up, so the next boot drops the seed CD.
   # (Runs next to QEMU, on the host or in the container; host networking reaches the guest either way.)
   ( for _ in $(seq 240); do
       sleep 10
-      ssh -n -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+      ssh -n -i "$KEY" -p "$SSH_PORT" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
           -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes ops@127.0.0.1 \
           'loginctl list-sessions --no-legend | grep -q " demo seat0"' 2>/dev/null &&
         { touch "$IMG/provisioned"; echo "vm: the guest is provisioned and its desktop is up"; break; }
@@ -105,11 +149,28 @@ fi
 
 # The volunteer's devices as the guest kernel sees them: a USB keyboard and a USB tablet
 # (absolute pointer, so the cursor follows the host mouse without grabbing it).
+# The window takes the keyboard while the pointer is over it (grab-on-hover). On an X11 session that
+# includes Alt+Tab and Super; on Wayland GNOME keeps those (see the note above). Its close button
+# does nothing (window-close=off), so Alt+F4 can't close it. Its menu bar is hidden too where QEMU
+# has show-menubar (7.2 does; 6.2, Ubuntu 22.04's, doesn't and keeps the menu), so there is no
+# Machine menu to click, and Ctrl+Alt+Q, which works only while the menu shows, can't quit.
+# vm/up --stop switches it off; or Machine > Quit, after Ctrl+Alt+M if the menu is hidden.
+display=gtk,zoom-to-fit=on,show-cursor=off,grab-on-hover=on,window-close=off
+# An unknown -display key stops QEMU, and -version exits right after the options parse: a safe test.
+if qemu-system-x86_64 -display "$display,show-menubar=off" -version >/dev/null 2>&1; then
+  display="$display,show-menubar=off"
+fi
+# GTK on Wayland turns the grab into a request GNOME answers with an "inhibit shortcuts?" dialog in
+# front of the volunteer. Under XWayland (as QEMU in Docker always runs) there is no dialog.
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -n "${DISPLAY:-}" ] && [ -z "${GDK_BACKEND:-}" ]; then
+  export GDK_BACKEND=x11
+fi
 exec qemu-system-x86_64 \
   -name "Out of Sync guest" -enable-kvm -cpu host -smp 4 -m 4096 \
   -drive file="$DISK",if=virtio,format=qcow2 \
   "${seed[@]}" \
-  -device virtio-vga,xres=1280,yres=720 -display gtk,zoom-to-fit=on,show-cursor=off \
+  -device virtio-vga,xres=1280,yres=720 \
+  -display "$display" \
   -device qemu-xhci -device usb-kbd -device usb-tablet \
   "${audio[@]}" -device intel-hda -device hda-duplex,audiodev=snd0 \
   -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22 \
