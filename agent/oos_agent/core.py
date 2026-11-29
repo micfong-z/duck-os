@@ -54,6 +54,10 @@ class Effect:
     # and nothing new may start (enable answers "busy"). When played() returns the solo effect
     # itself ends too (reason "played"): its show is over, so it never lingers as an idle troll.
     solo = False
+    # An ambient effect is the OS's, not the audience's: phones never get it, and the server turns it
+    # on by itself during a round: "round" when every round starts, "random" now and then
+    # (contract/protocol.md, Rounds). None: an ordinary troll.
+    ambient = None
 
     async def start(self, params: Dict[str, int]) -> None:
         raise NotImplementedError
@@ -73,7 +77,7 @@ class Effect:
             "params": {k: vars(p) for k, p in self.params.items()},
             "default_duration_ms": self.default_duration_ms,
             "max_duration_ms": self.max_duration_ms, "cooldown_ms": self.cooldown_ms,
-            "solo": self.solo,
+            "solo": self.solo, "ambient": self.ambient,
         }
 
 
