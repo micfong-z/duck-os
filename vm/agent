@@ -167,7 +167,7 @@ echo "vm: installing the agent as a service in the guest"
 if [ "$backend" = qemu ]; then
   guest 'sudo install -m 644 /dev/stdin /etc/systemd/system/oos-agent.service' <<'UNIT'
 [Unit]
-Description=Out of Sync agent (kernel input backend; the game's effects on this desktop)
+Description=DuckOS agent (kernel input backend; the game's effects on this desktop)
 After=graphical.target
 Wants=graphical.target
 
