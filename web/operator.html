@@ -1067,6 +1067,7 @@ function render(snap, age) {
   $("escalate").className = "btn " + (rnd.on ? "stopone" : blocked ? "quiet" : "mint");
   // held or offline: the server sends no troll, whatever next_troll_ms says
   setHtml($("roundinfo"), !rnd.on ? "<span>No round running</span>" : room.held || !room.agent_online ? "<span>Next troll: <b>paused</b> while " + (room.held ? "held" : "offline") + "</span>"
+    : rnd.full === true ? "<span>Next troll: <b>waiting for a free slot</b></span>"     // at the cap: a due step adds nothing
     : `<span>Next troll in <b class="num">${rnd.next_troll_ms == null ? "?" : secs(rnd.next_troll_ms - age) + " s"}</b></span>`);
   const step = Number(rnd.step_s) || 30, an1 = ans("step"), an2 = ans("max");
   $("stepv").textContent = step + " s";

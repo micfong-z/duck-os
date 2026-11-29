@@ -143,6 +143,19 @@ feed(s, "ROUND STARTED: a new troll every 30 s. Press F9 to fight back", "Operat
      "Operator unleashed DRIFTING WINDOW (until stopped)", "Giddy Quokka unleashed DRUNK CURSOR (until stopped)")
 add("round", "Round in progress", "Trolls stay on until resynced; next troll in 12 s; the volunteer can press F9.", s)
 
+s = base("round", "board")                     # the captured round snapshot, then at its cap
+s["you"] = {"nick": "Giddy Quokka", "credits": 61}
+s["room"]["players"] = 112
+s["room"]["round"] = {"on": True, "step_s": 30, "next_troll_ms": 0, "full": True}
+s["room"]["cap"] = 8
+active_from_menu(s, [("input.key_lag", "The OS", UNTIL_STOPPED_MS - 241_000), ("window.drift", "The OS", UNTIL_STOPPED_MS - 211_000),
+                     ("input.drunk_cursor", "Giddy Quokka", UNTIL_STOPPED_MS - 184_000), ("input.mouse_lag", "The OS", UNTIL_STOPPED_MS - 151_000),
+                     ("input.stale_click", "Calm Heron", UNTIL_STOPPED_MS - 120_000), ("display.cursor_lag", "The OS", UNTIL_STOPPED_MS - 91_000),
+                     ("app.stutter", "Brave Ibis", UNTIL_STOPPED_MS - 64_000), ("input.layout_drift", "The OS", UNTIL_STOPPED_MS - 31_000)])
+feed(s, "ROUND STARTED: a new troll every 30 s. Press F9 to fight back", "Operator unleashed KEYBOARD LAG (until stopped)",
+     "Calm Heron unleashed STALE CLICK (until stopped)", "Brave Ibis unleashed STUTTERING APP (until stopped)")
+add("round_full", "Round at its cap", "Eight trolls on, the round's cap: the step is due but adds nothing until one is resynced (room.round.full).", s)
+
 s = base("challenge_running", "board")
 s["you"] = {"nick": "Giddy Quokka", "credits": 61}
 s["room"]["players"] = 112
