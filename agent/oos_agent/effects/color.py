@@ -8,6 +8,11 @@ typing go where they always do.
 stop() is an exact undo: picom is killed and xfwm4's compositing setting goes back to what it was.
 If the agent dies without cleaning up, the kernel stops picom (it is started to die with the
 agent), and the next agent puts xfwm4's setting back from a note left in /tmp (RESTORE_NOTE).
+
+On GNOME none of that applies: mutter is the compositor and cannot step aside. There the same
+channel rotation is a shader on everything the shell draws, put on and taken off by the agent's
+shell extension (gnome.py, ShellSwap below). It is held on a lease the agent keeps renewing, so
+the shell takes it off by itself within seconds of the agent dying.
 """
 from __future__ import annotations
 
@@ -19,8 +24,9 @@ import tempfile
 import time
 from typing import Dict, Optional
 
+from .. import gnome
 from ..core import Effect, Param
-from ..session import desktop_user, kill_group, run_as, spawn
+from ..session import desktop_env, desktop_user, kill_group, run_as, spawn
 
 log = logging.getLogger("oos.color")
 
@@ -226,6 +232,65 @@ class Compositor:
 COMPOSITOR = Compositor()
 
 
+class ShellSwap:
+    """GNOME: the channel rotation as a shader inside the shell (gnome.py). The stand-in for
+    Compositor there; `turns` is what is on now (0: nothing)."""
+
+    def __init__(self):
+        self.lease = gnome.Lease("ColorSwap", "0", "0")
+        self.turns = 0
+
+    def recover(self) -> None:
+        """After an agent that died mid-effect: take the swap off now rather than when its lease
+        runs out. Does nothing when the shell or the extension is not up."""
+        if not self.lease.held:
+            gnome.call("ColorSwap", "0", "0")
+
+    async def start(self, turns: int) -> None:
+        await self.stop()
+        if not await asyncio.to_thread(gnome.ensure):
+            raise RuntimeError(f"the GNOME Shell extension {gnome.UUID} is not installed or not answering")
+        before = await asyncio.to_thread(_sample)
+        self.lease.on = str(turns)
+        if not await asyncio.to_thread(self.lease.take):
+            await self.stop()
+            raise RuntimeError("GNOME Shell did not put the colour shader on")
+        self.turns = turns
+        # The shell draws the recoloured frame a moment after it answers; a frozen screen copied
+        # before then would hold the old colours under the swap.
+        if not await _until(lambda: _painted(before, _sample()), FIRST_FRAME_S):
+            log.warning("the shell has not painted a recoloured frame after %.1f s; going on", FIRST_FRAME_S)
+
+    def running(self) -> bool:
+        return self.turns != 0 and self.lease.held
+
+    async def stop(self) -> None:
+        was, self.turns = self.turns, 0
+        if was or self.lease.held:
+            if not await asyncio.to_thread(self.lease.release):
+                log.warning("GNOME Shell did not confirm the colour shader is off; its lease ends it")
+
+
+SHELL = ShellSwap()
+
+
+def swapped() -> str:
+    """How the screen's channels are reordered right now ("gbr", "brg"), or "" when they are not,
+    or when it is picom doing it (which leaves a marked copy alone by itself). GNOME's shader
+    recolours every window, so a copy of the swapped screen has to be turned back before it is
+    shown (display.ScreenFreeze)."""
+    return ColorSwap.SWIZZLE.get(SHELL.turns, "") if SHELL.running() else ""
+
+
+def effects() -> list:
+    """What build() lists. On XFCE always the colour swap. On GNOME only when the shell extension
+    is installed (fixed when the image is built): without it the effect could only ever refuse."""
+    if desktop_env() == "gnome" and not gnome.extension_installed():
+        log.warning("GNOME without the shell extension %s: the colour swap is not offered", gnome.UUID)
+        return []
+    return [ColorSwap()]
+
+
 class ColorSwap(Effect):
     """Every colour on screen has its red, green and blue channels rotated, live. turns=1 shows
     the screen as GBR (red shows as blue, green as red, blue as green); turns=2 rotates one step
@@ -241,16 +306,23 @@ class ColorSwap(Effect):
 
     SWIZZLE = {1: "gbr", 2: "brg"}
 
-    def __init__(self, compositor: Compositor = COMPOSITOR):
-        self.compositor = compositor
+    def __init__(self, compositor: Compositor = COMPOSITOR, shell: ShellSwap = SHELL):
+        self.compositor, self.shell = compositor, shell
         try:
             compositor.recover()                # a previous agent may have died mid-effect
+            if desktop_env() == "gnome":
+                shell.recover()
         except Exception:
             log.exception("could not check for an unclean exit")
 
     async def start(self, params: Dict[str, int]):
         turns = self.params["turns"].clamp(params.get("turns", 1))
+        if desktop_env() == "gnome":
+            await self.shell.start(turns)
+            return
         await self.compositor.start(SHADER % self.SWIZZLE[turns])
 
     async def stop(self):
+        if desktop_env() == "gnome":
+            await self.shell.stop()
         await self.compositor.stop()

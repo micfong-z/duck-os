@@ -12,6 +12,10 @@ RESTORE_NOTE before anything changes. stop() puts every value back exactly and d
 properties that were not there before. xfconf keeps settings on disk, so if the agent dies with
 the clock blank, the next agent puts it back from the note (when it starts, and before each start).
 
+On GNOME the clock is the top bar's, inside the shell: there the agent's shell extension hides it
+and shows it again (ShellClock below, gnome.py). The top bar is not a window, but it reserves its
+space in the work area, which keeps the clocks off it.
+
 How the clocks are drawn: each clock is an overlay layer (overlay.py: an override-redirect window
 with an empty input shape, so it never takes focus and every click goes through it), shaped to a
 round face with a digital readout underneath. The face is drawn once with Pillow and kept on the X
@@ -45,9 +49,10 @@ from typing import Dict, List, Optional, Tuple
 from Xlib import X
 from Xlib.ext import shape
 
+from .. import gnome
 from ..core import Effect, Param
 from ..overlay import Layer, Overlay
-from ..session import desktop_user, run_as
+from ..session import desktop_env, desktop_user, run_as
 from .display import OVERLAY
 
 log = logging.getLogger("oos.clocks")
@@ -274,6 +279,40 @@ class PanelClock:
 
 
 PANEL = PanelClock()
+
+
+class ShellClock:
+    """GNOME: the top bar's clock, hidden by the agent's shell extension (gnome.py) and shown again.
+    The stand-in for PanelClock there, with the same hide/restore/recover/saved. Nothing is saved
+    on disk: the shell holds the change on a lease the agent renews, and shows the clock again by
+    itself within seconds of the agent dying, so there is no restore note."""
+
+    def __init__(self):
+        self.lease = gnome.Lease("HideClock", "true", "false")
+        self.saved: Optional[dict] = None       # not None while we hold the clock hidden
+
+    def hide(self, user) -> bool:
+        if not gnome.ensure():
+            log.warning("top bar clock: the shell extension %s is not answering; the clock stays", gnome.UUID)
+            return False
+        if not self.lease.take():
+            log.warning("top bar clock: the shell did not hide it; the clock stays")
+            return False
+        self.saved = {}
+        return True
+
+    def restore(self) -> bool:
+        saved, self.saved = self.saved, None
+        if saved is None:
+            return True
+        return self.lease.release()
+
+    def recover(self) -> None:
+        if self.saved is None and not self.lease.held:
+            gnome.call("HideClock", "false", "0")
+
+
+SHELL_CLOCK = ShellClock()
 
 
 # --- the maths ---------------------------------------------------------------------------------
@@ -640,6 +679,8 @@ class ClockSwarm(Effect):
         self.frames = 0
         try:
             panel.recover()                     # a previous agent may have died with the clock blank
+            if panel is PANEL and desktop_env() == "gnome":
+                SHELL_CLOCK.recover()           # show it now rather than when the lease runs out
         except Exception:
             log.exception("could not check for an unclean exit")
         _drop_debug()
@@ -683,6 +724,8 @@ class ClockSwarm(Effect):
 
     async def start(self, params: Dict[str, int]) -> None:
         await self.stop()
+        if self.panel is PANEL and desktop_env() == "gnome":
+            self.panel = SHELL_CLOCK            # the top bar's clock, not an xfce4-panel plugin
         await asyncio.to_thread(self.panel.recover)
         interval = self.params["interval_s"].clamp(params.get("interval_s", self.params["interval_s"].default))
         count = self.params["max_clocks"].clamp(params.get("max_clocks", self.params["max_clocks"].default))

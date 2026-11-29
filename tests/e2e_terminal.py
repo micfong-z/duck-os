@@ -27,24 +27,41 @@ import termios
 import time
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import ENV, Rfb, check, find_window, keylog_window, operator, results, tap  # noqa: E402
+from e2e import ENV, GNOME, Rfb, check, find_window, keylog_window, operator, results, tap  # noqa: E402
 
 ENTER_ALT, LEAVE_ALT = b"\x1b[?1049h", b"\x1b[?1049l"
 TERMINAL = (540, 415, 700, 260)          # inside the desktop's terminal window, default layout
 SENTINEL = "/home/demo/oos-sentinel.txt"
 HAND = (200, 650)                         # empty black desktop in the default layout
 FRESH = f"Terminal - demo@{socket.gethostname()}: ~"   # the window the effect opens for the scare
+DESK = "^Terminal - demo@.*: /$"                         # the desktop's own terminal (started in /)
+if GNOME:                                                # gnome-terminal's titles; it starts in ~
+    FRESH = f"demo@{socket.gethostname()}: ~"
+    DESK = "^demo@.*: ~$"
 
 
 def x(*argv):
     return subprocess.run(argv, env=ENV, capture_output=True, text=True).stdout.strip()
 
 
+def scare_pids():
+    """GNOME: the scare's own terminal server (docs/GNOME.md). Its title there is the same as the
+    volunteer's own terminal's, so its windows are told apart by which server they belong to."""
+    return subprocess.run(["pgrep", "-u", "demo", "-f", "^/usr/libexec/gnome-terminal-server --app-id org.outofsync.Scare$"],
+                          capture_output=True, text=True).stdout.split()
+
+
 def fresh_windows():
-    return [w for w in x("xdotool", "search", "--name", "^" + FRESH.replace(".", "\\.") + "$").split() if w]
+    found = [w for w in x("xdotool", "search", "--name", "^" + FRESH.replace(".", "\\.") + "$").split() if w]
+    if GNOME:
+        pids = scare_pids()
+        return [w for w in found if x("xdotool", "getwindowpid", w) in pids]
+    return found
 
 
 def front_name():
+    if GNOME and x("xdotool", "getactivewindow", "getwindowpid") not in scare_pids():
+        return "(not the scare's) " + x("xdotool", "getactivewindow", "getwindowname")
     return x("xdotool", "getactivewindow", "getwindowname")
 
 
@@ -113,7 +130,7 @@ async def run():
 
     # A just-started session is still opening its windows (the desktop's own terminal among them):
     # let it settle, or a late window takes focus and changes what the terminal looks like.
-    wait_for(lambda: x("xdotool", "search", "--class", "xfce4-terminal") != "", 30)
+    wait_for(lambda: x("xdotool", "search", "--class", "gnome-terminal" if GNOME else "xfce4-terminal") != "", 30)
     time.sleep(3)
     with open(SENTINEL, "w") as fh:
         fh.write("still here\n")
@@ -124,6 +141,21 @@ async def run():
 
     def pointer_lit():
         return rfb.lit_pixels(HAND[0] - 2, HAND[1] - 2)[0]
+
+    pointer_back = pointer_lit                  # the real pointer is drawn at the hand
+    if GNOME:
+        # GNOME's wallpaper is lit, not black, so "lit" alone says nothing there: count the pixels
+        # that differ from the same spot read with the pointer parked elsewhere. (Hidden is still
+        # pointer_lit() == 0: the crash and restart pictures are black.)
+        rfb.pointer(640, 700)
+        time.sleep(0.4)
+        rfb.lit_pixels(HAND[0] - 2, HAND[1] - 2)
+        wallpaper = rfb.last
+        rfb.pointer(*HAND)
+        time.sleep(0.4)
+
+        def pointer_back():                     # noqa: F811
+            return rfb.changed_pixels(HAND[0] - 2, HAND[1] - 2, wallpaper)[0]
     try:
         keylog_window()                           # keys typed by the test land here
         drain(idle, 1.0)
@@ -177,7 +209,7 @@ async def run():
         time.sleep(0.2)                                 # the reboot has 1.5 s of calm: check quickly
         rebooted = time.monotonic()
         back = crop(*TERMINAL)
-        lit, windows, focused = pointer_lit(), fresh_windows(), front_name()
+        lit, windows, focused = pointer_back(), fresh_windows(), front_name()
         dt, sym = tap(rfb, "w", timeout=0.6)
         check("reboot: keys arrive again", sym == "w" and dt is not None and dt < 0.3, f"{sym!r}")
         check("reboot: idle terminal gets its own screen back", LEAVE_ALT in seen)
@@ -220,7 +252,7 @@ async def run():
         time.sleep(0.5)
         check("stop mid-crash: the panic layer is gone", find_window("oos-picture") == "")
         check("stop mid-crash: idle terminal gets its own screen back", LEAVE_ALT in drain(idle, 0.5))
-        check("stop mid-crash: the real pointer is back", pointer_lit() > 10, f"{pointer_lit()} lit pixels")
+        check("stop mid-crash: the real pointer is back", pointer_back() > 10, f"{pointer_back()} lit pixels")
         check("stop mid-crash: desktop terminal looks exactly as before", crop(*TERMINAL) == before)
         check("stop mid-crash: the fresh terminal is closed", wait_for(lambda: fresh_windows() == [], 3))
 
@@ -229,7 +261,7 @@ async def run():
 
         # Every terminal busy: no idle shell anywhere. It must still land, in front.
         idle_proc.kill()
-        desk = x("xdotool", "search", "--name", "^Terminal - demo@.*: /$").split()
+        desk = x("xdotool", "search", "--name", DESK).split()
         if desk:
             x("xdotool", "windowactivate", "--sync", desk[-1])
             x("xdotool", "type", "--delay", "20", "sleep 120")

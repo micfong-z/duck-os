@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import List, Tuple
 
+from ..session import desktop_env
+
 MONO = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
 MONO_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
 SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
@@ -105,6 +107,8 @@ def boot(width: int, height: int, shown: int):
     font, bold = _font(MONO, 16), _font(MONO_BOLD, 16)
     y = 8
     for status, text in BOOT[:shown]:
+        if "lightdm" in text and desktop_env() == "gnome":
+            text = "Started gdm.service - GNOME Display Manager."
         x = 8
         if status:
             colour = GREEN if status == "OK" else RED

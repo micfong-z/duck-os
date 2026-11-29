@@ -1,5 +1,5 @@
 #!/bin/sh
-# Container desktop: Xvnc + XFCE as user "demo", noVNC on :6080, and the agent.
+# Container desktop: Xvnc + XFCE (or GNOME, with OOS_DE=gnome) as user "demo", noVNC on :6080, and the agent.
 # The browser reaches the desktop through the agent's VNC proxy (:5902), never :5901 directly.
 set -u
 export DISPLAY=:1 HOME=/home/demo XDG_RUNTIME_DIR=/tmp/runtime-demo
@@ -17,7 +17,33 @@ until as_demo xdpyinfo >/dev/null 2>&1; do
   sleep 0.2
 done
 
-as_demo dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
+# OOS_DE is baked into the image by docker/Dockerfile: xfce (the default) or gnome.
+case "${OOS_DE:-xfce}" in
+  gnome)
+    # GNOME Shell on X11, with no systemd and no gnome-session: a session bus at the standard
+    # address, then the shell itself, which is window manager, compositor and panel in one.
+    # It draws with Mesa's software renderer through the X server's GLX. See docs/GNOME.md.
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_DESKTOP=gnome XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
+    # The shell also wants a system bus (it stops at startup without one), and it must not take
+    # the image's leftover /run/systemd/seats for a running logind, which it would then call.
+    rm -rf /run/systemd/seats
+    mkdir -p /run/dbus && rm -f /run/dbus/pid && dbus-uuidgen --ensure
+    dbus-daemon --system --fork >/tmp/dbus-system.log 2>&1
+    rm -f "$XDG_RUNTIME_DIR/bus"
+    as_demo dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --nofork --nopidfile \
+      >/tmp/dbus.log 2>&1 &
+    i=0
+    until [ -S "$XDG_RUNTIME_DIR/bus" ]; do
+      i=$((i + 1)); [ "$i" -gt 50 ] && { echo "session bus did not start"; cat /tmp/dbus.log; exit 1; }
+      sleep 0.2
+    done
+    ( cd "$HOME" && as_demo gnome-shell --x11 >/tmp/gnome.log 2>&1 ) &
+    ;;
+  *)
+    as_demo dbus-launch --exit-with-session startxfce4 >/tmp/xfce.log 2>&1 &
+    ;;
+esac
 # The desktop has no password of its own, so the websocket needs OOS_DESKTOP_TOKEN in its URL
 # (?token=...). The noVNC files are public; without the token nothing connects.
 umask 077
@@ -27,8 +53,33 @@ websockify --web /usr/share/novnc --token-plugin TokenFile --token-source /tmp/o
   >/tmp/websockify.log 2>&1 &
 
 # Two ordinary apps for the volunteer, once the session is up.
-( sleep 4; as_demo mousepad /home/demo/notes.txt >/dev/null 2>&1 &
-  sleep 1; as_demo xfce4-terminal --geometry 72x14+600+360 >/dev/null 2>&1 & ) &
+case "${OOS_DE:-xfce}" in
+  gnome)
+    # The shell opens in the overview, which hides the desktop. Wait for the overview, close it
+    # (asking before it has opened does nothing), then start the apps. If it has not opened 5 s
+    # after the shell first answered, carry on without it.
+    ( overview() {
+        method="$1"; shift
+        as_demo gdbus call --session --timeout 2 -d org.gnome.Shell -o /org/gnome/Shell \
+          -m "org.freedesktop.DBus.Properties.$method" org.gnome.Shell OverviewActive "$@" 2>/dev/null
+      }
+      i=0; answered=0; seen=0
+      while [ "$i" -lt 300 ]; do
+        case "$(overview Get)" in
+          *true*) seen=1; overview Set '<false>' >/dev/null ;;
+          *false*) [ "$seen" = 1 ] && break; answered=$((answered + 1)); [ "$answered" -gt 25 ] && break ;;
+        esac
+        i=$((i + 1)); sleep 0.2
+      done
+      cd "$HOME"
+      as_demo gnome-text-editor /home/demo/notes.txt >/dev/null 2>&1 &
+      sleep 2; as_demo gnome-terminal --geometry 72x14+600+360 >/dev/null 2>&1 & ) &
+    ;;
+  *)
+    ( sleep 4; as_demo mousepad /home/demo/notes.txt >/dev/null 2>&1 &
+      sleep 1; as_demo xfce4-terminal --geometry 72x14+600+360 >/dev/null 2>&1 & ) &
+    ;;
+esac
 
 # The agent is supervised: if it dies or is reset it comes back with every effect off.
 while true; do

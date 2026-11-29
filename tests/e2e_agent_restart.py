@@ -19,11 +19,18 @@ import sys
 import time
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import check, find_window, operator, results, x  # noqa: E402
+from e2e import GNOME, check, find_window, operator, results, x  # noqa: E402
 from e2e_terminal import ENTER_ALT, LEAVE_ALT, drain, drain_until, shell, wait_for  # noqa: E402
 
 AGENT = "python3 -m oos_agent"
 SCARE = "^xfce4-terminal --disable-server .*exec sleep 86399$"     # the scare terminal's command line
+TERMINAL = "xfce4-terminal"                                         # the desktop's own terminals (process name)
+if GNOME:
+    # GNOME (docs/GNOME.md): every gnome-terminal window belongs to a server process. The scare
+    # runs in a server of its own, so its command line is what tells it from the volunteer's.
+    GNOME_SERVER, GNOME_APP_ID = "/usr/libexec/gnome-terminal-server", "org.outofsync.Scare"
+    SCARE = f"^{GNOME_SERVER} --app-id {GNOME_APP_ID}$"
+    TERMINAL = "gnome-terminal-"                                    # gnome-terminal-server, as /proc cuts it
 
 
 def pgrep(*args):
@@ -44,7 +51,15 @@ def scare_terminals():
 
 def desk_terminals():
     """The volunteer's own terminals: every xfce4-terminal that is not a scare terminal."""
-    return sorted(set(pgrep("-u", "demo", "-x", "xfce4-terminal")) - set(scare_terminals()))
+    return sorted(set(pgrep("-u", "demo", "-x", TERMINAL)) - set(scare_terminals()))
+
+
+def shell_bus():
+    """GNOME: the session's XDG_RUNTIME_DIR and bus address, as env words, read off the shell."""
+    pid = (pgrep("-u", "demo", "-x", "gnome-shell") or [""])[0]
+    raw = subprocess.run(["runuser", "-u", "demo", "--", "cat", f"/proc/{pid}/environ"], capture_output=True).stdout
+    return [item.decode() for item in raw.split(b"\0")
+            if item.startswith((b"XDG_RUNTIME_DIR=", b"DBUS_SESSION_BUS_ADDRESS="))]
 
 
 def kill_agent():
@@ -116,10 +131,20 @@ async def mid_scare(op):
 async def leftover(op):
     """A scare terminal that is not the agent's child, so nothing kills it with the agent: only the
     next agent's start can close it."""
-    subprocess.Popen(["runuser", "-u", "demo", "--", "env", "DISPLAY=:1", "HOME=/home/demo",
-                      "xfce4-terminal", "--disable-server", "--title=oos-test leftover", "--dynamic-title-mode=none",
-                      "-x", "sh", "-c", "stty -echo -icanon 2>/dev/null; exec sleep 86399"],
-                     start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    hold = ["sh", "-c", "stty -echo -icanon 2>/dev/null; exec sleep 86399"]
+    quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if GNOME:
+        env = ["runuser", "-u", "demo", "--", "env", "DISPLAY=:1", "HOME=/home/demo", *shell_bus()]
+        subprocess.Popen(env + [GNOME_SERVER, "--app-id", GNOME_APP_ID], start_new_session=True, **quiet)
+        owned = env + ["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path",
+                       "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", GNOME_APP_ID]
+        wait_for(lambda: "true" in subprocess.run(owned, capture_output=True, text=True).stdout, 8)
+        subprocess.run(env + ["gnome-terminal", "--app-id", GNOME_APP_ID, "--title=oos-test leftover", "--", *hold],
+                       timeout=10, **quiet)
+    else:
+        subprocess.Popen(["runuser", "-u", "demo", "--", "env", "DISPLAY=:1", "HOME=/home/demo",
+                          "xfce4-terminal", "--disable-server", "--title=oos-test leftover", "--dynamic-title-mode=none",
+                          "-x", *hold], start_new_session=True, **quiet)
     try:
         up = wait_for(lambda: scare_terminals() != [] and find_window("oos-test leftover") != "", 10)
         check("leftover: a stray scare terminal is open", up)

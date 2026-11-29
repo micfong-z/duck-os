@@ -32,7 +32,7 @@ import time
 
 sys.path.insert(0, "/opt/oos/tests")
 sys.path.insert(0, "/opt/oos/agent")
-from e2e import ENV, XK, Rfb, check, keylog_window, operator, results, tap, x  # noqa: E402
+from e2e import ENV, GNOME, XK, Rfb, check, keylog_window, operator, results, shell_state, tap, x  # noqa: E402
 from oos_agent.effects.clocks import DEBUG_JSON, DIGITS, RESTORE_NOTE, layout  # noqa: E402
 
 EFFECT = "time.clock_swarm"
@@ -46,13 +46,19 @@ def xfq(*args):
 
 
 def clock_plugins():
+    if GNOME:                               # the top bar's one clock
+        return ["top-bar"]
     out = xfq("-l", "-v").stdout
     return sorted(p for p, _, v in (line.partition(" ") for line in out.splitlines())
                   if p.startswith("/plugins/plugin-") and p.count("/") == 2 and v.strip() == "clock")
 
 
 def panel_props():
-    """Every property of every clock plugin, value read exactly (spaces included)."""
+    """Every property of every clock plugin, value read exactly (spaces included). On GNOME the
+    clock has one thing the effect changes: whether the agent's shell extension holds it hidden
+    (an extension that is not switched on yet holds nothing)."""
+    if GNOME:
+        return {"clock_hidden": bool((shell_state() or {}).get("clock_hidden"))}
     plugins = clock_plugins()
     props = {}
     for line in xfq("-l").stdout.splitlines():
@@ -65,6 +71,8 @@ def panel_props():
 
 def blank(props):
     """Every clock plugin shows nothing: digital mode, both formats a single space."""
+    if GNOME:
+        return props == {"clock_hidden": True}
     plugins = clock_plugins()
     return bool(plugins) and all(props.get(f"{p}/mode") == "2" and props.get(f"{p}/digital-time-format") == " "
                                  and props.get(f"{p}/digital-date-format") == " " for p in plugins)
@@ -85,12 +93,16 @@ def pixel(img, px, py):
 def panel_clock_ink(img):
     """Dark pixels where the default panel shows its clock (right end of the top panel)."""
     w = img[0]
+    if GNOME:           # light pixels in the middle of the black top bar, where it shows date and time
+        return sum(1 for px in range(w // 2 - 80, w // 2 + 80) for py in range(0, 32) if max(pixel(img, px, py)) > 160)
     return sum(1 for px in range(w - 120, w - 40) for py in range(0, 24) if max(pixel(img, px, py)) < 90)
 
 
 def panel_rest(img):
     """The top panel's right part left of the clock (pager and tray): moves if the clock's width changes."""
     w = img[0]
+    if GNOME:           # the top bar's two ends: the workspace dots and the system menu
+        return b"".join(pixel(img, px, py) for py in range(0, 32) for px in [*range(0, 200), *range(w - 200, w)])
     return b"".join(pixel(img, px, py) for py in range(0, 24) for px in range(w - 330, w - 125))
 
 
@@ -309,10 +321,15 @@ async def run():
     try:
         # This desktop always has a panel clock: if xfconf cannot be read, that is a regression to
         # report, not a reason to skip every panel check.
-        listing = xfq("-l", "-v")
-        check("xfconf-query reads the panel's settings", listing.returncode == 0,
-              (listing.stderr or "").strip()[:120])
-        has_panel = listing.returncode == 0 and bool(clock_plugins())
+        if GNOME:
+            # GNOME (docs/GNOME.md): the clock is the top bar's, hidden by the agent's shell extension.
+            # The agent switches the extension on when it first needs it, so it may not answer yet.
+            has_panel = True
+        else:
+            listing = xfq("-l", "-v")
+            check("xfconf-query reads the panel's settings", listing.returncode == 0,
+                  (listing.stderr or "").strip()[:120])
+            has_panel = listing.returncode == 0 and bool(clock_plugins())
         props0 = panel_props()
         img0 = screen()
         ink0 = panel_clock_ink(img0) if has_panel else 0
@@ -336,7 +353,7 @@ async def run():
         check("no clock ever gets less wrong", not seen.shrank, str(seen.shrank[:3]))
         last = next((j for _, _, j in reversed(seen.samples) if j), None)
         if last:
-            ok, rects = placement_ok(last, 27)
+            ok, rects = placement_ok(last, 32 if GNOME else 27)
             check("clocks overlap neither each other nor the panel", ok, str(rects))
             c = last["clocks"][0]
             under = pointer_child(c["x"] + c["w"] // 2, c["y"] + c["d"] // 2, rfb)
@@ -357,7 +374,9 @@ async def run():
         check("stop: the focused window is unchanged", active() == keylog)
 
         # --- a customised panel clock, ended by STOP ALL ----------------------------------------
-        if has_panel:
+        if has_panel and GNOME:
+            custom = panel_props()               # the top bar's clock has no settings the effect touches
+        elif has_panel:
             plugin = clock_plugins()[0]
             xfq("-p", f"{plugin}/mode", "--create", "-t", "uint", "--set=0")
             xfq("-p", f"{plugin}/digital-time-format", "--create", "-t", "string", "--set= %H:%M:%S ")
@@ -438,7 +457,8 @@ async def run():
         await op.call(t="op.reset_round")
         check("fire once more", await op.call(t="op.fire", effect=EFFECT, ttl_ms=20000) == "ok")
         check("the pair is up and the restore note written",
-              wait_for(lambda: len(clock_windows()) == 2 and (not has_panel or os.path.exists(RESTORE_NOTE)), 3))
+              wait_for(lambda: len(clock_windows()) == 2 and (not has_panel or (
+                  blank(panel_props()) if GNOME else os.path.exists(RESTORE_NOTE))), 3))
         subprocess.run(["pkill", "-KILL", "-f", "python3 -m oos_agent"])
         check("agent killed: the X server removes every clock", wait_for(lambda: not clock_windows(), 3),
               str(clock_windows()))

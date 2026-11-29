@@ -7,7 +7,9 @@ tools/demo pipes this file into whichever desktop holds the game and runs it the
 "python3 - ARGS": through docker exec for the browser desktop and the Docker VM, and over ssh
 with sudo for the QEMU guest. Nothing is installed in the guest, so changing this file needs no
 reprovisioning. It uses only the standard library and tools every desktop already has: wmctrl,
-xdotool and xset, plus python3-gi for Mousepad's settings.
+xdotool and xset, plus python3-gi for Mousepad's settings. On a GNOME desktop (docs/GNOME.md) the
+notes are in gnome-text-editor and the terminal is gnome-terminal; it tells by which window manager
+owns the session.
 
   mode=reset   close every app window except the panel and the desktop, put ~/notes.txt back,
                reopen the notes and one terminal where the desktop's start-up puts them, and
@@ -58,6 +60,30 @@ SESSION = {
 KEEP_CLASSES = {"xfce4-panel", "xfdesktop"}         # the panel and the desktop (sticky windows)
 SINGLE_INSTANCE = {"mousepad", "xfce4-terminal"}    # a leftover process would swallow the relaunch
 SHELLS = {"bash", "sh", "dash", "zsh", "fish"}
+
+# The same for a GNOME desktop (docs/GNOME.md), used only when gnome-shell owns the session
+# (use_gnome() below). Process names are as /proc shows them, cut at 15 characters. The notes are
+# in gnome-text-editor, the terminal is gnome-terminal (every window of it belongs to one
+# gnome-terminal-server). The top bar and the background are the shell's own drawing, not windows.
+GNOME = False
+GNOME_TERMINAL = ["gnome-terminal", "--geometry", "72x14+600+360"]
+GNOME_SESSION = {
+    "gnome-shell", "gnome-session-b", "gnome-session-c", "mutter-x11-fram", "gjs", "gsd-xsettings",
+    "ibus-daemon", "ibus-x11", "ibus-extension-", "xdg-desktop-por", "gnome-keyring-d", "dbus-broker",
+    "dbus-broker-lau", "gnome-shell-cal", "evolution-alarm",
+}
+GNOME_KEEP_CLASSES = {"gnome-shell", "gjs", "ding"}         # desktop icons, if that extension is on
+GNOME_SINGLE_INSTANCE = {"gnome-text-edit", "gnome-terminal-", "gnome-terminal"}
+
+
+def use_gnome():
+    """Switch this script to the GNOME desktop's names. Called once, before anything else looks."""
+    global GNOME, TERMINAL, SESSION, KEEP_CLASSES, SINGLE_INSTANCE
+    GNOME = True
+    TERMINAL = GNOME_TERMINAL
+    SESSION = SESSION | GNOME_SESSION
+    KEEP_CLASSES = GNOME_KEEP_CLASSES
+    SINGLE_INSTANCE = GNOME_SINGLE_INSTANCE
 
 lines, problems = [], []
 
@@ -162,7 +188,7 @@ def wait_gone(pids, timeout):
 
 def session_owner(table):
     """(pid, uid) of the window manager: whoever runs it owns the desktop."""
-    for comm in ("xfwm4", "xfce4-session", "xfce4-panel"):
+    for comm in ("xfwm4", "xfce4-session", "xfce4-panel", "gnome-shell"):
         for pid, (uid, _, _, name) in table.items():
             if name == comm and uid != 0:
                 return pid, uid
@@ -272,6 +298,13 @@ class Desktop:
     def windows(self):
         """[{id, desk, pid, cls, title}] of every managed window (wmctrl -lpx)."""
         rc, out = self.run("wmctrl", "-lpx")
+        for _ in range(5 if GNOME else 0):
+            # GNOME: a window that has just been destroyed can stay in the shell's client list for
+            # a moment (longer while the overview shows), and wmctrl then fails on it. Ask again.
+            if rc == 0:
+                break
+            time.sleep(0.2)
+            rc, out = self.run("wmctrl", "-lpx")
         if rc != 0:
             raise RuntimeError("wmctrl cannot list the windows: " + out.strip()[:200])
         found = []
@@ -330,11 +363,30 @@ def kept(win, protected):
 
 
 def is_notes(win):
+    if GNOME:                       # WM_CLASS "gnome-text-editor", "gnome-text-editor"
+        return "texteditor" in win["cls"].lower().replace("-", "") and "notes.txt" in win["title"]
     return instance(win) == "mousepad" and "notes.txt" in win["title"]
 
 
 def is_terminal(win):
+    if GNOME:                       # WM_CLASS "org.gnome.Terminal", "Gnome-terminal"
+        return "gnome-terminal" in win["cls"].lower() or "org.gnome.terminal" in win["cls"].lower()
     return instance(win) == "xfce4-terminal"
+
+
+def text_editor_data(d):
+    """GNOME: where gnome-text-editor keeps its saved session and its drafts of unsaved text."""
+    data = d.env.get("XDG_DATA_HOME") or os.path.join(d.home, ".local", "share")
+    return os.path.join(data, "org.gnome.TextEditor")
+
+
+def unsaved(d, win):
+    """Do the notes have unsaved changes? Mousepad's title says so. gnome-text-editor only says so
+    inside its header bar, but it keeps a draft of unsaved text on disk (from about 3 s after the
+    change until it is saved or undone)."""
+    if GNOME:
+        return bool(glob.glob(os.path.join(text_editor_data(d), "drafts", "*")))
+    return win["title"].startswith("*")
 
 
 def is_firefox(win):
@@ -427,6 +479,20 @@ def reset_mousepad_state(d):
         problem("cannot reset Mousepad's saved session (python3-gi): " + out.strip()[-200:])
 
 
+def reset_text_editor_state(d):
+    """GNOME: gnome-text-editor keeps its last session (open files, unsaved drafts, the window's
+    size) in its data directory and offers it again at the next start. It was killed, so that
+    goes; the settings themselves are left alone."""
+    base = text_editor_data(d)
+    for path in [os.path.join(base, "session.gvariant")] + glob.glob(os.path.join(base, "drafts", "*")):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            problem(f"cannot remove Text Editor's saved session {path}: {exc}")
+
+
 def forget_firefox_session(d):
     """Firefox was killed, not quit, so its next start offers "Open previous tabs?". Its saved
     session goes (cookies, so a site's consent choices, stay)."""
@@ -475,15 +541,38 @@ def arrange_for_video(d, notes, term, fox):
         except (IndexError, ValueError):
             el, er, et, eb = 0, 0, 0, 0
         d.run("wmctrl", "-ir", hex(wid), "-b", "remove,maximized_vert,maximized_horz")
+        if GNOME:
+            # A header-bar window has no frame; its X window has an invisible border for its shadow
+            # instead (left, right, top, bottom), which the cell must not count.
+            rc, out = d.run("xprop", "-id", str(wid), "_GTK_FRAME_EXTENTS")
+            try:
+                gl, gr, gt, gb = (int(v) for v in out.split("=", 1)[1].split(","))
+            except (IndexError, ValueError):
+                gl, gr, gt, gb = 0, 0, 0, 0
+            fx, fy, fw, fh = fx - gl, fy - gt, fw + gl + gr, fh + gt + gb
         d.run("wmctrl", "-ir", hex(wid), "-e", "0,%d,%d,%d,%d" % (fx, fy, fw - el - er, fh - et - eb))
 
 
+def close_overview(d):
+    """GNOME: leave the shell's overview, which hides every window (and slows down how fast a
+    closed window leaves the window list)."""
+    d.run("gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell",
+          "--method", "org.freedesktop.DBus.Properties.Set", "org.gnome.Shell", "OverviewActive", "<false>")
+
+
 def reset(d, table, protected, uid, text, video):
+    if GNOME:
+        close_overview(d)
     closed = close_everything(d, table, protected, uid)
-    reset_mousepad_state(d)
+    if GNOME:
+        reset_text_editor_state(d)
+    else:
+        reset_mousepad_state(d)
     forget_firefox_session(d)
     write_notes(d, text)
     d.run("wmctrl", "-k", "off")                         # leave "show desktop"
+    if GNOME:                                            # and the shell's overview, again
+        close_overview(d)
     d.run("xdotool", "set_desktop", "0")
     if d.caps_lock():
         d.run("xdotool", "key", "Caps_Lock")
@@ -492,15 +581,20 @@ def reset(d, table, protected, uid, text, video):
     # The start-up's order: the notes first, then the terminal, so the window manager places
     # them where it did then.
     notes_path = os.path.join(d.home, "notes.txt")
-    if not shutil.which("mousepad", path=d.env.get("PATH")):
-        problem("mousepad is not installed")
-    d.launch(["mousepad", notes_path])
-    notes = wait_for(lambda: next((w for w in d.windows() if is_notes(w) and w["pid"] not in protected), None), 8.0)
+    editor, editor_name = ("gnome-text-editor", "Text Editor") if GNOME else ("mousepad", "Mousepad")
+    if not shutil.which(editor, path=d.env.get("PATH")):
+        problem(f"{editor} is not installed")
+    d.launch([editor, notes_path])
+    notes = wait_for(lambda: next((w for w in d.windows() if is_notes(w) and w["pid"] not in protected), None),
+                     15.0 if GNOME else 8.0)
     if not notes:
-        stray = [w["title"] for w in d.windows() if instance(w) == "mousepad"]
-        problem("the notes did not open in Mousepad" + (f" (it shows: {stray})" if stray else ""))
-    d.launch(TERMINAL)
-    term = wait_for(lambda: next((w for w in d.windows() if is_terminal(w) and w["pid"] not in protected), None), 8.0)
+        stray = [w["title"] for w in d.windows() if instance(w) == editor or (GNOME and "texteditor" in w["cls"].lower())]
+        problem(f"the notes did not open in {editor_name}" + (f" (it shows: {stray})" if stray else ""))
+    if GNOME and notes:
+        time.sleep(1.0)                                  # as the start-up does: the shell places each
+    d.launch(TERMINAL)                                   # window where the ones before it leave room
+    term = wait_for(lambda: next((w for w in d.windows() if is_terminal(w) and w["pid"] not in protected), None),
+                    15.0 if GNOME else 8.0)
     if not term:
         problem("the terminal did not open")
     fox = None
@@ -532,7 +626,7 @@ def reset(d, table, protected, uid, text, video):
             rc, out = d.run("xdotool", "key", "--clearmodifiers", "ctrl+Home")
             if rc != 0:
                 problem("could not move the text cursor to the top of the notes: " + out.strip()[-200:])
-    opened = (["notes.txt in Mousepad"] if notes else []) + (["a terminal"] if term else []) + \
+    opened = ([f"notes.txt in {editor_name}"] if notes else []) + (["a terminal"] if term else []) + \
              (["Firefox"] if fox else [])
     say("opened " + ", ".join(opened) + ("; the notes have the focus, the cursor at the top" if notes else ""))
     return closed
@@ -550,7 +644,7 @@ def inspect(d, protected, text, video=None):
     issues = []
     if len(notes) != 1:
         issues.append(f"{len(notes)} notes windows open (want 1)")
-    elif notes[0]["title"].startswith("*"):
+    elif unsaved(d, notes[0]):
         issues.append("the notes have unsaved changes")
     if notes and active != notes[0]["id"]:
         issues.append("the notes window does not have the focus")
@@ -566,6 +660,13 @@ def inspect(d, protected, text, video=None):
         issues.append(f"workspace {d.current_desktop() + 1} is showing, not workspace 1")
     if d.caps_lock():
         issues.append("Caps Lock is on")
+    if GNOME:
+        rc, out = d.run("gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell",
+                        "--method", "org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "OverviewActive")
+        if rc != 0:
+            issues.append("GNOME Shell does not answer on the session bus")
+        elif "true" in out:
+            issues.append("the shell's overview is showing, over every window")
     if terms:
         def shell():
             return any(ppid == terms[0]["pid"] and comm in SHELLS for _, ppid, _, comm in procs().values())
@@ -619,6 +720,8 @@ def main():
         problem("no XFCE session on this desktop (xfwm4 is not running)")
         print("RESULT " + json.dumps(result), flush=True)
         return 1
+    if table[wm_pid][3] == "gnome-shell":
+        use_gnome()
     user = pwd.getpwuid(uid)
     if os.geteuid() == 0:
         os.setgroups([])

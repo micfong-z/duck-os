@@ -1,0 +1,133 @@
+# What the GNOME guest has that the default (XFCE) guest doesn't: OOS_DE=gnome vm/up --fresh.
+# docs/GNOME.md explains it. This is not a cloud-config of its own: vm/merge-user-data adds these
+# lists to the ends of the same lists in vm/user-data (and takes drop_packages out of its
+# packages), for the QEMU seed and for the Docker image alike. vm/user-data itself stays as it is,
+# so the default guest is untouched. Only top-level lists can go here, written as below.
+#
+# GNOME means GNOME Shell 48 on X11 (Debian 13 still has that session), never Wayland: the agent
+# is an X11 client.
+
+# vm/user-data's packages that the GNOME guest leaves out.
+drop_packages:
+  - xfce4
+  - xfce4-terminal
+  - mousepad
+
+write_files:
+  # LightDM stays, and logs the volunteer straight into "GNOME on Xorg" (the session file is
+  # /usr/share/xsessions/gnome-xorg.desktop, from gnome-session-xsession). It sorts after
+  # 50-oos.conf, so these two keys win and the rest of that file (the user, the display script)
+  # still applies. With LightDM the X cookie stays in /home/demo/.Xauthority, where the agent
+  # looks; GDM would keep it under /run/user.
+  - path: /etc/lightdm/lightdm.conf.d/60-oos-gnome.conf
+    content: |
+      [Seat:*]
+      autologin-session=gnome-xorg
+      user-session=gnome-xorg
+  # The same two apps as in XFCE, in GNOME's own: the notes in Text Editor, and a terminal.
+  # GNOME Shell opens in its overview, which hides the desktop. Asking it to close before it has
+  # opened does nothing (the browser desktop found this, docker/oos-desktop), so this waits to see
+  # it open, closes it, then starts the apps; if it has not opened 5 s after the shell first
+  # answered, it carries on. (The Docker backend has no gnome-session to run the autostart entry
+  # below, so vm/docker/oos-gnome-session runs this itself.)
+  - path: /usr/local/bin/oos-apps-gnome
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      xset s off s noblank -dpms 2>/dev/null
+      [ -f "$HOME/notes.txt" ] || printf 'Type this sentence while the audience plays:\n\nthe quick brown fox jumps over the lazy dog\n' > "$HOME/notes.txt"
+      overview() {
+        method="$1"; shift
+        gdbus call --session --timeout 2 -d org.gnome.Shell -o /org/gnome/Shell \
+          -m "org.freedesktop.DBus.Properties.$method" org.gnome.Shell OverviewActive "$@" 2>/dev/null
+      }
+      i=0; answered=0; seen=0
+      while [ "$i" -lt 300 ]; do
+        case "$(overview Get)" in
+          *true*) seen=1; overview Set '<false>' >/dev/null ;;
+          *false*) [ "$seen" = 1 ] && break; answered=$((answered + 1)); [ "$answered" -gt 25 ] && break ;;
+        esac
+        i=$((i + 1)); sleep 0.2
+      done
+      cd "$HOME"
+      # A session that starts again (the Docker backend restarts a shell that died) keeps its apps.
+      pgrep -u "$(id -u)" -x gnome-text-edit >/dev/null || gnome-text-editor "$HOME/notes.txt" >/dev/null 2>&1 &
+      sleep 2
+      pgrep -u "$(id -u)" -x gnome-terminal- >/dev/null || gnome-terminal --geometry 72x14+600+360 >/dev/null 2>&1 &
+  - path: /etc/xdg/autostart/oos-apps-gnome.desktop
+    content: |
+      [Desktop Entry]
+      Type=Application
+      Name=Out of Sync apps
+      Exec=/usr/local/bin/oos-apps-gnome
+      OnlyShowIn=GNOME;
+  # GNOME's settings, as system defaults (dconf update, below, compiles them). Nothing is locked:
+  # the volunteer can still change them. The browser desktop carries the same in
+  # docker/gnome-dconf: change both together.
+  - path: /etc/dconf/profile/user
+    content: |
+      user-db:user
+      system-db:local
+  - path: /etc/dconf/db/local.d/00-oos
+    content: |
+      # No welcome dialog; the dash holds what the desktop has.
+      [org/gnome/shell]
+      welcome-dialog-last-shown-version='999'
+      # The agent's shell extension (agent/oos_agent/gnome.py), linked in by runcmd below.
+      enabled-extensions=['oos-effects@outofsync']
+      favorite-apps=['firefox-esr.desktop', 'org.gnome.Terminal.desktop', 'org.gnome.TextEditor.desktop']
+
+      # Never idle: no blank screen, no dimming, no suspend, no lock. An idle stage must not go dark.
+      [org/gnome/desktop/session]
+      idle-delay=uint32 0
+
+      [org/gnome/desktop/screensaver]
+      lock-enabled=false
+      idle-activation-enabled=false
+
+      [org/gnome/desktop/lockdown]
+      disable-lock-screen=true
+
+      [org/gnome/settings-daemon/plugins/power]
+      idle-dim=false
+      sleep-inactive-ac-type='nothing'
+      sleep-inactive-ac-timeout=0
+      sleep-inactive-battery-type='nothing'
+      sleep-inactive-battery-timeout=0
+
+      # The shell draws with a software renderer here.
+      [org/gnome/desktop/interface]
+      enable-animations=false
+
+      # No "this app is not responding" dialog while a troll holds an app up.
+      [org/gnome/mutter]
+      check-alive-timeout=uint32 0
+
+      # Text Editor opens the notes alone, not what was open last time.
+      [org/gnome/TextEditor]
+      restore-session=false
+
+      # No update notices (GNOME Software is not installed; this is for a guest that gains it).
+      [org/gnome/software]
+      download-updates=false
+      download-updates-notify=false
+      allow-updates=false
+
+      [org/gnome/desktop/privacy]
+      report-technical-problems=false
+
+runcmd:
+  # GNOME, without what its packages recommend: that leaves out GDM (a second login manager,
+  # which could take over from LightDM), GNOME Tour, Initial Setup, Software and the keyring,
+  # so none of them can ask the volunteer anything. gnome-session-xsession is the "GNOME on
+  # Xorg" session, and only a recommendation of gnome-session, so it is named here.
+  - [sh, -c, "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gnome-session gnome-session-xsession gnome-shell gnome-terminal gnome-text-editor dconf-cli dbus-user-session fonts-cantarell libgl1-mesa-dri libglx-mesa0"]
+  - [dconf, update]
+  # The agent's shell extension, where GNOME Shell looks when it starts: a link into the agent's
+  # code, which vm/agent copies to /opt/oos/agent (so the link dangles until then, and the shell
+  # skips it). vm/agent restarts the desktop once if the running shell has not got it.
+  - [sh, -c, "mkdir -p /usr/share/gnome-shell/extensions && ln -sfn /opt/oos/agent/oos_agent/gnome-shell-extension/oos-effects@outofsync /usr/share/gnome-shell/extensions/oos-effects@outofsync"]
+  # Should Initial Setup ever be installed, it has already run.
+  - [sh, -c, "install -d -o demo -g demo /home/demo/.config && echo yes > /home/demo/.config/gnome-initial-setup-done && chown demo:demo /home/demo/.config/gnome-initial-setup-done"]
+  # GNOME's power settings above say never suspend; this makes sure of it.
+  - [systemctl, mask, sleep.target, suspend.target, hibernate.target, hybrid-sleep.target]

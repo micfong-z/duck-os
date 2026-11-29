@@ -12,7 +12,7 @@ from typing import Optional
 from ..core import Effect, Param
 from ..overlay import Layer, Overlay
 from ._util import active_window, geometry, sh
-from .color import COMPOSITOR, SHADED_COPY
+from .color import COMPOSITOR, SHADED_COPY, swapped
 
 log = logging.getLogger("oos.display")
 
@@ -21,6 +21,9 @@ OVERLAY = Overlay()
 
 # Never move these: they are part of the desktop itself, or one of our own overlay windows.
 NEVER_MOVE = ("xfdesktop", "xfce4-panel", "oos-")
+# GNOME has no such windows (the top bar and the background are the shell's own drawing), except
+# the desktop-icons extension's, if someone switches it on.
+NEVER_MOVE += ("gnome-shell", "com.rastersoft.ding", "desktop-icons")
 
 
 class WindowDrift(Effect):
@@ -139,6 +142,20 @@ class ScreenFreeze(Effect):
         await self.stop()
         # Under the colour swap the screen is copied already recoloured: mark the layer so (its
         # WM_CLASS), or picom recolours the copy a second time and the colours jump at the freeze.
+        order = swapped()
+        if order:
+            # GNOME: the shell's shader recolours every window, the copy too. Turn the copy's
+            # channels back first, so that recoloured again it looks as the screen did.
+            back = "".join("rgb"[order.index(c)] for c in "rgb")
+            image = await asyncio.to_thread(self.overlay.grab)
+            bands = dict(zip("rgb", image.split()))
+            from PIL import Image
+            layer = self.overlay.picture(Image.merge("RGB", [bands[c] for c in back]), z=10)
+            layer.win.set_wm_name("oos-freeze")
+            layer.win.set_wm_class("oos-freeze", "oos-overlay")
+            self.overlay.flush()
+            self.layer = layer
+            return
         self.layer = self.overlay.freeze(instance=SHADED_COPY if COMPOSITOR.running() else "freeze")
 
     async def stop(self):

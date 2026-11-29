@@ -31,6 +31,37 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       xclip \
     && rm -rf /var/lib/apt/lists/*
 
+# The desktop environment: xfce (the default, everything above) or gnome (docs/GNOME.md).
+# OOS_DE=gnome tools/mvp up asks for GNOME. With xfce this layer installs nothing.
+# GNOME Shell runs on X11 with Mesa's software renderer (libgl1-mesa-dri: llvmpipe, through the
+# X server's GLX). The dconf defaults switch off everything that would cover the desktop. The
+# link is the agent's shell extension (agent/oos_agent/gnome.py), which the COPY below fills in.
+ARG OOS_DE=xfce
+COPY docker/gnome-dconf /tmp/gnome-dconf
+RUN set -e; \
+    if [ "$OOS_DE" = gnome ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends \
+        dconf-cli \
+        fonts-cantarell \
+        gnome-shell \
+        gnome-terminal \
+        gnome-text-editor \
+        libgl1-mesa-dri \
+        libglx-mesa0; \
+      rm -rf /var/lib/apt/lists/*; \
+      mkdir -p /etc/dconf/profile /etc/dconf/db/local.d /usr/share/gnome-shell/extensions; \
+      printf 'user-db:user\nsystem-db:local\n' > /etc/dconf/profile/user; \
+      cp /tmp/gnome-dconf /etc/dconf/db/local.d/00-oos; \
+      dconf update; \
+      ln -s "/opt/oos/agent/oos_agent/gnome-shell-extension/oos-effects@outofsync" \
+        /usr/share/gnome-shell/extensions/; \
+    elif [ "$OOS_DE" != xfce ]; then \
+      echo "OOS_DE must be xfce or gnome, not $OOS_DE" >&2; exit 1; \
+    fi; \
+    rm -f /tmp/gnome-dconf
+ENV OOS_DE=$OOS_DE
+
 # A normal desktop user. The panel config is pre-seeded so XFCE does not open its first-run dialog.
 RUN useradd -m -s /bin/bash demo \
     && mkdir -p /home/demo/.config/xfce4/xfconf/xfce-perchannel-xml /home/demo/Desktop \

@@ -36,6 +36,38 @@ def x(*argv):
     return subprocess.run(argv, env=ENV, capture_output=True, text=True).stdout.strip()
 
 
+def desktop_env():
+    """"gnome" when the desktop user runs GNOME Shell, else "xfce": the agent's own test
+    (oos_agent.session.desktop_env). The suites that name a desktop's own programs ask this."""
+    found = subprocess.run(["pgrep", "-u", "demo", "-x", "gnome-shell"], capture_output=True, text=True).stdout
+    return "gnome" if found.strip() else "xfce"
+
+
+GNOME = desktop_env() == "gnome"
+
+
+def shell_state():
+    """GNOME only: what the agent's shell extension says is on now, {"color_turns": 0|1|2,
+    "clock_hidden": bool, ...}, or None if it does not answer. Asked as the desktop user, on the
+    shell's own session bus."""
+    import json
+    import pwd
+    demo = pwd.getpwnam("demo")
+    who = dict(user=demo.pw_uid, group=demo.pw_gid, extra_groups=[], cwd=demo.pw_dir)
+    pids = subprocess.run(["pgrep", "-u", "demo", "-x", "gnome-shell"], capture_output=True, text=True).stdout.split()
+    if not pids:
+        return None
+    raw = subprocess.run(["cat", f"/proc/{pids[0]}/environ"], capture_output=True, **who).stdout
+    env = dict(item.decode().split("=", 1) for item in raw.split(b"\0") if b"=" in item)
+    try:
+        out = subprocess.run(["gdbus", "call", "--session", "--timeout", "2", "--dest", "org.gnome.Shell",
+                              "--object-path", "/org/outofsync/Effects", "--method", "org.outofsync.Effects.State"],
+                             env=env, capture_output=True, text=True, timeout=4, **who).stdout
+        return json.loads(out[out.index("{"):out.rindex("}") + 1])
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
 class Rfb:
     """Minimal VNC client: connects through the agent's proxy and injects input."""
 
@@ -59,6 +91,7 @@ class Rfb:
         self.s.sendall(struct.pack(">BxH3i", 2, 3, 0, -239, -314))
         self.s.sendall(struct.pack(">BBHHHH", 3, 0, x0, y0, w, h))
         lit, encodings = 0, []
+        self.last = b""                         # the region's pixels as sent, for changed_pixels()
         while not encodings:
             kind = self._recv(1)[0]
             if kind == 2:                       # bell
@@ -77,8 +110,18 @@ class Rfb:
                     return -1, encodings        # a cursor rect (or anything else) means the strip failed
                 data = self._recv(rw * rh * self.bpp // 8)
                 step = self.bpp // 8
+                self.last += data
                 lit += sum(1 for i in range(0, len(data), step) if max(data[i:i + 3]) > 40)
         return lit, encodings
+
+    def changed_pixels(self, x0, y0, base, w=24, h=24):
+        """Like lit_pixels(), but counts the pixels that differ from `base` (an earlier self.last of
+        the same region): for a desktop whose background is not black (GNOME's wallpaper)."""
+        _, encodings = self.lit_pixels(x0, y0, w, h)
+        step = self.bpp // 8
+        if len(self.last) != len(base) or set(encodings) != {0}:
+            return -1, encodings
+        return sum(1 for i in range(0, len(base), step) if self.last[i:i + 3] != base[i:i + 3]), encodings
 
     def _recv(self, n):
         data = b""
@@ -251,17 +294,29 @@ async def run_all():
 
     # The viewer must see the pointer where the desktop has it, not where the hand is.
     # (1000, 150) and (900, 250) are empty black desktop in the default layout.
+    hand = (rfb.width - 1 - 1000 - 2, rfb.height - 1 - 150 - 2)
+    seen = rfb.lit_pixels
+    if GNOME:
+        # GNOME's desktop is a wallpaper, not black: count the pixels the pointer changes, against
+        # the same three spots read now, while the pointer is at none of them.
+        base = {}
+        for spot in ((998, 148), (900, 250), hand):
+            rfb.lit_pixels(*spot)
+            base[spot] = rfb.last
+
+        def seen(x0, y0):
+            return rfb.changed_pixels(x0, y0, base[(x0, y0)])
     rfb.pointer(1000, 150)
     time.sleep(0.4)
-    lit, encs = rfb.lit_pixels(998, 148)
-    empty, _ = rfb.lit_pixels(900, 250)
+    lit, encs = seen(998, 148)
+    empty, _ = seen(900, 250)
     check("pointer is painted into the picture the viewer gets", lit > 10 and empty == 0 and set(encs) == {0},
           f"{lit} lit pixels at the pointer, {empty} elsewhere, encodings {sorted(set(encs))}")
     check("fire mirrored mouse again", await op.call(t="op.fire", effect="input.mouse_mirror") == "ok")
     rfb.pointer(rfb.width - 1 - 1000, rfb.height - 1 - 150)
     time.sleep(0.4)
-    lit, _ = rfb.lit_pixels(998, 148)
-    there, _ = rfb.lit_pixels(rfb.width - 1 - 1000 - 2, rfb.height - 1 - 150 - 2)
+    lit, _ = seen(998, 148)
+    there, _ = seen(*hand)
     check("mirrored: pointer is drawn at the mirrored spot only", lit > 10 and there == 0,
           f"{lit} lit pixels at the mirrored spot, {there} where the hand is")
     await op.clear()

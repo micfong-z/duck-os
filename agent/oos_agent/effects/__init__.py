@@ -9,7 +9,7 @@ from __future__ import annotations
 from ..inputpipe import InputState
 from .audio import effects as audio_effects
 from .clocks import ClockSwarm
-from .color import ColorSwap
+from .color import effects as color_effects
 from .display import CursorLag, CursorMirror, ScreenFreeze, WindowDrift
 from .input import (BackspaceBetrayal, DrunkCursor, KeyLag, KeyShift, LayoutDrift, MouseLag,
                     MouseMirror, StaleClick)
@@ -28,7 +28,7 @@ def build(state: InputState, screen) -> list:
         *[AppStutter()],                                                          # system.py
         *network_effects(),                                                       # network.py (root VMs only)
         *[FakeRm(state)],                                                              # terminal.py
-        *[ColorSwap()],                                                           # color.py
+        *color_effects(),                                                         # color.py (GNOME: needs the shell extension)
         *[ClockSwarm()],                                                          # clocks.py
         *audio_effects(),                                                         # audio.py (only where PipeWire is installed)
     ]

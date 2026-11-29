@@ -20,7 +20,7 @@ import sys
 import time
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import (ENV, Rfb, check, find_window, keylog_window, operator, results, tap, x)  # noqa: E402
+from e2e import (ENV, GNOME, Rfb, check, find_window, keylog_window, operator, results, tap, x)  # noqa: E402
 
 CLOCK = (380, 300, 220, 40)          # where the test clock goes: x, y, w, h
 
@@ -107,6 +107,19 @@ async def cursor_checks(op, rfb):
 
     def lit(p):
         return rfb.lit_pixels(p[0] - 2, p[1] - 2)[0]
+
+    if GNOME:
+        # GNOME's desktop is a wallpaper with windows elsewhere, not black: count the pixels that
+        # differ from the same spot read now, with the pointer parked away from all of them.
+        rfb.pointer(640, 700)
+        time.sleep(0.4)
+        base = {}
+        for spot in (a, b, (200, 650), (rfb.width - 1 - 200, rfb.height - 1 - 650)):
+            rfb.lit_pixels(spot[0] - 2, spot[1] - 2)
+            base[spot] = rfb.last
+
+        def lit(p):                                      # noqa: F811
+            return rfb.changed_pixels(p[0] - 2, p[1] - 2, base[p])[0]
 
     rfb.pointer(*a)
     time.sleep(0.4)

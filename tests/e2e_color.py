@@ -7,6 +7,11 @@ no steady thing to read), fires the colour swap and checks that every pixel ther
 channels rotated: GBR with one turn, BRG with two. Typing must still reach the window underneath. After stop the pixels must be exactly
 as before, picom gone and xfwm4's own compositor back. Last, the agent is killed mid-effect: picom
 must die with it, and the restarted agent must put xfwm4's compositor back by itself.
+
+On GNOME (docs/GNOME.md) there is no picom and no xfwm4: the shell itself recolours the screen,
+asked by the agent's shell extension. The pixel checks are the same; in place of the picom and
+xfwm4 checks, the extension must report the shader on while the effect runs and off afterwards, and
+mutter must be the compositor throughout.
 """
 import asyncio
 import os
@@ -15,7 +20,7 @@ import sys
 import time
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import ENV, Rfb, check, keylog_window, operator, results, tap  # noqa: E402
+from e2e import ENV, GNOME, Rfb, check, keylog_window, operator, results, shell_state, tap  # noqa: E402
 
 ICONS = (760, 80, 300, 60)               # the test's colour bars, on empty desktop: x, y, w, h
 BARS = ["#ff0000", "#00ff00", "#0000ff", "#ffaa00", "#00aaff", "#aa00ff"]
@@ -61,6 +66,12 @@ def xfwm_compositing():
                            "-p", "/general/use_compositing"], capture_output=True, text=True).stdout.strip()
 
 
+def shader_on():
+    """GNOME: the turns the shell's shader is on with (0: off), or -1 if the extension is silent."""
+    state = shell_state()
+    return state.get("color_turns", -1) if state else -1
+
+
 def picom_pids():
     out = subprocess.run(["pgrep", "-f", "picom .*oos-shader-"], capture_output=True, text=True).stdout
     return out.split()
@@ -95,14 +106,22 @@ async def swap(op, rfb, turns, order, before):
         share = rotated(before, pixels(*ICONS), order)
         time.sleep(0.2)
     check(f"{turns} turn(s): every bar pixel shows as {order.upper()}", share >= 0.97, f"{share:.1%} of pixels")
-    check(f"{turns} turn(s): picom runs, xfwm4's compositor is off",
-          len(picom_pids()) == 1 and xfwm_compositing() == "false", f"{picom_pids()} {xfwm_compositing()}")
+    if GNOME:
+        check(f"{turns} turn(s): the shell's shader is on, no picom",
+              shader_on() == turns and not picom_pids() and cm_owner() != 0, f"{shader_on()} {picom_pids()}")
+    else:
+        check(f"{turns} turn(s): picom runs, xfwm4's compositor is off",
+              len(picom_pids()) == 1 and xfwm_compositing() == "false", f"{picom_pids()} {xfwm_compositing()}")
     dt, sym = tap(rfb, "c")
     check(f"{turns} turn(s): typing still reaches the window", sym == "c" and dt is not None and dt < 0.3,
           f"{sym!r} after {dt and dt * 1000:.0f} ms")
     await op.clear()
     back = wait_for(lambda: pixels(*ICONS) == before, 5)
     check(f"{turns} turn(s), stopped: every pixel exactly as before", back)
+    if GNOME:
+        check(f"{turns} turn(s), stopped: the shell's shader is off, mutter still composites",
+              wait_for(lambda: shader_on() == 0 and cm_owner() != 0, 5), f"{shader_on()} owner={cm_owner()}")
+        return
     check(f"{turns} turn(s), stopped: picom gone, xfwm4's compositor back",
           wait_for(lambda: not picom_pids() and xfwm_compositing() == "true" and cm_owner() != 0, 5),
           f"{picom_pids()} {xfwm_compositing()} owner={cm_owner()}")
@@ -123,8 +142,12 @@ async def run():
     try:
         keylog_window()
         check("test colour bars on screen", colour_bars())
-        check("baseline: xfwm4 composites, no picom", xfwm_compositing() == "true" and not picom_pids(),
-              f"{xfwm_compositing()} {picom_pids()}")
+        if GNOME:
+            check("baseline: mutter composites, the shell's shader is off", cm_owner() != 0 and shader_on() in (0, -1),
+                  f"owner={cm_owner()} shader={shader_on()}")
+        else:
+            check("baseline: xfwm4 composites, no picom", xfwm_compositing() == "true" and not picom_pids(),
+                  f"{xfwm_compositing()} {picom_pids()}")
         before = pixels(*ICONS)
         check("baseline: the bars are colourful", colourful(before) > 0.9 * len(before), f"{colourful(before)} pixels")
         await swap(op, rfb, 1, "gbr", before)
@@ -133,11 +156,18 @@ async def run():
         # The agent dies mid-effect: picom must go with it, and the next agent repairs xfwm4.
         await op.call(t="op.reset_round")
         check("fire again", await op.call(t="op.fire", effect="display.color_swap", ttl_ms=20000) == "ok")
-        check("picom is running", wait_for(lambda: len(picom_pids()) == 1, 5))
-        subprocess.run(["pkill", "-KILL", "-f", "python3 -m oos_agent"])
-        check("agent killed: picom dies with it", wait_for(lambda: not picom_pids(), 3), str(picom_pids()))
-        check("agent killed: the restarted agent puts xfwm4's compositor back",
-              wait_for(lambda: xfwm_compositing() == "true" and cm_owner() != 0, 15), xfwm_compositing())
+        if GNOME:
+            check("the shell's shader is on", wait_for(lambda: shader_on() == 1, 5), str(shader_on()))
+            subprocess.run(["pkill", "-KILL", "-f", "python3 -m oos_agent"])
+            # The restarted agent takes it off at once; with no agent at all its lease would (6 s).
+            check("agent killed: the shell's shader goes off by itself",
+                  wait_for(lambda: shader_on() == 0 and cm_owner() != 0, 15), str(shader_on()))
+        else:
+            check("picom is running", wait_for(lambda: len(picom_pids()) == 1, 5))
+            subprocess.run(["pkill", "-KILL", "-f", "python3 -m oos_agent"])
+            check("agent killed: picom dies with it", wait_for(lambda: not picom_pids(), 3), str(picom_pids()))
+            check("agent killed: the restarted agent puts xfwm4's compositor back",
+                  wait_for(lambda: xfwm_compositing() == "true" and cm_owner() != 0, 15), xfwm_compositing())
         check("agent killed: every pixel exactly as before", wait_for(lambda: pixels(*ICONS) == before, 5))
         check("agent killed: no restore note left", not os.path.exists("/tmp/oos-compositor-restore"))
         try:

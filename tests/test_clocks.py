@@ -11,7 +11,8 @@
   * the panel clock, against a stand-in for xfconf-query: the old values are on disk before the
     first change, stop puts every value back and deletes what was not there, and a later agent
     repairs from the note when this one died. If the note was lost or emptied, our blank (and only
-    our blank) is taken off, so the default clock comes back instead of a permanent blank.
+    our blank) is taken off, so the default clock comes back instead of a permanent blank;
+  * GNOME's top bar clock (ShellClock), against a stand-in for the agent's shell extension.
 """
 import json
 import os
@@ -324,10 +325,51 @@ def manifest_checks():
           f"slowest run's fastest clock {min(fastest):.0f} s/s")
 
 
+def shell_clock_checks():
+    """GNOME's stand-in (ShellClock), against a stand-in for the shell extension: hide holds the
+    clock hidden on a lease, restore shows it again and stops renewing, recover shows it after an
+    agent that died. Nothing here needs GNOME."""
+    from oos_agent import gnome
+    shell = {"hidden": False, "calls": []}
+
+    def fake_call(method, *args, timeout=2.0):
+        shell["calls"].append((method, *args))
+        if method != "HideClock":
+            return None
+        shell["hidden"] = args[0] == "true"
+        return f"({str(shell['hidden']).lower()},)"
+
+    saved = gnome.call, gnome.ensure, gnome.RENEW_S
+    gnome.call, gnome.ensure, gnome.RENEW_S = fake_call, (lambda wait_s=1.5: True), 0.05
+    try:
+        sc = clocks.ShellClock()
+        ok = sc.hide("demo")
+        check("GNOME: hide hides the top bar clock, on a lease", ok and shell["hidden"] and sc.lease.held
+              and ("HideClock", "true", str(gnome.TTL_MS)) in shell["calls"])
+        import time
+        time.sleep(0.2)
+        renewals = sum(1 for c in shell["calls"] if c[:2] == ("HideClock", "true"))
+        check("GNOME: the lease is renewed while it runs", renewals >= 3, f"{renewals} calls")
+        check("GNOME: restore shows it, the lease ends", sc.restore() and not shell["hidden"] and not sc.lease.held)
+        n = len(shell["calls"])
+        time.sleep(0.2)
+        check("GNOME: no renewal after restore", len(shell["calls"]) == n and not shell["hidden"])
+        check("GNOME: restore is safe twice", sc.restore() and not shell["hidden"])
+        shell["hidden"] = True                         # a previous agent died with it hidden
+        sc.recover()
+        check("GNOME: recover shows a clock left hidden", not shell["hidden"])
+        gnome.ensure = lambda wait_s=1.5: False
+        check("GNOME: no extension: hide leaves the clock alone", not sc.hide("demo") and sc.saved is None
+              and not shell["hidden"])
+    finally:
+        gnome.call, gnome.ensure, gnome.RENEW_S = saved
+
+
 if __name__ == "__main__":
     swarm_checks()
     layout_checks()
     panel_checks()
     manifest_checks()
+    shell_clock_checks()
     print(f"\n{sum(results)}/{len(results)} checks passed")
     sys.exit(0 if results and all(results) else 1)

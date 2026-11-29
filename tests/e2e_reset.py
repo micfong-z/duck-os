@@ -41,7 +41,7 @@ import aiohttp
 from yarl import URL
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import ENV, SERVER, Client, Rfb, check, operator, results, x  # noqa: E402
+from e2e import ENV, GNOME, SERVER, Client, Rfb, check, operator, results, x  # noqa: E402
 
 BASELINE = "/tmp/oos-reset-baseline.json"
 NOTES = "/home/demo/notes.txt"
@@ -67,7 +67,7 @@ def as_demo():
 
 def session_env():
     """The session's environment (its D-Bus included), read as the desktop user."""
-    pid = x("pgrep", "-u", "demo", "-x", "xfwm4").split()[0]
+    pid = x("pgrep", "-u", "demo", "-x", "gnome-shell" if GNOME else "xfwm4").split()[0]
     raw = subprocess.run(["cat", f"/proc/{pid}/environ"], capture_output=True, **as_demo()).stdout
     env = dict(item.decode().split("=", 1) for item in raw.split(b"\0") if b"=" in item)
     return {k: v for k, v in env.items() if not k.startswith("OOS_")}
@@ -90,11 +90,28 @@ def windows():
 
 
 def notes_windows():
+    if GNOME:                       # GNOME (docs/GNOME.md): the notes are in gnome-text-editor
+        return [w for w in windows() if w[2].lower().startswith("gnome-text-editor") and "notes.txt" in w[3]]
     return [w for w in windows() if w[2].lower().startswith("mousepad") and "notes.txt" in w[3]]
 
 
 def terminals():
+    if GNOME:                       # WM_CLASS "org.gnome.Terminal", "Gnome-terminal"
+        return [w for w in windows() if "gnome-terminal" in w[2].lower()]
     return [w for w in windows() if w[2].lower().startswith("xfce4-terminal")]
+
+
+DRAFTS = "/home/demo/.local/share/org.gnome.TextEditor/drafts"
+SLOW = 8 if GNOME else 3            # how long the editor may take to show that the text changed
+
+
+def unsaved():
+    """Do the notes have unsaved changes? Mousepad's title starts with '*'. gnome-text-editor
+    shows it only inside its header bar, but keeps a draft of the unsaved text on disk, from about
+    3 s after the change until it is saved or undone."""
+    if GNOME:
+        return bool(os.path.isdir(DRAFTS) and os.listdir(DRAFTS))
+    return any(w[3].startswith("*") for w in notes_windows())
 
 
 def geometry(wid):
@@ -147,7 +164,7 @@ def mess_desktop():
             "terminal": geometry(terms[0][0]) if len(terms) == 1 else None}
     print(f"baseline: notes at {base['notes']}, terminal at {base['terminal']}", flush=True)
     if not notes:
-        spawn("mousepad", NOTES)
+        spawn("gnome-text-editor" if GNOME else "mousepad", NOTES)
         notes = wait_for(notes_windows, 8) or []
     check("mess: the notes window to type into", bool(notes))
     if notes:
@@ -157,20 +174,31 @@ def mess_desktop():
         x("xdotool", "type", "--delay", "15", "and unsaved words")
         x("xdotool", "key", "ctrl+End")                 # the cursor left at the end, not the top
         check("mess: notes.txt saved with other text, more typed unsaved",
-              wait_for(lambda: open(NOTES).read() != START and any(w[3].startswith("*") for w in notes_windows()), 3))
+              wait_for(lambda: open(NOTES).read() != START and unsaved(), SLOW))
         x("wmctrl", "-ir", hex(int(notes[0][0])), "-b", "add,maximized_vert,maximized_horz")
-    # What Mousepad leaves after a crash, and a remembered maximised window.
-    autosave = "/home/demo/.local/share/Mousepad"
-    subprocess.run(["sh", "-c", f"mkdir -p {autosave} && echo 'GARBAGE' > {autosave}/autosave-0"], **as_demo())
-    done = gsettings(
-        "Gio.Settings.new('org.xfce.mousepad.state.window').set_boolean('maximized', True)\n"
-        "Gio.Settings.new('org.xfce.mousepad.state.application').set_strv('session', "
-        "['1;file:///home/demo/.local/share/Mousepad/autosave-0;+file:///home/demo/notes.txt'])\n"
-        "Gio.Settings.sync()\n")
-    check("mess: Mousepad remembers a crashed session and a maximised window", done.returncode == 0, done.stderr[-200:])
+    if GNOME:
+        # What gnome-text-editor leaves when it is killed: a draft of the unsaved text and a saved
+        # session that names it (the window's size too), which it is then told to bring back.
+        done = gsettings("Gio.Settings.new('org.gnome.TextEditor').set_boolean('restore-session', True)\n"
+                         "Gio.Settings.sync()\n")
+        check("mess: Text Editor has a draft of the unsaved text and will restore its session",
+              done.returncode == 0 and wait_for(unsaved, SLOW), done.stderr[-200:])
+    else:
+        # What Mousepad leaves after a crash, and a remembered maximised window.
+        autosave = "/home/demo/.local/share/Mousepad"
+        subprocess.run(["sh", "-c", f"mkdir -p {autosave} && echo 'GARBAGE' > {autosave}/autosave-0"], **as_demo())
+        done = gsettings(
+            "Gio.Settings.new('org.xfce.mousepad.state.window').set_boolean('maximized', True)\n"
+            "Gio.Settings.new('org.xfce.mousepad.state.application').set_strv('session', "
+            "['1;file:///home/demo/.local/share/Mousepad/autosave-0;+file:///home/demo/notes.txt'])\n"
+            "Gio.Settings.sync()\n")
+        check("mess: Mousepad remembers a crashed session and a maximised window", done.returncode == 0, done.stderr[-200:])
     if terms:
         type_into(terms[0][0], "echo half-typed command")
-    spawn("xfce4-terminal", "--disable-server", "--title=busy terminal", "-x", "sh", "-c", "sleep 600")
+    if GNOME:
+        spawn("gnome-terminal", "--title=busy terminal", "--", "sh", "-c", "sleep 600")
+    else:
+        spawn("xfce4-terminal", "--disable-server", "--title=busy terminal", "-x", "sh", "-c", "sleep 600")
     spawn("galculator")
     spawn("firefox-esr", "about:blank")
     calc = wait_for(lambda: [w for w in windows() if w[2].lower().startswith("galculator")], 8)
@@ -182,6 +210,8 @@ def mess_desktop():
           f"{len(windows())} windows")
     x("xdotool", "key", "Caps_Lock")
     x("xdotool", "set_desktop", "1")
+    if GNOME:                                            # the shell switches workspace a moment later
+        wait_for(lambda: x("xdotool", "get_desktop") == "1", 3)
     caps = "Caps Lock:   on" in x("xset", "q")
     check("mess: workspace 2 is showing and Caps Lock is on", x("xdotool", "get_desktop") == "1" and caps)
     return base
@@ -237,12 +267,14 @@ async def mess_game(held):
 # ---- --verify ------------------------------------------------------------------
 
 def verify_desktop(base):
+    if GNOME:                                            # --mess asked Text Editor to restore sessions
+        gsettings("Gio.Settings.new('org.gnome.TextEditor').reset('restore-session')\nGio.Settings.sync()\n")
     notes, terms = notes_windows(), terminals()
     rest = [w for w in windows() if w not in notes and w not in terms]
     check("only the notes and one terminal are open", len(notes) == 1 and len(terms) == 1 and not rest,
           f"notes {len(notes)}, terminals {len(terms)}, others {[w[3] or w[2] for w in rest]}")
     if notes:
-        check("the notes are unmodified (no '*', no restore dialog)", not notes[0][3].startswith("*"), notes[0][3])
+        check("the notes are unmodified (no '*', no restore dialog)", not unsaved(), notes[0][3])
     with open(NOTES) as fh:
         text = fh.read()
     check("notes.txt has its starting text", text == START, repr(text[:60]))
@@ -274,16 +306,18 @@ def verify_desktop(base):
         # at the top of the text, where a fresh boot has the cursor (--mess left it at the end).
         rfb = Rfb()
         rfb.tap(XK_Z)
-        typed = wait_for(lambda: any(w[3].startswith("*") for w in notes_windows()), 3)
+        typed = wait_for(unsaved, SLOW)
         check("a key typed on the desktop lands in the notes", typed)
         if typed:
             x("xdotool", "key", "--clearmodifiers", "ctrl+a", "ctrl+c")
             text = wait_for(lambda: clipboard().startswith("z") and clipboard(), 2) or clipboard()
-            check("the text cursor was at the top of the notes", text == "z" + START, repr(text[:50]))
+            # gnome-text-editor keeps a file's last newline out of the text it shows and copies.
+            want = ("z" + START, "z" + START[:-1]) if GNOME else ("z" + START,)
+            check("the text cursor was at the top of the notes", text in want, repr(text[:50]))
         rfb.key(XK_CTRL, True)
         rfb.tap(XK_Z)
         rfb.key(XK_CTRL, False)                          # undo it, so the notes stay as they were
-        undone = wait_for(lambda: not any(w[3].startswith("*") for w in notes_windows()), 3)
+        undone = wait_for(lambda: not unsaved(), SLOW)
         x("xdotool", "key", "--clearmodifiers", "ctrl+Home")    # drop the selection; the cursor back on top
         check("the typed key is undone (the notes unmodified again)", undone)
 

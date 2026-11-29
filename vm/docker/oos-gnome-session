@@ -1,0 +1,33 @@
+#!/bin/sh
+# The volunteer's GNOME session in the VM container (OOS_DE=gnome vm/up; docs/GNOME.md). In the
+# GNOME image oos-vm-init runs this where it runs startxfce4 in the default one: as demo, on Xorg
+# :0, with the session bus already at $XDG_RUNTIME_DIR/bus. It ends when the shell does, and
+# oos-vm-init then starts a new session.
+#
+# The QEMU guest gets this session from LightDM, gnome-session and systemd. There is no systemd
+# here, and gnome-session needs it, so this starts GNOME Shell itself: on X11 it is the window
+# manager, compositor and panel in one, drawing with Mesa's software renderer (llvmpipe) through
+# the dummy Xorg's GLX. The browser desktop starts its GNOME the same way (docker/oos-desktop):
+# keep the two in step. Nothing reads /etc/xdg/autostart without gnome-session, so the apps are
+# started from here.
+#
+#   oos-gnome-session --system   as root, once, before the first session (Dockerfile.gnome puts
+#                                this line into oos-vm-init). Without it the shell stops at startup:
+#     - /run/systemd/seats goes. Installing systemd (a dependency of gnome-shell) leaves it in the
+#       image, and the shell takes it to mean logind is running, then fails when logind doesn't
+#       answer. /run is the container's own layer here, so it is removed on every start.
+#     - a system bus. Without one the shell stops ("Could not connect" in endSessionDialog.js). The
+#       bus starts accounts-daemon, colord and polkitd by itself when the shell asks for them.
+if [ "${1:-}" = --system ]; then
+  rm -rf /run/systemd/seats
+  mkdir -p /run/dbus && rm -f /run/dbus/pid /run/dbus/system_bus_socket && dbus-uuidgen --ensure
+  dbus-daemon --system --fork >>/var/log/oos-dbus-system.log 2>&1 ||
+    echo "oos-vm: the system bus did not start (/var/log/oos-dbus-system.log); GNOME Shell will not either"
+  exit 0
+fi
+export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_DESKTOP=gnome XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
+gnome-shell --x11 &
+shell=$!
+# The notes and a terminal, once the shell is up (the script waits for it, and closes the overview).
+oos-apps-gnome &
+wait "$shell"

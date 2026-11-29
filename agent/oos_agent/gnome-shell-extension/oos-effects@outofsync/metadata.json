@@ -1,0 +1,7 @@
+{
+  "uuid": "oos-effects@outofsync",
+  "name": "Out of Sync effects",
+  "description": "Lets the Out of Sync agent swap the screen's colour channels and hide the top bar's clock, over D-Bus. Everything it does is held on a short lease and undone when the lease runs out or the extension is disabled. Nothing is saved to disk.",
+  "shell-version": ["45", "46", "47", "48", "49"],
+  "url": "https://github.com/micfong-z/2026-camhack"
+}

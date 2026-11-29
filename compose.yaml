@@ -6,6 +6,10 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile
+      args:
+        # The desktop environment: xfce, or gnome with OOS_DE=gnome tools/mvp up (docs/GNOME.md).
+        # It is not remembered: a later plain "up" builds and runs XFCE again.
+        OOS_DE: ${OOS_DE:-xfce}
     image: oos-mvp:dev
     command: ["python3", "/opt/oos/server/oos_server.py"]
     environment:

@@ -15,6 +15,10 @@ log = logging.getLogger("oos.system")
 # Never freeze these: the X server, the window manager, the session, or ourselves.
 NEVER_STOP = {"Xtigervnc", "Xvnc", "Xorg", "Xvfb", "xfwm4", "xfce4-session", "xfdesktop",
               "xfce4-panel", "xfsettingsd", "dbus-daemon", "websockify", "picom", "systemd", "sshd"}
+# The same on GNOME (names as /proc/<pid>/comm shows them, cut at 15 characters): the shell is the
+# window manager, and mutter-x11-frames draws every title bar. None of these runs on XFCE.
+NEVER_STOP |= {"gnome-shell", "gnome-session-b", "gnome-session-c", "mutter-x11-fram", "gsd-xsettings",
+               "ibus-daemon", "ibus-x11", "Xwayland", "dbus-broker", "dbus-broker-lau"}
 # The app held stopped right now, as "pid start-time", while it is. If the agent dies without
 # cleaning up (SIGKILL, the OOM killer), the next agent resumes it from this note.
 STOPPED_NOTE = "/tmp/oos-stutter-stopped"

@@ -7,13 +7,18 @@
 #   vm/up --ssh      a shell in the VM as ops (passwordless sudo); vm/up --ssh <cmd> runs one command
 #   vm/up --stop     switch it off; vm/up starts it again as it was
 #   vm/up --check    check it end to end (after vm/agent): keys, pointer, every troll, panic keys
+#
+# OOS_DE=gnome vm/up --fresh makes a GNOME VM instead of the XFCE one (docs/GNOME.md). It has an
+# image of its own (oos-vm-docker:gnome); the XFCE image and its build are untouched. A VM keeps
+# the desktop it was made with, so OOS_DE matters only when one is made: --fresh, or the first time.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd ../.. && pwd)"
 NAME=oos-vm-docker
-IMAGE=oos-vm-docker:dev
+IMAGE=oos-vm-docker:dev                      # the XFCE image; the GNOME one is oos-vm-docker:gnome (below)
 PORT="${OOS_VM_PORT:-6081}"
 die() { echo "vm: $*" >&2; exit 1; }
+case "${OOS_DE:-}" in ""|xfce|gnome) ;; *) die "OOS_DE must be xfce (the default) or gnome, not $OOS_DE" ;; esac
 
 docker info >/dev/null 2>&1 || die "Docker isn't running: start Docker Desktop, then rerun vm/up"
 
@@ -61,36 +66,66 @@ token="$(env_get OOS_DESKTOP_TOKEN)"
 bind="$(env_get OOS_BIND)"; bind="${bind:-127.0.0.1}"
 public="$(env_get OOS_PUBLIC_URL)"; public="${public:-http://localhost:8080}"
 
+# This VM's desktop. An existing VM keeps the one it was made with (its oos.de label; a VM from
+# before the label is XFCE), whatever OOS_DE says now. --fresh, above, has already removed it.
+if docker inspect "$NAME" >/dev/null 2>&1; then
+  DE="$(docker inspect -f '{{index .Config.Labels "oos.de"}}' "$NAME" 2>/dev/null || true)"; DE="${DE:-xfce}"
+  case "$DE" in xfce|gnome) ;; *) die "this VM's desktop is \"$DE\", which this vm/up doesn't know: vm/up --fresh makes a new VM" ;; esac
+  if [ -n "${OOS_DE:-}" ] && [ "$OOS_DE" != "$DE" ]; then
+    echo "vm: note: this VM was made with the $DE desktop and keeps it; OOS_DE=$OOS_DE is ignored."
+    echo "    OOS_DE=$OOS_DE vm/up --fresh makes a new VM with that desktop (then vm/agent)."
+  fi
+else
+  DE="${OOS_DE:-xfce}"
+fi
+
 # The image: vm/docker/ plus the guest's definition (vm/user-data) and the viewer page.
 ctx="$(mktemp -d)"
 trap 'rm -rf "$ctx"' EXIT
 cp Dockerfile apply-user-data oos-vm-init oos-vnc-hw xorg.conf ../user-data "$ctx/"
 cp oos-audio oos-audio-stream oos-speakers.conf oos-audio.js "$ctx/"     # sound (#68)
 cp "$ROOT/web/desktop.html" "$ctx/"
+WM=xfwm4                                     # the process that shows the desktop is up
+if [ "$DE" = gnome ]; then
+  # The GNOME image: the same context with three differences, so the default one stays exactly
+  # as it is (same files, same hash, no rebuild). The guest's definition has vm/user-data.gnome
+  # merged in, as the QEMU seed has; XFCE leaves the Dockerfile's first layer; Dockerfile.gnome is
+  # added to its end, with the session it starts (oos-gnome-session).
+  IMAGE=oos-vm-docker:gnome
+  WM=gnome-shell
+  ../merge-user-data ../user-data ../user-data.gnome > "$ctx/user-data" || die "vm/user-data.gnome can't be merged into vm/user-data (the message above says why)"
+  xfce_layer='^      xfce4 xfce4-terminal dbus-x11 mousepad \\$'
+  grep -q "$xfce_layer" Dockerfile || die "vm/docker/Dockerfile no longer has the XFCE package line vm/docker/up replaces for GNOME: update xfce_layer in vm/docker/up"
+  { sed "s/$xfce_layer/      dbus-x11 \\\\/" Dockerfile; cat Dockerfile.gnome; } > "$ctx/Dockerfile"
+  cp oos-gnome-session "$ctx/"
+fi
 # A hash of what goes into the image, kept as a label on the image and on the VM made from it.
 # (Image IDs can't be compared: Docker Desktop's builder makes a new one on every build.)
+SRC="vm/user-data"; [ "$DE" = xfce ] || SRC="vm/user-data, vm/user-data.$DE"
 sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 hash="$(cat "$ctx"/* | sum | cut -c1-16)"
 built="$(docker image inspect -f '{{index .Config.Labels "oos.context"}}' "$IMAGE" 2>/dev/null || true)"
 if [ -z "$built" ]; then
-  echo "vm: building the VM image (first time only: a few minutes, then it's cached)"
+  if [ "$DE" = xfce ]; then echo "vm: building the VM image (first time only: a few minutes, then it's cached)"
+  else echo "vm: building the GNOME VM image (first time only: several minutes, then it's cached)"; fi
   docker build --label "oos.context=$hash" -t "$IMAGE" "$ctx" || die "the image build failed"
 elif [ "$built" != "$hash" ]; then
-  echo "vm: vm/user-data or vm/docker/ changed: rebuilding the VM image"
+  echo "vm: $SRC or vm/docker/ changed: rebuilding the VM image"
   docker build -q --label "oos.context=$hash" -t "$IMAGE" "$ctx" >/dev/null || die "the image build failed: docker build -t $IMAGE shows why"
 fi
 
 state="$(docker inspect -f '{{.State.Status}}' "$NAME" 2>/dev/null || true)"
 started=""
 if [ -z "$state" ]; then
-  echo "vm: making the VM (Debian 13 from vm/user-data; the agent's kernel input path, as in QEMU)"
+  if [ "$DE" = xfce ]; then echo "vm: making the VM (Debian 13 from vm/user-data; the agent's kernel input path, as in QEMU)"
+  else echo "vm: making the VM (Debian 13 with GNOME on Xorg, from vm/user-data and vm/user-data.gnome)"; fi
   # Not --privileged. CAP_SYS_ADMIN mounts devtmpfs, so devices made later get nodes; CAP_NET_ADMIN
   # lets udev tell Xorg about them; the cgroup rules allow input devices (13:*) and /dev/uinput only.
   docker run -d --name "$NAME" --hostname oos --init \
     --cap-add SYS_ADMIN --cap-add NET_ADMIN --security-opt apparmor=unconfined \
     --device /dev/uinput --device-cgroup-rule 'c 13:* rmw' \
     --shm-size 512m -p "$bind:$PORT:6080" \
-    --add-host host.docker.internal:host-gateway --label "oos.context=$hash" \
+    --add-host host.docker.internal:host-gateway --label "oos.context=$hash" --label "oos.de=$DE" \
     "$IMAGE" >/dev/null
   started=1
 elif [ "$state" != running ]; then
@@ -98,7 +133,7 @@ elif [ "$state" != running ]; then
   started=1
 fi
 if [ "$(docker inspect -f '{{index .Config.Labels "oos.context"}}' "$NAME")" != "$hash" ]; then
-  echo "vm: note: vm/user-data or vm/docker/ changed since this VM was made. vm/up --fresh applies it (then vm/agent)."
+  echo "vm: note: $SRC or vm/docker/ changed since this VM was made. vm/up --fresh applies it (then vm/agent)."
 fi
 published="$(docker port "$NAME" 6080/tcp 2>/dev/null | head -1)"
 case "$published" in
@@ -113,7 +148,7 @@ printf '%s: 127.0.0.1:5901\n%s-audio: 127.0.0.1:5903\n' "$token" "$token" |
   docker exec -i "$NAME" sh -c 'umask 077; cat > /etc/oos/vnc-tokens'
 
 i=0
-until docker exec "$NAME" pgrep -x xfwm4 >/dev/null 2>&1; do
+until docker exec "$NAME" pgrep -x "$WM" >/dev/null 2>&1; do
   i=$((i + 1)); [ "$i" -gt 60 ] && { docker logs --tail 30 "$NAME"; die "the desktop did not come up (logs above)"; }
   sleep 1
 done

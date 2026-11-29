@@ -15,10 +15,12 @@ import sys
 import time
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import ENV, Client, check, find_window, keylog_window, operator, results  # noqa: E402
+from e2e import ENV, GNOME, Client, check, find_window, keylog_window, operator, results, shell_state  # noqa: E402
 
 
 def picom():
+    if GNOME:           # no picom there: the shell recolours the screen, and its extension says if it is
+        return ["shell"] if (shell_state() or {}).get("color_turns") else []
     return subprocess.run(["pgrep", "-f", "picom .*oos-shader-"], capture_output=True, text=True).stdout.split()
 
 

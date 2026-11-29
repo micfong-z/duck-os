@@ -1,0 +1,56 @@
+#!/bin/sh
+# Print vm/user-data with a desktop's differences merged in: the guest's definition for a desktop
+# other than the default (OOS_DE=gnome: vm/user-data.gnome, docs/GNOME.md).
+#
+#   vm/merge-user-data <user-data> <overlay>
+#
+# vm/up (the QEMU seed) and vm/docker/up (the image build) both use this, so the two backends get
+# the same guest. The default desktop never goes through it: its seed is vm/user-data as it is.
+#
+# It works on the text, with awk alone, so it needs nothing the host may lack (no Python, no
+# YAML library; macOS's awk is fine). The overlay may only hold top-level lists, written as
+# vm/user-data writes them (the key at the start of a line, items indented by two spaces):
+#   write_files:, packages:, runcmd:, ...   their items are added at the end of the same list
+#                                           in user-data
+#   drop_packages:                          these items are taken out of user-data's packages:
+# Anything else in the overlay, a list user-data lacks, or a package to drop that user-data
+# doesn't have, is an error: better here than a guest that boots into the wrong desktop.
+set -eu
+[ $# -eq 2 ] && [ -r "$1" ] && [ -r "$2" ] || { echo "usage: $0 <user-data> <overlay>" >&2; exit 2; }
+exec awk '
+  function fail(msg) { print "merge-user-data: " msg > "/dev/stderr"; bad = 1 }
+  # The pending blank lines of user-data: printed after what is added to a list, not before.
+  function blanks() { printf "%s", held; held = "" }
+  function close_section() {
+    if (cur in add) { printf "%s", add[cur]; used[cur] = 1 }
+  }
+
+  # 1. The overlay: what to add to each list, and which packages to drop.
+  FNR == NR {
+    if ($0 ~ /^[A-Za-z_]+:[ \t]*$/) { sec = $0; sub(/:.*/, "", sec); next }
+    if ($0 ~ /^[^ \t#]/) { fail(FILENAME ":" FNR ": only top-level lists can be merged: " $0); next }
+    if (sec == "") next                                  # the comment at the top
+    if (sec == "drop_packages") { if ($0 ~ /^  - /) { sub(/[ \t]+$/, ""); drop[$0] = 1 } next }
+    add[sec] = add[sec] $0 "\n"
+    next
+  }
+
+  # 2. user-data, with the additions at the end of each list.
+  /^[ \t]*$/ { held = held $0 "\n"; next }
+  /^[^ \t#-]/ {
+    close_section()
+    cur = $0; sub(/:.*/, "", cur)
+  }
+  {
+    blanks()
+    if (cur == "packages" && ($0 in drop)) { dropped[$0] = 1; next }
+    print
+  }
+  END {
+    close_section()
+    blanks()
+    for (s in add) if (!(s in used)) fail("the overlay adds to \"" s ":\", which user-data does not have")
+    for (p in drop) if (!(p in dropped)) fail("the overlay drops a package user-data does not install:" p)
+    exit bad
+  }
+' "$2" "$1"

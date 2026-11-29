@@ -57,7 +57,8 @@ def settle(timeout=45.0):
         windows = e2e.x("wmctrl", "-l")
         if windows != last:
             last, since = windows, time.monotonic()
-        elif "notes.txt" in windows and "Terminal" in windows and time.monotonic() - since > 3:
+        # (XFCE's terminal is titled "Terminal - demo@oos: ~", GNOME's just "demo@oos: ~".)
+        elif "notes.txt" in windows and ("Terminal" in windows or "demo@" in windows) and time.monotonic() - since > 3:
             return True
         time.sleep(0.5)
     return False

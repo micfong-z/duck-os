@@ -26,7 +26,7 @@ import threading
 import time
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import ENV, Rfb, check, operator, results, x  # noqa: E402
+from e2e import ENV, GNOME, Rfb, check, operator, results, x  # noqa: E402
 
 PAGE_TITLE = "oos browser test"
 PAGE = f"""<!doctype html><meta charset="utf-8"><title>{PAGE_TITLE}</title>
@@ -75,14 +75,17 @@ def as_demo():
 def panel_env():
     """The environment the panel's launchers run in (session bus included). Read as the desktop
     user: root in a container may not look into another user's process."""
-    pid = x("pgrep", "-u", "demo", "-x", "xfce4-panel").split()[0]
+    pid = x("pgrep", "-u", "demo", "-x", "gnome-shell" if GNOME else "xfce4-panel").split()[0]
     raw = subprocess.run(["cat", f"/proc/{pid}/environ"], capture_output=True, **as_demo()).stdout
     return dict(item.decode().split("=", 1) for item in raw.split(b"\0") if b"=" in item)
 
 
 def launch(*url):
     """What the panel's Web Browser launcher runs (xfce4-web-browser.desktop), as the desktop user."""
-    subprocess.Popen(["exo-open", "--launch", "WebBrowser", *url], env=panel_env(), start_new_session=True,
+    argv = ["exo-open", "--launch", "WebBrowser", *url]
+    if GNOME:           # GNOME: what the dash's Firefox icon runs, its desktop file (docs/GNOME.md)
+        argv = ["gio", "launch", "/usr/share/applications/firefox-esr.desktop", *url]
+    subprocess.Popen(argv, env=panel_env(), start_new_session=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **as_demo())
 
 
@@ -107,6 +110,8 @@ def close_tabs():
             break
         wid, title = now[0]
         x("xdotool", "windowactivate", "--sync", wid)
+        if GNOME:                               # the shell hands over the keyboard a moment later
+            time.sleep(0.3)
         x("xdotool", "key", "ctrl+w")
         count += 1
         wait_for(lambda: [t for _, t in windows()] != [title], 3)

@@ -181,6 +181,42 @@ WantedBy=graphical.target
 UNIT
 fi
 
+# A GNOME guest (OOS_DE=gnome vm/up --fresh; docs/GNOME.md) has the agent's shell extension linked
+# into /opt/oos/agent, which the copy above has just filled. GNOME Shell reads its extensions only
+# when it starts, so a shell that started before the first copy hasn't got it, and the colour swap
+# would not be offered. Then the desktop is restarted once, before the agent starts: Docker, the
+# shell is stopped and oos-vm-init starts a new session; QEMU, LightDM logs the volunteer in again.
+# (Later copies of changed extension code take effect at the next restart of the VM.)
+gnome_ext() {
+  # Prints yes (the shell has the extension), no (it hasn't) or down (no shell answers).
+  guest 'u="$(id -u demo)"; [ -S "/run/user/$u/bus" ] || { echo down; exit 0; }
+    out="$(sudo -u demo env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$u/bus" gdbus call --session --timeout 3 \
+      -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Extensions.GetExtensionInfo oos-effects@outofsync 2>/dev/null)" ||
+      { echo down; exit 0; }
+    case "$out" in *uuid*) echo yes ;; *) echo no ;; esac' </dev/null 2>/dev/null || echo down
+}
+if guest 'test -L /usr/share/gnome-shell/extensions/oos-effects@outofsync' </dev/null 2>/dev/null; then
+  ext="$(gnome_ext)"
+  if [ "$ext" = no ]; then
+    echo "vm: GNOME guest: restarting its desktop once, so GNOME Shell loads the agent's extension"
+    if [ "$backend" = qemu ]; then
+      guest 'sudo systemctl restart lightdm' </dev/null || true
+    else
+      guest 'pkill -TERM -x gnome-shell; true' </dev/null || true
+    fi
+    sleep 5
+    i=0
+    until [ "$(gnome_ext)" = yes ] || [ "$i" -ge 30 ]; do sleep 2; i=$((i + 1)); done
+    ext="$(gnome_ext)"
+  fi
+  case "$ext" in
+    yes) echo "vm: GNOME guest: the shell has the agent's extension" ;;
+    *) echo "vm: WARNING: GNOME Shell in the guest has not loaded the agent's extension ($ext), so the colour" >&2
+       echo "    swap is not offered and the clock swarm leaves the clock showing. Restart the VM (vm/up --stop," >&2
+       echo "    then vm/up), then run vm/agent again." >&2 ;;
+  esac
+fi
+
 # The agent's log in the guest, its last $1 lines.
 agent_log() {
   if [ "$backend" = qemu ]; then

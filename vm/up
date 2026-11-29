@@ -6,6 +6,10 @@
 #   vm/up --ssh      open a shell in the running guest as ops (passwordless sudo)
 #   vm/up --stop     switch it off (the QEMU window's close button doesn't, so Alt+F4 can't)
 #
+# The desktop is XFCE. OOS_DE=gnome vm/up --fresh makes a GNOME guest instead (GNOME Shell on X11:
+# vm/user-data.gnome merged into vm/user-data, docs/GNOME.md). A guest keeps the desktop it was
+# made with, so OOS_DE matters only when one is made: with --fresh, or the first time.
+#
 # Two backends run the same guest with the same commands (docs/VM.md):
 #   QEMU    Linux with KVM: the guest in a QEMU window. That is the rest of this file.
 #   Docker  macOS, where Docker Desktop has no KVM: the guest as a container (vm/docker/up).
@@ -17,6 +21,7 @@
 # the guest's disk is a copy-on-write layer over it, so --fresh is instant.
 set -euo pipefail
 cd "$(dirname "$0")"
+case "${OOS_DE:-}" in ""|xfce|gnome) ;; *) echo "vm: OOS_DE must be xfce (the default) or gnome, not $OOS_DE" >&2; exit 1 ;; esac
 case "${OOS_VM_BACKEND:-$([ "$(uname -s)" = Linux ] && echo qemu || echo docker)}" in
   docker) exec ./docker/up "$@" ;;
   qemu) ;;
@@ -29,6 +34,7 @@ DISK=$IMG/oos.qcow2
 SEED=$IMG/seed.iso
 KEY=$IMG/id_ed25519
 SUM=$IMG/user-data.sha256        # the vm/user-data the guest was made from (a guest never rereads it)
+DE_FILE=$IMG/de                  # the desktop the guest was made with; no file means xfce
 SSH_PORT=2222
 
 die() { echo "vm: $*" >&2; exit 1; }
@@ -38,7 +44,7 @@ ssh_guest() { ssh -i "$KEY" -p "$SSH_PORT" -o IdentitiesOnly=yes -o StrictHostKe
 
 case "${1:-}" in
   --ssh) shift; exec ssh -t -i "$KEY" -p "$SSH_PORT" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR ops@127.0.0.1 "$@" ;;
-  --fresh) rm -f "$DISK" "$SEED" "$IMG/provisioned" "$SUM" ;;
+  --fresh) rm -f "$DISK" "$SEED" "$IMG/provisioned" "$SUM" "$DE_FILE" ;;
   --stop)
     # The window ignores its close button (and so the volunteer's Alt+F4): shut the guest down from inside.
     # (poweroff's own exit status can be lost as the guest's sshd stops, so reachability decides.)
@@ -70,12 +76,13 @@ if ! command -v qemu-system-x86_64 >/dev/null; then
   tty=(); [ -t 0 ] && tty=(-it)
   pulse=(); [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/pulse/native" ] &&
     pulse=(-v "$XDG_RUNTIME_DIR/pulse/native:/run/host-pulse.sock" -e PULSE_SERVER=unix:/run/host-pulse.sock)
+  de_env=(); [ -z "${OOS_DE:-}" ] || de_env=(-e "OOS_DE=$OOS_DE")
   # Host networking, so the guest's SSH forward lands on this machine's 127.0.0.1:2222.
   exec docker run --rm "${tty[@]}" --name oos-vm --network host \
     --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)" -u "$(id -u):$(id -g)" -e HOME=/tmp -e XDG_RUNTIME_DIR=/tmp \
     -e DISPLAY="${DISPLAY:-:0}" -v /tmp/.X11-unix:/tmp/.X11-unix \
     ${XAUTHORITY:+-v "$XAUTHORITY:/tmp/xauth:ro" -e XAUTHORITY=/tmp/xauth} \
-    "${pulse[@]}" -e OOS_IN_CONTAINER=1 -v "$PWD:/vm" -w /vm oos-qemu:dev ./up "$@"
+    "${pulse[@]}" "${de_env[@]}" -e OOS_IN_CONTAINER=1 -v "$PWD:/vm" -w /vm oos-qemu:dev ./up "$@"
 fi
 mkdir -p "$IMG"
 
@@ -88,10 +95,32 @@ if [ ! -f "$BASE" ]; then
 fi
 
 [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C "oos-vm" -f "$KEY"
-seed_user_data() { sed "s|@SSH_KEY@|$(cat "$KEY.pub")|" user-data; }      # as the seed CD carries it
+
+# This guest's desktop. An existing guest keeps the one it was made with ($DE_FILE), whatever
+# OOS_DE says now: its checksum below is of that desktop's seed, and a guest never changes desktop.
+if [ -f "$DISK" ]; then
+  DE=xfce; [ -s "$DE_FILE" ] && DE="$(cat "$DE_FILE")"
+  case "$DE" in xfce|gnome) ;; *) die "$DE_FILE says \"$DE\", which is no desktop vm/up knows: vm/up --fresh makes a new guest" ;; esac
+  if [ -n "${OOS_DE:-}" ] && [ "$OOS_DE" != "$DE" ]; then
+    echo "vm: note: this guest was made with the $DE desktop and keeps it; OOS_DE=$OOS_DE is ignored." >&2
+    echo "    OOS_DE=$OOS_DE vm/up --fresh makes a new guest with that desktop (about 10 minutes, needs" >&2
+    echo "    internet, then vm/agent)." >&2
+    sleep 3                                       # the VM window is about to cover the terminal
+  fi
+else
+  DE="${OOS_DE:-xfce}"
+fi
+SRC="vm/user-data"; [ "$DE" = xfce ] || SRC="vm/user-data or vm/user-data.$DE"
+# The seed CD's user-data. xfce: vm/user-data as it is. Another desktop: its differences merged in.
+seed_user_data() {
+  if [ "$DE" = xfce ]; then sed "s|@SSH_KEY@|$(cat "$KEY.pub")|" user-data
+  else ./merge-user-data user-data "user-data.$DE" | sed "s|@SSH_KEY@|$(cat "$KEY.pub")|"
+  fi
+}
 sha() { sha256sum | cut -d' ' -f1; }
 
 if [ ! -f "$DISK" ]; then
+  seed_user_data >/dev/null     # a vm/user-data.$DE that can't be merged stops here, before there is a disk
   echo "vm: creating the guest's disk (20 GB, copy-on-write over the base image)"
   # A relative backing path, so the disk works whether QEMU runs on the host or in the container.
   qemu-img create -q -f qcow2 -b "$(basename "$BASE")" -F qcow2 "$DISK" 20G
@@ -100,8 +129,14 @@ if [ ! -f "$DISK" ]; then
   printf 'instance-id: oos-%s\nlocal-hostname: oos\n' "$(date +%s)" > "$seed_dir/meta-data"
   xorriso -as mkisofs -quiet -o "$SEED" -V cidata -J -r "$seed_dir" 2>/dev/null
   sha < "$seed_dir/user-data" > "$SUM"
+  echo "$DE" > "$DE_FILE"
   rm -rf "$seed_dir"
-  echo "vm: first boot installs the desktop (several minutes, the window shows the console), then reboots into XFCE"
+  if [ "$DE" = xfce ]; then
+    echo "vm: first boot installs the desktop (several minutes, the window shows the console), then reboots into XFCE"
+  else
+    echo "vm: first boot installs the desktop (GNOME: more to download, allow 15 minutes; the window shows the"
+    echo "    console), then reboots into GNOME on Xorg. docs/GNOME.md says what to check on that first boot."
+  fi
 else
   # cloud-init applies vm/user-data once, at the first boot, so a change to it never reaches this
   # guest. Say so. A guest made before vm/up kept $SUM: read it back from the guest's seed CD.
@@ -112,12 +147,12 @@ else
     rm -rf "$seed_dir"
   fi
   if [ ! -s "$SUM" ]; then
-    echo "vm: note: vm/up can't tell which vm/user-data this guest was made from. If that file has changed" >&2
+    echo "vm: note: vm/up can't tell which $SRC this guest was made from. If that file has changed" >&2
     echo "    since, the guest lacks the change: vm/up --fresh rebuilds it (about 10 minutes, needs internet," >&2
     echo "    then vm/agent)." >&2
     sleep 3                                       # the VM window is about to cover the terminal
   elif [ "$(cat "$SUM")" != "$(seed_user_data | sha)" ]; then
-    echo "vm: WARNING: vm/user-data has changed since this guest was made, and a guest never rereads it:" >&2
+    echo "vm: WARNING: $SRC has changed since this guest was made, and a guest never rereads it:" >&2
     echo "    it lacks whatever was added since (packages for new effects, say). vm/up --fresh rebuilds" >&2
     echo "    it from the current file: about 10 minutes, then vm/agent again. The rebuild downloads" >&2
     echo "    packages, so it needs internet: don't start one just before a demo." >&2

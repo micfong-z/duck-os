@@ -15,13 +15,15 @@ import sys
 import time
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import Client, Rfb, check, keylog_window, operator, results  # noqa: E402
+from e2e import Client, GNOME, Rfb, check, keylog_window, operator, results, shell_state  # noqa: E402
 
 XK_F9, XK_SPACE = 0xFFC6, 0x20
 NUKE, SWAP, LAG = "terminal.fake_rm", "display.color_swap", "input.key_lag"
 
 
 def picom():
+    if GNOME:           # no picom there: the shell recolours the screen, and its extension says if it is
+        return ["shell"] if (shell_state() or {}).get("color_turns") else []
     return subprocess.run(["pgrep", "-f", "picom .*oos-shader-"], capture_output=True, text=True).stdout.split()
 
 

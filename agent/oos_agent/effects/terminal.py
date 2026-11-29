@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 
 from ..core import Effect
 from ..overlay import Layer, Overlay
-from ..session import desktop_user, spawn
+from ..session import desktop_env, desktop_user, run_as, spawn
 from . import screens
 from .display import OVERLAY
 
@@ -146,6 +146,14 @@ TRACE = ["dump_stack_lvl+0x48/0x70", "panic+0x346/0x3a0", "do_exit+0x9b1/0xb20",
          "irqentry_exit_to_user_mode+0x18c/0x1e0", "asm_exc_page_fault+0x27/0x30"]
 
 
+# GNOME: the terminal server program, and the app id the scare's own server runs under.
+GNOME_SERVER = "/usr/libexec/gnome-terminal-server"
+GNOME_APP_ID = "org.outofsync.Scare"
+GNOME_HAS_NAME = ["gdbus", "call", "--session", "--timeout", "2", "--dest", "org.freedesktop.DBus",
+                  "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner",
+                  GNOME_APP_ID]
+
+
 class FreshTerminal:
     """A new terminal window, opened as the desktop user, front and centre, holding a pseudo-terminal
     we can draw on. Used so the scare always lands and is seen, even when every terminal the
@@ -164,6 +172,72 @@ class FreshTerminal:
                      "--dynamic-title-mode=none", f"--geometry={self.COLS}x{self.ROWS}+{x}+{y}",
                      f"--working-directory={user.pw_dir}",
                      "-x", "sh", "-c", f"stty -echo -icanon 2>/dev/null; exec sleep {self.HOLD}"]
+
+        # GNOME: gnome-terminal's windows all belong to one shared server, which the volunteer's
+        # own terminal lives in too. The scare gets a server of its own (another app id), so that,
+        # as with xfce4-terminal --disable-server, self.proc is the scare's window and nothing
+        # else: found by its pid, closed by killing it, gone if the agent dies.
+        self.gnome = desktop_env() == "gnome"
+        if self.gnome:
+            self.title = f"{user.pw_name}@{socket.gethostname()}: ~"
+            self.screen = (width, height)
+            # XDG_CURRENT_DESKTOP: gnome-terminal draws GNOME's header bar only when it sees it
+            # (without, a title bar and a menu bar, unlike the volunteer's own terminal). env
+            # replaces itself with the server, so self.proc is still the server.
+            self.argv = ["env", "XDG_CURRENT_DESKTOP=GNOME", GNOME_SERVER, "--app-id", GNOME_APP_ID]
+            self.client = ["gnome-terminal", "--app-id", GNOME_APP_ID, f"--title={self.title}",
+                           f"--geometry={self.COLS}x{self.ROWS}+{x}+{y}",
+                           f"--working-directory={user.pw_dir}",
+                           "--", "sh", "-c", f"stty -echo -icanon 2>/dev/null; exec sleep {self.HOLD}"]
+
+    async def _open_gnome(self, timeout: float) -> bool:
+        """Start the scare's own terminal server, ask it for the window, wait for both the
+        placeholder's terminal and the window, and centre the window (mutter places new windows
+        itself, whatever --geometry says)."""
+        if not (os.access(GNOME_SERVER, os.X_OK) and shutil.which("gnome-terminal")):
+            return False
+        self.proc = spawn(self.user, self.argv)          # the kernel closes it if the agent dies
+        end = time.monotonic() + timeout
+        asked = False
+        while time.monotonic() < end and not (self.tty and self.wid):
+            if self.proc.poll() is not None:
+                return False
+            if not asked:                   # only once the server has its bus name: asked sooner,
+                try:                        # the client waits for a name nobody may ever take
+                    owned = await asyncio.to_thread(run_as, self.user, GNOME_HAS_NAME, 2.0)
+                    if owned.stdout.strip() == "(true,)":
+                        done = await asyncio.to_thread(run_as, self.user, self.client, 3.0)
+                        asked = done.returncode == 0
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            if asked:
+                self.tty = self.tty or self._find_tty()
+                if not self.wid:
+                    out = await _run("xdotool", "search", "--onlyvisible", "--pid", str(self.proc.pid))
+                    self.wid = out.split()[-1] if out.split() else ""
+            await asyncio.sleep(0.1)
+        if not (self.tty and self.wid):
+            self.close()
+            return False
+        await self._centre()
+        await self.front()
+        return True
+
+    async def _centre(self) -> None:
+        """Put the window in the middle of the screen. A header-bar window's X window is larger
+        than what is seen: it has an invisible border for its shadow (_GTK_FRAME_EXTENTS: left,
+        right, top, bottom), and a move places that border's corner."""
+        geo = await _run("xdotool", "getwindowgeometry", "--shell", self.wid)
+        size = dict(line.split("=", 1) for line in geo.splitlines() if "=" in line)
+        ext = (await _run("xprop", "-id", self.wid, "_GTK_FRAME_EXTENTS")).partition("=")[2]
+        try:
+            w, h = int(size["WIDTH"]), int(size["HEIGHT"])
+            left, right, top, bottom = (int(v) for v in ext.split(",")) if ext.strip() else (0, 0, 0, 0)
+        except (KeyError, ValueError):
+            return
+        x = max(0, (self.screen[0] - (w - left - right)) // 2) - left
+        y = max(0, (self.screen[1] - (h - top - bottom)) // 2) - top
+        await _run("xdotool", "windowmove", self.wid, str(x), str(y))
 
     def _find_tty(self) -> str:
         """The placeholder is the terminal's child: read its controlling tty from its stat line."""
@@ -185,6 +259,8 @@ class FreshTerminal:
         return ""
 
     async def open(self, timeout: float = 6.0) -> bool:
+        if self.gnome:
+            return await self._open_gnome(timeout)
         if not shutil.which("xfce4-terminal"):
             return False
         self.proc = spawn(self.user, self.argv)          # the kernel closes it if the agent dies
@@ -234,6 +310,9 @@ def recover() -> None:
     subprocess.run(["pkill", "-u", str(user.pw_uid), "-f",
                     f"^xfce4-terminal --disable-server .*exec sleep {FreshTerminal.HOLD}$"],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if desktop_env() == "gnome":            # the scare's own terminal server, and its window with it
+        subprocess.run(["pkill", "-u", str(user.pw_uid), "-f", f"^{GNOME_SERVER} --app-id {GNOME_APP_ID}$"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         with open(SCREENS_NOTE) as fh:
             paths = fh.read().split()

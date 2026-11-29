@@ -1,0 +1,21 @@
+
+# --- GNOME (OOS_DE=gnome vm/up; docs/GNOME.md) ---------------------------------------------------
+# vm/docker/up adds this to the end of the Dockerfile above for a GNOME VM, and takes XFCE out of
+# its first layer. The default image is built from the Dockerfile alone, unchanged.
+# GNOME itself is already in: apply-user-data installed it, from vm/user-data.gnome merged into
+# vm/user-data. A failed install there is only a warning, so check here. Then the session
+# oos-vm-init starts becomes GNOME's (oos-gnome-session) in place of XFCE's, and before its first
+# session it runs "oos-gnome-session --system" as root (the system bus the shell needs, and no
+# stale /run/systemd/seats; that script says why). The agent's shell extension is a link into
+# /opt/oos/agent, which vm/agent fills: user-data.gnome makes it and enables it in dconf.
+COPY oos-gnome-session /usr/local/bin/
+RUN for c in gnome-shell gnome-terminal gnome-text-editor gdbus dconf dbus-daemon oos-apps-gnome; do \
+      command -v "$c" >/dev/null || { echo "GNOME image: $c is missing (see the apt output above)" >&2; exit 1; }; \
+    done \
+ && test -s /etc/dconf/db/local \
+ && test -L /usr/share/gnome-shell/extensions/oos-effects@outofsync \
+ && grep -q startxfce4 /usr/local/bin/oos-vm-init \
+ && sed -i 's|startxfce4|oos-gnome-session|' /usr/local/bin/oos-vm-init \
+ && test "$(grep -c '^( cd "/home/$DEMO" && while true; do$' /usr/local/bin/oos-vm-init)" = 1 \
+ && sed -i '/^( cd "\/home\/$DEMO" && while true; do$/i oos-gnome-session --system' /usr/local/bin/oos-vm-init \
+ && grep -q '^oos-gnome-session --system$' /usr/local/bin/oos-vm-init

@@ -1,0 +1,31 @@
+# GNOME defaults for the demo desktop (OOS_DE=gnome). docker/Dockerfile installs this as
+# /etc/dconf/db/local.d/00-oos. Nothing here is locked: the volunteer can still change it.
+
+[org/gnome/shell]
+welcome-dialog-last-shown-version='999'
+enabled-extensions=['oos-effects@outofsync']
+favorite-apps=['firefox-esr.desktop', 'org.gnome.Terminal.desktop', 'org.gnome.TextEditor.desktop']
+
+[org/gnome/desktop/session]
+idle-delay=uint32 0
+
+[org/gnome/desktop/screensaver]
+lock-enabled=false
+idle-activation-enabled=false
+
+[org/gnome/desktop/lockdown]
+disable-lock-screen=true
+
+[org/gnome/settings-daemon/plugins/power]
+idle-dim=false
+sleep-inactive-ac-type='nothing'
+sleep-inactive-battery-type='nothing'
+
+[org/gnome/desktop/interface]
+enable-animations=false
+
+[org/gnome/mutter]
+check-alive-timeout=uint32 0
+
+[org/gnome/TextEditor]
+restore-session=false
