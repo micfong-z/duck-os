@@ -78,9 +78,9 @@ If the board is on show between judges, use `--paused`. Phones that are still co
 
 Any one of these stops every troll at once:
 
-- **STOP ALL** in the operator panel, then **Resume** when ready.
-- **Both Shift keys + Esc** inside the desktop.
-- `tools/mvp panic` from a terminal. It works whichever desktop holds the game, the VM included.
+- **STOP ALL** in the operator panel, then **Resume** when ready. STOP ALL ends the round too. After Resume, phones can troll again but the OS starts no more trolls. **Start round** begins a fresh round, which resets wallets, unlocks and the feed.
+- **Both Shift keys + Esc** inside the desktop. This keeps the round on: after **Resume**, the next troll comes a full step later.
+- `tools/mvp panic` from a terminal. It works whichever desktop holds the game, the VM included. Like STOP ALL, it ends the round.
 
 Nothing runs forever: during a round, every troll has a 10 minute limit, and if the agent loses contact with the server for 10 s it switches everything off by itself. `tools/mvp logs` shows what happened.
 
