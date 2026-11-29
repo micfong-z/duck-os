@@ -136,6 +136,7 @@ class RfbProxy:
 
     async def _client_to_server(self, r, w) -> None:
         rd = r.readexactly
+        held = set()                                    # keys this viewer has down right now
         try:
             version = await rd(12)                      # b"RFB 003.008\n"
             w.write(version)
@@ -146,6 +147,7 @@ class RfbProxy:
                 t = (await rd(1))[0]
                 if t == 4:                              # KeyEvent
                     down, keysym = struct.unpack(">BxxI", await rd(7))
+                    (held.add if down else held.discard)(keysym)
                     try:                                # the message is read: a failure drops only it
                         self.state.observe_raw_key(keysym, bool(down))
                         if not self.state.intercept(keysym, bool(down)):
@@ -196,3 +198,14 @@ class RfbProxy:
                 await w.drain()
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
+        finally:
+            # A viewer that goes away with keys down (a page reload with Ctrl held) never sends their
+            # releases. The VNC server lets go of them; InputState must too, or a Ctrl it still thinks
+            # is down turns every key troll off (map_key leaves shortcuts alone).
+            for keysym in held:
+                try:
+                    self.state.observe_raw_key(keysym, False)
+                    if not self.state.intercept(keysym, False):
+                        self.state.map_key(keysym, False)
+                except Exception:
+                    self._complain("key release")

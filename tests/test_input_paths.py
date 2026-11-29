@@ -46,6 +46,21 @@ class Upstream:
         except ConnectionError:
             pass
 
+    def keys(self):
+        """Every KeyEvent the proxy sent, as (down, keysym)."""
+        out = []
+        for data in self.conns:
+            buf, i = bytes(data), 14
+            while i < len(buf):
+                if buf[i] == 5:
+                    i += 6
+                elif buf[i] == 4:
+                    out.append(struct.unpack(">BxxI", buf[i + 1:i + 8]))
+                    i += 8
+                else:
+                    break
+        return out
+
     def pointers(self):
         out = []
         for data in self.conns:
@@ -150,6 +165,24 @@ async def rfb():
           f"{len(up.pointers()) - n} pointer events in 0.5 s")
     st.ptr_drunk = False
     st.pointer_tick, st.map_pointer = real_tick, real_map
+
+    # A viewer that goes away with Ctrl held (a page reload) never sends its release. That must not
+    # leave the proxy thinking Ctrl is down, or every key troll would stop for good.
+    st.key_shift = 1
+    writer.write(struct.pack(">BBxxI", 4, 1, 0xFFE3))   # Ctrl down
+    await writer.drain()
+    await asyncio.sleep(0.1)
+    writer.close()
+    await asyncio.sleep(0.2)
+    reader, writer = await viewer(port)
+    await asyncio.sleep(0.1)
+    n = len(up.keys())
+    writer.write(struct.pack(">BBxxI", 4, 1, ord("c")) + struct.pack(">BBxxI", 4, 0, ord("c")))
+    await writer.drain()
+    await asyncio.sleep(0.2)
+    got = [chr(k) for down, k in up.keys()[n:] if down]
+    check("rfb: a viewer gone with Ctrl held does not leave Ctrl held", got == ["d"], str(got))
+    st.key_shift = 0
 
     writer.close()
     serving.cancel()
