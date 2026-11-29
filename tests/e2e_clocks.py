@@ -10,8 +10,9 @@ Every check observes the desktop:
   * the average of what the clocks show must be the true time within 0.5 s on every sample, and
     the time in the JSON must be the real time (this container's clock);
   * the panel clock must be blank on screen and in xfconf while it runs, and every one of its
-    xfconf properties exactly as before after stop, after STOP ALL (with a customised clock) and
-    after the agent is killed mid-effect (the restarted agent repairs it from its note);
+    xfconf properties exactly as before after stop, after STOP ALL (with a customised clock),
+    after the panic chord, when the time limit runs out, and after the agent is killed
+    mid-effect (the restarted agent repairs it from its note);
   * the focused window never changes, typing still reaches it, and the window under a clock is
     whatever is beneath it (clicks go through).
 
@@ -28,7 +29,7 @@ import time
 
 sys.path.insert(0, "/opt/oos/tests")
 sys.path.insert(0, "/opt/oos/agent")
-from e2e import ENV, Rfb, check, keylog_window, operator, results, tap, x  # noqa: E402
+from e2e import ENV, XK, Rfb, check, keylog_window, operator, results, tap, x  # noqa: E402
 from oos_agent.effects.clocks import DEBUG_JSON, DIGITS, RESTORE_NOTE, layout  # noqa: E402
 
 EFFECT = "time.clock_swarm"
@@ -352,6 +353,29 @@ async def run():
             xfq("-p", f"{plugin}/digital-time-format", "-r")
             check("custom settings removed again: the panel is as at the start", panel_props() == props0)
         await op.call(t="op.resume")
+
+        # --- the panic chord, then the time limit ----------------------------------------------
+        await op.call(t="op.reset_round")
+        check("fire for the panic chord", await op.call(t="op.fire", effect=EFFECT, ttl_ms=20000) == "ok")
+        check("panic: the pair is up", wait_for(lambda: len(clock_windows()) == 2, 3))
+        for name in ("shift_l", "shift_r", "escape"):
+            rfb.key(XK[name], True)
+        for name in ("escape", "shift_r", "shift_l"):
+            rfb.key(XK[name], False)
+        check("panic chord: everything stopped and held",
+              await op.until(lambda s: s["room"]["held"] and not s["active"]) is not None)
+        check("panic: every clock is gone", wait_for(lambda: not clock_windows(), 3))
+        if has_panel:
+            check("panic: the panel clock exactly as before", wait_for(lambda: panel_props() == props0, 5))
+        await op.call(t="op.resume")
+        await op.until(lambda s: not s["room"]["held"])
+
+        await op.call(t="op.reset_round")
+        check("fire with a 3 s time limit", await op.call(t="op.fire", effect=EFFECT, ttl_ms=3000) == "ok")
+        check("time limit: the pair is up", wait_for(lambda: len(clock_windows()) == 2, 2))
+        check("time limit: every clock gone when it runs out", wait_for(lambda: not clock_windows(), 6))
+        if has_panel:
+            check("time limit: the panel clock exactly as before", wait_for(lambda: panel_props() == props0, 5))
 
         # --- the agent dies mid-effect --------------------------------------------------------
         await op.call(t="op.reset_round")
