@@ -991,6 +991,292 @@ async def round_full_flag():
         oos_server.ROUND_MAX_CONCURRENT = saved
 
 
+# ---- ambient trolls (issue #109): the OS's own, never the audience's --------------------------------
+
+class Ambient(Tracked):
+    """Stands in for an ambient effect such as the clock swarm: "round" comes on with every round,
+    "random" now and then during one, each time for its own default duration."""
+    default_duration_ms, max_duration_ms = 20_000, 30_000
+
+    def __init__(self, id, kind):
+        super().__init__(id)
+        self.ambient = kind
+
+
+class BrokenAmbient(Broken):
+    ambient = "round"
+
+
+def menu_ids(room, role):
+    return [m["effect"] for m in room.snapshot(role, None)["menu"]]
+
+
+def soon(room, effect_id):
+    """The "random" ambient effect is due now."""
+    room.ambient_next[effect_id] = time.monotonic() - 0.1
+
+
+async def ambient_never_reaches_the_audience():
+    room, rt, agent, t = make(Ambient("x.always", "round"), Ambient("x.sometimes", "random"))
+    check("ambient: the manifest says which effects are ambient",
+          room.manifest["x.always"].get("ambient") == "round" and room.manifest["x.sometimes"].get("ambient") == "random"
+          and room.manifest["x.a"].get("ambient") is None, str({e: m.get("ambient") for e, m in room.manifest.items()}))
+    for role in ("player", "board"):
+        ids = menu_ids(room, role)
+        check(f"ambient: never on the {role}'s menu", "x.always" not in ids and "x.sometimes" not in ids
+              and "x.a" in ids, str(ids))
+    ops = room.snapshot("operator", None)["menu"]
+    check("ambient: the operator's menu lists them, marked", {m["effect"]: m["ambient"] for m in ops
+                                                             if m["ambient"]} == {"x.always": "round", "x.sometimes": "random"})
+    sess = phone()
+    before = room.credits(sess)
+    code = await room.fire("x.always", sess["nick"], sess=sess)
+    check("ambient: a phone that tries to buy one gets not_available", code == "not_available" and not room.active, code)
+    check("  ... and pays nothing", room.credits(sess) >= before)
+    code = await oos_server.handle_operator({"t": "op.fire", "effect": "x.always"})
+    check("ambient: the operator can still fire one", code == "ok" and "x.always" in effects(room), code)
+    check("  ... which does not count towards the unlocks", room.trolls == 0, str(room.trolls))
+    await room.fire("x.a", "Operator")
+    check("  ... while an ordinary troll does", room.trolls == 1, str(room.trolls))
+    await rt.stop_all("test")
+
+    with Base("x.always", "x.sometimes", "x.a"):
+        room, rt, agent, t = make(Ambient("x.always", "round"), Ambient("x.sometimes", "random"))
+        order = room.troll_order()
+        check("ambient: rounds never escalate to one, even if listed in BASE_TROLLS",
+              "x.always" not in order and "x.sometimes" not in order and order[0] == "x.a", str(order))
+        await room.set_round(True)
+        await room.fire("x.a", "The OS")
+        await room.fire("x.b", "The OS")
+        room.failed[NUKE] = time.monotonic() + 60             # only the ambient ones would be left to draw
+        await room.request_challenge("The volunteer")
+        await room.challenge_result({"challenge": room.challenge["id"], "passed": False, "score": 1})
+        await settle()
+        check("ambient: never drawn as a penalty", room.challenge.get("penalty") is None
+              and "x.sometimes" not in effects(room) and "x.always" not in effects(room), str(effects(room)))
+        check("  ... the feed says there was no room for one", feed(room, "no room for a penalty"), str(feed(room, "OUT OF SYNC")))
+        await rt.stop_all("test")
+
+
+async def f9_and_resync_skip_ambient():
+    room, rt, agent, t = make(Ambient("x.always", "round"))
+    await room.fire("x.a", "The OS")
+    await room.fire("x.always", "The OS")                     # the newest troll on screen
+    code = await room.request_challenge("The volunteer")
+    check("ambient: F9 targets an ordinary troll, not the newer ambient one", code == "ok"
+          and room.challenge.get("effect") == "x.a", f"{code} {room.challenge.get('effect')}")
+    await rt.stop_all("test")
+
+    room, rt, agent, t = make(Ambient("x.always", "round"))
+    await room.fire("x.always", "The OS")
+    code = await room.request_challenge("The volunteer")
+    check("  ... with only the ambient one on, F9 targets it", code == "ok"
+          and room.challenge.get("effect") == "x.always", f"{code} {room.challenge.get('effect')}")
+    await rt.stop_all("test")
+
+    room, rt, agent, t = make(Ambient("x.always", "round"))
+    await room.fire("x.always", "The OS")                     # the oldest troll on screen
+    await room.fire("x.a", "The OS")
+    age(room)
+    code = await room.fix(phone())
+    check("ambient: a phone's Re-sync ends an ordinary troll, not the older ambient one", code == "ok"
+          and effects(room) == ["x.always"], f"{code} {effects(room)}")
+    code = await room.fix(phone())
+    check("  ... and the ambient one once nothing else is on", code == "ok" and not room.active, f"{code} {effects(room)}")
+    await room.fire("x.always", "The OS")
+    age(room)
+    await room.fire("x.a", "The OS")                          # on for less than 3 s
+    sess = phone()
+    before = room.credits(sess)
+    code = await room.fix(sess)
+    check("  ... not while a fresh ordinary troll is on (nothing_to_fix, free)", code == "nothing_to_fix"
+          and effects(room) == ["x.always", "x.a"] and room.credits(sess) >= before, f"{code} {effects(room)}")
+    await rt.stop_all("test")
+
+
+async def always_on_with_every_round():
+    room, rt, agent, t = make(Ambient("x.always", "round"))
+    await room.set_round(True)
+    await room._round_tick()
+    on = entry(room, "x.always")
+    check("ambient round: Start round turns it on (by The OS)", on and room.by.get(on.get("activation")) == "The OS",
+          str(effects(room)))
+    check("  ... with the round's time limit", on.get("remaining_ms", 0) > 300_000, f"{on.get('remaining_ms', 0) // 1000} s")
+    check("  ... the feed says 'Always on'", feed(room, "Always on: Always"), str([f["text"] for f in room.feed]))
+    check("  ... it unlocks nothing", room.trolls == 0, str(room.trolls))
+    check("  ... and is no reason for a phone's menu to show it", "x.always" not in menu_ids(room, "player"))
+    for _ in range(3):
+        await room._round_tick()
+    check("  ... it is turned on once, not at every tick", len(rt.active) == 1 and len(feed(room, "Always on")) == 1,
+          str(list(rt.active)))
+    await room.stop_all("Operator")
+    await settle()
+    check("ambient round: STOP ALL clears it", not room.active and not rt.active and not t["x.always"].running)
+    await oos_server.handle_operator({"t": "op.resume"})
+    await room._round_tick()
+    check("  ... and it stays off after Resume (the round is over)", not rt.active, str(list(rt.active)))
+    await oos_server.handle_operator({"t": "op.reset_round"})
+    await oos_server.handle_operator({"t": "op.round", "on": True})
+    await room._round_tick()
+    check("  ... the next Start round turns it on again", effects(room) == ["x.always"] and t["x.always"].running,
+          str(effects(room)))
+    await oos_server.handle_operator({"t": "op.round", "on": False})
+    check("ambient round: End round clears it", not rt.active and not t["x.always"].running, str(list(rt.active)))
+    await room.set_round(True)
+    await room._round_tick()
+    check("  ... and the next Start round turns it on again", effects(room) == ["x.always"], str(effects(room)))
+    await rt.stop_all("test")
+
+    with Base("x.a"):
+        room, rt, agent, t = make(BrokenAmbient("x.alwaysbroken"))
+        await room.set_round(True)
+        due(room)
+        await room._round_tick()
+        said = feed(room, "could not start")
+        check("ambient round: one that cannot start is said once", len(said) == 1 and "Alwaysbroken" in said[0], str(said))
+        check("  ... and the round carries on: its troll still lands", effects(room) == ["x.a"], str(effects(room)))
+        for _ in range(3):
+            await room._round_tick()
+        check("  ... not retried at every tick", len(feed(room, "could not start")) == 1, str(feed(room, "could not start")))
+        await rt.stop_all("test")
+
+
+async def always_on_comes_back():
+    """An always-on troll held back at Start round (the rm -rf playing, a full room) comes on once it can,
+    and the panic chord followed by Resume turns it back on: it is never lost for the rest of a demo."""
+    room, rt, agent, t = make(Ambient("x.always", "round"))
+    await room.fire(NUKE, "Operator")                         # a phone's rm -rf is playing
+    await oos_server.handle_operator({"t": "op.round", "on": True})
+    for _ in range(3):
+        await room._round_tick()
+    check("ambient round: Start round during the rm -rf waits for the show", "x.always" not in effects(room)
+          and not feed(room, "could not start"), f"{effects(room)} {feed(room, 'Always on')}")
+    t["nuke"].done.set()
+    await settle()
+    await room._round_tick()
+    check("  ... and comes on once it is over", "x.always" in effects(room) and t["x.always"].running
+          and len(feed(room, "Always on")) == 1, f"{effects(room)} {feed(room, 'Always on')}")
+    await rt.stop_all("test")
+
+    room, rt, agent, t = make(Ambient("x.always", "round"))
+    saved = oos_server.ROUND_MAX_CONCURRENT
+    oos_server.ROUND_MAX_CONCURRENT = 1
+    try:
+        room.max_concurrent = 1
+        await room.fire("x.a", "Operator")
+        await room.set_round(True)
+        await room._round_tick()
+        check("ambient round: in a full room it waits, quietly", effects(room) == ["x.a"]
+              and not feed(room, "could not start"), f"{effects(room)} {feed(room, 'Always on')}")
+        await oos_server.handle_operator({"t": "op.disable", "activation": entry(room, "x.a")["activation"]})
+        await room._round_tick()
+        check("  ... and comes on once a slot frees", effects(room) == ["x.always"], str(effects(room)))
+    finally:
+        oos_server.ROUND_MAX_CONCURRENT = saved
+        await rt.stop_all("test")
+
+    room, rt, agent, t = make(Ambient("x.always", "round"))
+    await room.set_round(True)
+    await room._round_tick()
+    await rt.stop_all("panic", hold=True)                     # the panic chord: the agent stops and holds by itself
+    await settle()
+    await room._round_tick()
+    check("ambient round: the panic chord stops it", not rt.active and room.held and room.round_on)
+    await oos_server.handle_operator({"t": "op.resume"})
+    await room._round_tick()
+    check("  ... and Resume turns it back on", effects(room) == ["x.always"] and t["x.always"].running,
+          str(effects(room)))
+    await rt.stop_all("test")
+
+
+async def random_ambient_schedule():
+    room, rt, agent, t = make(Ambient("x.sometimes", "random"))
+    await room.set_round(True)
+    first = room.ambient_next.get("x.sometimes", 0) - time.monotonic()
+    check("ambient random: the first time is 20-50 s after Start round", 19 < first <= 50, f"{first:.1f} s")
+    await room._round_tick()
+    check("  ... not at once", not room.active, str(effects(room)))
+    soon(room, "x.sometimes")
+    await room._round_tick()
+    on = entry(room, "x.sometimes")
+    check("ambient random: when due, The OS turns it on", on and room.by.get(on.get("activation")) == "The OS",
+          str(effects(room)))
+    check("  ... for its own default duration, not the round's 10 min", 0 < on.get("remaining_ms", 0) <= 20_000,
+          f"{on.get('remaining_ms', 0) // 1000} s")
+    check("  ... worded like any OS troll", feed(room, "The OS unleashed SOMETIMES (19 s)") or
+          feed(room, "The OS unleashed SOMETIMES (20 s)"), str(feed(room, "unleashed")))
+    check("  ... it unlocks nothing", room.trolls == 0, str(room.trolls))
+    await room._round_tick()
+    check("  ... once (not again while it is on)", len(rt.active) == 1, str(list(rt.active)))
+    await oos_server.handle_operator({"t": "op.disable", "activation": on["activation"]})
+    await room._round_tick()
+    gap = room.ambient_next.get("x.sometimes", 0) - time.monotonic()
+    check("ambient random: after it ends, the next time is 90-180 s later", 89 < gap <= 180 and not room.active,
+          f"{gap:.1f} s")
+    await rt.stop_all("test")
+
+    room, rt, agent, t = make(Ambient("x.sometimes", "random"))
+    await room.set_round(True)
+    await room.fire("x.a", "The OS")
+    await room.request_challenge("The volunteer")
+    soon(room, "x.sometimes")
+    await room._round_tick()
+    retry = room.ambient_next.get("x.sometimes", 0) - time.monotonic()
+    check("ambient random: never while a challenge runs", "x.sometimes" not in effects(room), str(effects(room)))
+    check("  ... it tries again a few seconds later", 3 < retry <= 5.1, f"{retry:.1f} s")
+    await rt.stop_all("test")
+
+    room, rt, agent, t = make(Ambient("x.sometimes", "random"))
+    await room.set_round(True)
+    await room.fire(NUKE, "Penalty")
+    soon(room, "x.sometimes")
+    await room._round_tick()
+    retry = room.ambient_next.get("x.sometimes", 0) - time.monotonic()
+    check("ambient random: never while a solo show plays", "x.sometimes" not in effects(room) and 3 < retry <= 5.1,
+          f"{effects(room)} {retry:.1f} s")
+    t["nuke"].done.set()
+    await settle()
+    soon(room, "x.sometimes")
+    await room._round_tick()
+    check("  ... and on once it is over", "x.sometimes" in effects(room), str(effects(room)))
+    await rt.stop_all("test")
+
+    room, rt, agent, t = make(Ambient("x.sometimes", "random"))
+    await room.set_round(True)
+    await rt.stop_all("panic", hold=True)                     # the panic chord: the agent holds by itself
+    soon(room, "x.sometimes")
+    await room._round_tick()
+    check("ambient random: never while held", not rt.active and room.held)
+    await oos_server.handle_operator({"t": "op.resume"})
+    wait = room.ambient_next.get("x.sometimes", 0) - time.monotonic()
+    check("  ... after Resume it waits a full step, like the round's next troll", wait > room.round_step_s - 1,
+          f"{wait:.1f} s")
+    await room._round_tick()
+    check("  ... so nothing comes on at once", not rt.active, str(list(rt.active)))
+    await rt.stop_all("test")
+
+    room, rt, agent, t = make(Ambient("x.sometimes", "random"))
+    saved = oos_server.ROUND_MAX_CONCURRENT
+    oos_server.ROUND_MAX_CONCURRENT = 1
+    try:
+        room.max_concurrent = 1
+        await room.set_round(True)
+        await room.fire("x.a", "The OS")
+        soon(room, "x.sometimes")
+        await room._round_tick()
+        check("ambient random: counts towards the round's cap (full: not on, tries again soon)",
+              effects(room) == ["x.a"] and room.ambient_next["x.sometimes"] - time.monotonic() <= 5.1, str(effects(room)))
+    finally:
+        oos_server.ROUND_MAX_CONCURRENT = saved
+        await rt.stop_all("test")
+
+    room, rt, agent, t = make(Ambient("x.sometimes", "random"))
+    soon(room, "x.sometimes")
+    await room._round_tick()
+    check("ambient random: never outside a round", not room.active, str(effects(room)))
+    await rt.stop_all("test")
+
+
 async def main():
     await resync_during_the_show()
     await resync_skips_paused_and_solo()
@@ -1004,7 +1290,9 @@ async def main():
                  activation_ids_survive_a_server_restart, a_failed_start_does_not_stall_the_round,
                  stop_all_ends_the_round, recharge_line_once, penalty_wording, a_frozen_screen_bought_in_a_round,
                  a_slow_start_is_answered, hello_while_held, a_penalty_after_a_concurrent_buy,
-                 resume_while_the_round_ticks, f9_skips_a_one_shot, round_full_flag):
+                 resume_while_the_round_ticks, f9_skips_a_one_shot, round_full_flag,
+                 ambient_never_reaches_the_audience, f9_and_resync_skip_ambient, always_on_with_every_round,
+                 always_on_comes_back, random_ambient_schedule):
         try:
             await test()
         except Exception as exc:                          # one broken case must not hide the others' results
