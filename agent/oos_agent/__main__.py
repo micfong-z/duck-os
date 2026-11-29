@@ -22,7 +22,6 @@ import time
 
 import aiohttp
 
-from . import beatview  # noqa: F401  (shows and sounds each resync challenge: subscribes to challenge.ON_START)
 from . import effects
 from .challenge import ChallengeRunner
 from .core import Runtime
@@ -30,6 +29,10 @@ from .inputpipe import InputState
 from .rfbproxy import RfbProxy
 
 log = logging.getLogger("oos.agent")
+try:        # shows and sounds each resync challenge (it subscribes to challenge.ON_START); optional
+    from . import beatview  # noqa: F401
+except Exception:           # a bug in the view must never stop the safety core from starting
+    log.exception("the resync beat view is unavailable; challenges still work")
 HEARTBEAT_S = 3.0
 DEADMAN_S = 10.0
 VERSION = "0.1.0"
@@ -73,8 +76,14 @@ class Control:
             ack = self.acks[mid]
         else:
             if t == "enable":
-                ack = await self.rt.enable(msg.get("effect"), msg.get("params"), msg.get("ttl_ms"),
-                                           msg.get("epoch", 0), msg.get("activation"))
+                solo = getattr(self.rt.registry.get(msg.get("effect")), "solo", False) and self.runner is not None
+                if solo and self.runner.running():
+                    ack = {"ok": False, "code": "busy"}              # the resync challenge has the screen
+                else:
+                    if solo:
+                        self.runner.cancel()        # a result banner still up must not end up in its screen grab
+                    ack = await self.rt.enable(msg.get("effect"), msg.get("params"), msg.get("ttl_ms"),
+                                               msg.get("epoch", 0), msg.get("activation"))
             elif t == "disable":
                 ack = await self.rt.disable(msg.get("activation"))
             elif t == "stop_all":
@@ -85,9 +94,13 @@ class Control:
                 ack = await self.rt.set_test_mode(bool(msg.get("on")))
             elif t == "round":
                 ack = await self.rt.set_round(bool(msg.get("on")))
+                if not msg.get("on") and self.runner is not None:
+                    self.runner.cancel()            # the server drops a running challenge with the round
             elif t == "challenge":
                 if self.rt.held:
                     ack = {"ok": False, "code": "held"}
+                elif self.rt.solo is not None:
+                    ack = {"ok": False, "code": "busy"}              # the rm -rf has the screen to itself
                 elif self.runner is None:
                     ack = {"ok": False, "code": "unknown_type"}
                 else:

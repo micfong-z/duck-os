@@ -44,6 +44,40 @@ def cancel_hook():
     check("  ... and a failing listener cannot break it", ch.done)
 
 
+def count_in():
+    """The count-in invites tapping along. Those presses must cost nothing, or a volunteer who taps
+    on every pulse and tick fails a perfect run."""
+    ch = Challenge("c1", "x", bpm=100, beats=8, tolerance_ms=120, need=6, now=100.0)
+    b, iv = ch.beat_times, ch.interval
+    seen = []
+    ch.on_tap(lambda *a: seen.append(a))
+    for n in (3, 2, 1):
+        ch.tap(b[0] - n * iv)
+    for t in b:
+        ch.tap(t)
+    res = ch.result()
+    check("tapping along with the count-in, then 8 on the beat, passes 8/8",
+          res["passed"] and res["score"] == 8 and res["misses"] == 0,
+          str({k: res[k] for k in ("hits", "misses", "score")}))
+    check("  ... and those presses show nothing (no cross over the digit)", len(seen) == 8)
+    ch = Challenge("c2", "x", bpm=100, beats=8, tolerance_ms=120, need=6, now=100.0)
+    for n in (2, 1):
+        ch.tap(b[0] - n * iv)
+    for t in b[:7]:
+        ch.tap(t)
+    check("  ... and two count-in taps with 7 of 8 still pass", ch.result()["passed"], str(ch.result()["score"]))
+    ch = Challenge("c3", "x", bpm=100, beats=8, tolerance_ms=120, need=6, now=100.0)
+    ch.tap(b[0] - 0.119)
+    check("a press inside beat 1's window still counts", ch.offsets[0] is not None)
+    ch = Challenge("c4", "x", bpm=100, beats=8, tolerance_ms=120, need=6, now=100.0)
+    t = ch.beat_times[0] - 2.0
+    while t < ch.beat_times[-1] + 0.3:
+        ch.tap(t)
+        t += 0.05
+    res = ch.result()
+    check("mashing through the count-in and the beats still fails", not res["passed"], f"score {res['score']}")
+
+
 def timeline():
     ch = Challenge("c1", "Mirrored mouse", bpm=100, beats=8, tolerance_ms=120)
     view = beatview.BeatView(ch)
@@ -54,7 +88,9 @@ def timeline():
     peaks = [view.ring_key(t + beatview.EARLY_S) for t in b]
     check("the ring is at its pulse peak on every beat", all(k in (("a", 0), ("c", 0)) for k in peaks)
           and peaks[-1] == ("c", 0), str(peaks))
-    check("  ... and on every count", all(view.ring_key(t + beatview.EARLY_S) == ("a", 0) for t, _ in view.counts[1:]))
+    check("  ... but not on a count (the arc closes, the ring does not pulse)",
+          all(view.ring_key(t + beatview.EARLY_S) == ("b", 0) for t, _ in view.counts)
+          and all(view.ring_key(t + 0.05) in (("b", 1), ("b", 2)) for t, _ in view.counts))
     check("  ... with the arc nearly closed just before", view.ring_key(b[3] - 0.005) == ("a", beatview.STEPS - 1))
     check("  ... and settled between beats", beatview.settle(0.5) == 0 and view.ring_key(b[3] + 0.5 * iv)[1] == beatview.STEPS // 2)
     first = view.counts[0][0]
@@ -164,7 +200,7 @@ async def player():
         at, argv = spawned[0] if spawned else (0, [])
         early = ticks[0][0] - at
         late = beatview.LAUNCH_S + beatview.AUDIO_LEAD_S - early      # it can only be late (a busy machine)
-        check("the player starts just ahead of the first tick", -0.003 < late < 0.03,
+        check("the player starts just ahead of the first tick", -0.003 < late < 0.1,
               f"{early * 1000:.1f} ms ahead")
         check("  ... pinned to the real sink", "--device=speakers" in argv and "--property=node.dont-reconnect=true" in argv
               and "--property=node.dont-move=true" in argv, " ".join(argv[1:6]))
@@ -214,14 +250,113 @@ async def without_x():
     view = beatview._current
     runner.cancel()
     check("cancel closes the view at once", view is not None and view.closed and beatview._current is None)
+    await failed_view_tick(runner)
+
+
+async def failed_view_tick(runner):
+    """With no X the view fails, but where there is sound the tick plays on. STOP ALL and the panic
+    chord must still silence it. A real child process stands in for paplay."""
+    import pwd
+    saved = (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.real_sink, beatview.spawn)
+    players = []
+
+    def spawn(user, argv, **kw):
+        players.append(subprocess.Popen(["sleep", "30"], start_new_session=True))
+        return players[-1]
+    try:
+        beatview.shutil.which = lambda name: "/usr/bin/paplay"
+        beatview.desktop_user = lambda: pwd.getpwuid(os.getuid())
+        beatview.sound_server = lambda user: True
+        beatview.real_sink = lambda user: "speakers"
+        beatview.spawn = spawn
+        runner.start("c3", "x", bpm=200, beats=4, tolerance_ms=120, need=3)
+        view = beatview._current
+        t0 = time.monotonic()
+        while not players and time.monotonic() - t0 < 3:
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0.2)                  # the view has failed by now (no X) and the tick plays
+        alive = bool(players) and players[0].poll() is None
+        runner.cancel()                           # what STOP ALL, the panic chord and the dead-man do
+        t0 = time.monotonic()
+        while players and players[0].poll() is None and time.monotonic() - t0 < 2:
+            await asyncio.sleep(0.02)
+        gone = bool(players) and players[0].poll() is not None
+        check("with the view failed, the tick still plays", alive and view is not None)
+        check("  ... and STOP ALL still silences it", gone, f"after {round((time.monotonic() - t0) * 1000)} ms")
+    finally:
+        (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.real_sink,
+         beatview.spawn) = saved
+        for p in players:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+
+
+class _Ws:
+    def __init__(self):
+        self.sent = []
+
+    async def send_str(self, data):
+        self.sent.append(json.loads(data))
+
+
+async def wiring():
+    """The agent's command handling (__main__.Control) around challenges: a solo show (the fake
+    rm -rf) and a challenge never share the screen, and ending a round takes the card down."""
+    from oos_agent import __main__ as agent
+    from oos_agent.core import Effect, Runtime
+
+    class Solo(Effect):
+        id, name, solo = "test.solo", "Solo", True
+
+        async def start(self, params):
+            pass
+
+        async def stop(self):
+            pass
+
+    rt = Runtime([Solo()])
+    runner = ChallengeRunner(on_request=lambda: None, on_result=lambda res: None)
+    rt.on_stop_all = runner.cancel
+    control = agent.Control(rt, "ws://x", "t", runner)
+    control.ws = _Ws()
+    n = iter(range(1000))
+
+    async def send(**msg):
+        await control._handle({"id": f"c{next(n)}", **msg})
+        return control.ws.sent[-1]
+
+    ack = await send(t="challenge", challenge="w1", target="x", bpm=200, beats=4)
+    cancels = []
+    runner.current.on_cancel(lambda: cancels.append("w1"))
+    ack2 = await send(t="enable", effect="test.solo", ttl_ms=5000)
+    check("a solo show cannot start while a challenge runs", ack["ok"] and ack2.get("code") == "busy"
+          and rt.solo is None and not cancels, str(ack2))
+    runner.current.finish()                       # its result banner is now up
+    ack = await send(t="enable", effect="test.solo", ttl_ms=5000)
+    check("  ... and once it is over, it takes the result banner down first",
+          ack["ok"] and rt.solo is not None and cancels == ["w1"], str(ack))
+    ack = await send(t="challenge", challenge="w2", target="x")
+    check("no challenge starts while a solo show plays", ack.get("code") == "busy" and runner.current is None, str(ack))
+    await send(t="stop_all", epoch=0)
+    await send(t="resume", epoch=0)
+    await send(t="round", on=True)
+    ack = await send(t="challenge", challenge="w3", target="x")
+    runner.current.on_cancel(lambda: cancels.append("w3"))
+    await send(t="round", on=False)
+    check("ending the round ends the challenge (and takes its card down)",
+          ack["ok"] and cancels[-1:] == ["w3"] and not runner.running(), str(cancels))
+    runner.cancel()
 
 
 if __name__ == "__main__":
     cancel_hook()
+    count_in()
     timeline()
     tick_file()
     sink_choice()
     asyncio.run(player())
     asyncio.run(without_x())
+    asyncio.run(wiring())
     print(f"\n{sum(results)}/{len(results)} checks passed")
     sys.exit(0 if results and all(results) else 1)

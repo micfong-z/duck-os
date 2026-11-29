@@ -16,7 +16,8 @@ For the overlay:
 
 Scoring: each press is matched to the nearest beat. A press within tolerance of a beat
 that has not been hit yet is a hit. Anything else is a miss, so mashing Space scores
-worse than tapping honestly.
+worse than tapping honestly. Presses before beat 0's window (the count-in, which invites
+tapping along) are ignored: they neither score nor cost.
 """
 from __future__ import annotations
 
@@ -77,6 +78,8 @@ class Challenge:
         if self.done:
             return
         now = time.monotonic() if now is None else now
+        if now < self.beat_times[0] - self.tolerance_ms / 1000:
+            return                              # the count-in: tapping along with it costs nothing
         index = min(range(self.beats), key=lambda i: abs(now - self.beat_times[i]))
         offset = (now - self.beat_times[index]) * 1000
         hit = abs(offset) <= self.tolerance_ms and self.offsets[index] is None

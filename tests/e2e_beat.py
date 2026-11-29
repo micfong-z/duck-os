@@ -314,9 +314,14 @@ async def run():
     cy = wins["ring"][1] + wins["ring"][3] // 2
     check("  ... centred on the screen", abs(cx - rfb.width // 2) <= 2, f"ring centre x {cx} of {rfb.width}")
     check("it does not take the focus", focused() == before, f"{focused()} vs {before}")
+    # A volunteer who taps along with the count-in: on "2" and on "1". Those presses must cost nothing.
+    await until_t(b0 - 2 * iv)
+    rfb.tap(XK_SPACE)
     await until_t(b0 - 0.9)                                 # half way through "2"
     check("the count-in shows a big digit in the ring", count(wins["centre"], cream) > 400,
-          f"{count(wins['centre'], cream)} lit pixels")
+          f"{count(wins['centre'], cream)} lit pixels (a press on \"2\" leaves it there)")
+    await until_t(b0 - iv)
+    rfb.tap(XK_SPACE)
     on = off = 0
     for i in range(beats):
         await until_t(b0 + i * iv)
@@ -342,6 +347,8 @@ async def run():
     res = challenge(snap)
     check("tapping on the beat through VNC passes", res.get("state") == "passed",
           f"{res.get('state')} {res.get('score')}/{beats}, {res.get('mean_abs_ms')} ms off")
+    check("  ... and tapping along with the count-in cost nothing", res.get("misses") == 0 and res.get("hits") == beats - 1,
+          f"{res.get('hits')} hits, {res.get('misses')} misses")
     banner = await wait_named("oos-beat-result", 3)
     shown = time.monotonic()
     lit = count(box(banner), green) if banner else 0
@@ -406,6 +413,48 @@ async def run():
         check("the panic chord takes the card down at once", took is not None and took < 0.3,
               f"after {took and round(took * 1000)} ms")
     await settle(op)
+
+    # --- 4b. the operator ends the round in the middle ---------------------------------------------
+    check("a round for the challenge", await op.call(t="op.round", on=True) == "ok")
+    b0, iv, ch = await start(op)
+    check("a challenge in the round", b0 is not None, str(ch))
+    if b0 is not None:
+        await until_t(b0 + iv + 0.1)
+        check("  ... with its card up", top_named("oos-beat") is not None)
+        check("the operator ends the round", await op.call(t="op.round", on=False) == "ok")
+        took = gone(1.0)
+        check("  ... which takes the card down at once (no result banner after it)",
+              took is not None and took < 0.3, f"after {took and round(took * 1000)} ms")
+        time.sleep(ch.get("beats", 8) * iv + 1.5)          # past where the result banner would have come
+        check("  ... and nothing comes back", top_named("oos-beat") is None and top_named("oos-beat-result") is None)
+    await settle(op)
+
+    # --- 4c. the rm -rf and a challenge never share the screen ------------------------------------
+    b0, iv, ch = await start(op)
+    check("a challenge, then the rm -rf bought in the middle of it", b0 is not None, str(ch))
+    if b0 is not None:
+        await until_t(b0 + 0.3)
+        code = await op.call(t="op.fire", effect="terminal.fake_rm")
+        check("  ... is refused while the card is up (busy)", code == "busy", code)
+        check("  ... and the card stays", top_named("oos-beat") is not None)
+        async with op.http.post(SERVER + "/api/op/stop_all") as r:
+            pass
+    await settle(op)
+    keylog_window()
+    await op.call(t="op.fire", effect=TROLL, ttl_ms=60000)
+    code = await op.call(t="op.fire", effect="terminal.fake_rm")
+    check("the rm -rf on its own", code == "ok", code)
+    if code == "ok":
+        await asyncio.sleep(1.0)
+        await op.call(t="op.reset_round")                   # no challenge cooldown in the way
+        code = await op.call(t="op.challenge")
+        check("  ... then F9: no challenge while it has the screen (busy)", code == "busy", code)
+        await asyncio.sleep(0.5)
+        check("  ... and no card", top_named("oos-beat") is None)
+        async with op.http.post(SERVER + "/api/op/stop_all") as r:
+            pass
+    await settle(op)
+    keylog_window()
 
     # --- 5. the tick ---------------------------------------------------------------------------------
     await sound_checks(op, snap)

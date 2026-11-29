@@ -5,10 +5,12 @@ sounds it. Both read the agent's one monotonic clock, so the ring pulses exactly
 
 What the volunteer gets, in the middle of the screen:
   * a card: RESYNC, "tap SPACE on the beat", and the troll at stake;
-  * a soft 3-2-1 count-in at the tempo, so beat 1 lands right after "1";
-  * a ring whose orange arc closes on each beat, where the ring pulses: it grows a little, turns
-    yellow and settles back (scale and colour only, nothing flashes); a tick or a cross in it for
-    each press, and a row of dots that fill with a tick (hit) or a cross (missed) as beats are judged;
+  * a soft 3-2-1 count-in at the tempo, so beat 1 lands right after "1" (presses during it are
+    ignored, see challenge.py);
+  * a ring whose orange arc closes on each count and beat; on a beat (not a count) the ring
+    pulses: it grows a little, turns yellow and settles back (scale and colour only, nothing
+    flashes); a tick or a cross in it for each press, and a row of dots that fill with a tick
+    (hit) or a cross (missed) as beats are judged;
   * RESYNCED (score, how far off) or OUT OF SYNC: penalty! for about 2 s, then nothing;
   * a tick on every count and beat where the desktop has sound (the VM, not the browser desktop).
 
@@ -488,15 +490,25 @@ class BeatView:
     # -- lifetime -----------------------------------------------------------------------------
     async def run(self) -> None:
         sound = asyncio.get_running_loop().create_task(self._sound())
+        failed = False
         try:
             await self._show()
         except asyncio.CancelledError:
             pass
         except Exception:
             log.exception("the resync beat view failed (the challenge itself goes on)")
-            self._clear()
-            await asyncio.gather(sound, return_exceptions=True)
-            self.ticker.stop(kill=False)
+            failed = True
+        try:
+            if failed and not self.closed:
+                # Nothing on screen, but the tick may still be playing. Stay open until the
+                # challenge is over, so that a cancel (STOP ALL, panic, the dead-man) still reaches
+                # close() and silences it.
+                self._clear()
+                await asyncio.gather(sound, return_exceptions=True)
+                if self.ticker.proc is not None:
+                    await asyncio.sleep(max(0.0, self.ch.ends_at - time.monotonic()))
+        except asyncio.CancelledError:
+            pass
         finally:
             self.close()
 
@@ -641,7 +653,9 @@ class BeatView:
         await asyncio.sleep(BANNER_S)
 
     def ring_key(self, t: float):
-        """Which ring picture belongs at time t. The counts and beats are one interval apart."""
+        """Which ring picture belongs at time t. The counts and beats are one interval apart. The arc
+        closes on every count and beat, but only beats pulse: a pulse says "tap now", and a press
+        during the count-in does not count."""
         iv, first, last = self.ch.interval, self.events[0], self.events[-1]
         if t < first - iv or t >= last + SETTLE * iv:
             return "rest"
@@ -650,7 +664,10 @@ class BeatView:
             return ("b", k) if k < SETTLE_STEPS else ("a", k)
         if t < last:
             p = (t - first) / iv
-            return ("a", min(STEPS - 1, int((p - math.floor(p)) * STEPS)))
+            k = min(STEPS - 1, int((p - math.floor(p)) * STEPS))
+            if t < self.ch.beat_times[0] and k < SETTLE_STEPS:
+                return ("b", k)                         # just after a count: the arc, no pulse
+            return ("a", k)
         k = int((t - last) / iv * STEPS)                # the last beat's pulse settling
         return ("c", k) if k < SETTLE_STEPS else "rest"
 
