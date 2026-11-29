@@ -58,6 +58,25 @@ vm_holds_game() {
   if docker_vm_up; then docker exec "$VM_CONTAINER" test -f /etc/oos/agent.enabled 2>/dev/null; return; fi
   qemu_guest 'systemctl is-enabled --quiet oos-agent' </dev/null 2>/dev/null
 }
+# panic's second path on the VM, past the server and the agent's own logic: the agent stopped (it
+# reverts every effect on SIGTERM; killed if it hangs), anything the trolls froze resumed, and the
+# agent started again fresh, with every effect off. The Docker VM gets docker/oos-reset itself,
+# and its supervisor (vm/docker/oos-vm-init) starts the agent again within 2 s.
+vm_reset() {
+  if docker_vm_up; then
+    docker exec -i "$VM_CONTAINER" sh -s < docker/oos-reset
+    return
+  fi
+  qemu_guest 'sudo sh -s' <<'EOF'
+systemctl kill --signal=TERM oos-agent 2>/dev/null
+i=0
+while [ "$i" -lt 20 ] && pgrep -f 'python3 -m oos_agen[t]' >/dev/null; do i=$((i + 1)); sleep 0.1; done
+pkill -KILL -f 'python3 -m oos_agen[t]' 2>/dev/null && echo "agent killed" || echo "agent stopped"
+for pid in $(ps -u demo -o pid=,state= | awk '$2 == "T" {print $1}'); do kill -CONT "$pid" 2>/dev/null && echo "resumed $pid"; done
+if systemctl is-enabled --quiet oos-agent; then systemctl restart --no-block oos-agent && echo "agent restarting"; fi
+echo "reset done"
+EOF
+}
 
 urls() {
   load_env
@@ -148,11 +167,23 @@ case "${1:-help}" in
     ;;
   panic)
     # Two independent paths: the server's plain-HTTP stop, then a reset inside the guest
-    # that does not involve the server at all.
+    # that does not involve the server at all: the VM when it holds the game, and the browser
+    # desktop when it is running.
     load_env
     curl -fsS -m 3 -X POST -H "Authorization: Bearer $OOS_OPERATOR_TOKEN" http://127.0.0.1:8080/api/op/stop_all || echo "(server stop failed, continuing)"
     echo
-    dc exec -T desktop oos-reset
+    rc=0; reset=""
+    if vm_holds_game; then
+      echo "the VM holds the game: resetting its agent"
+      if vm_reset; then reset=1; else rc=1; echo "(the VM's reset failed: is the VM running? vm/agent stop hands the game to the browser desktop)"; fi
+    fi
+    if [ -n "$(dc ps -q desktop 2>/dev/null)" ]; then
+      if dc exec -T desktop oos-reset; then reset=1; else rc=1; fi
+    fi
+    if [ -z "$reset" ] && [ "$rc" = 0 ]; then
+      echo "no desktop to reset: neither the VM nor the browser desktop is running"; rc=1
+    fi
+    exit "$rc"
     ;;
   uinput-check)
     ensure_env

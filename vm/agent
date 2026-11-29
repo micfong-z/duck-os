@@ -115,6 +115,8 @@ EnvironmentFile=/etc/oos/agent.env
 # Effects draw on the volunteer's desktop: wait for their X session first.
 ExecStartPre=/bin/sh -c 'until [ -s /home/demo/.Xauthority ]; do sleep 1; done; sleep 2'
 TimeoutStartSec=180
+# Stopping it (vm/agent stop, tools/mvp panic) never waits long: SIGKILL after 5 s, not systemd's 90.
+TimeoutStopSec=5
 ExecStart=/usr/bin/python3 -m oos_agent --evdev
 # If it dies the kernel releases the grabbed keyboard and mouse, so input is normal until it is back.
 Restart=on-failure
