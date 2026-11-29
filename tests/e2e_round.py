@@ -50,6 +50,7 @@ async def run():
     rfb = Rfb()
 
     # --- escalation ---------------------------------------------------------
+    seen = max((f["n"] for f in (op.snap or {}).get("feed", [])), default=0)
     check("start a round", await op.call(t="op.round", on=True) == "ok")
     snap = await op.until(lambda s: s["room"]["round"]["on"] and plain(s), 9)
     first = plain(snap)[0] if snap else {}
@@ -61,7 +62,7 @@ async def run():
         check("the always-on trolls came on with the round, by The OS",
               all(on.get(e, {}).get("by") == "The OS" and on[e].get("remaining_ms", 0) > 300_000 for e in always),
               str({e: on.get(e, {}).get("by") for e in always}))
-        lines = [f["text"] for f in (snap or {}).get("feed", []) if f["text"].startswith("Always on:")]
+        lines = [f["text"] for f in (snap or {}).get("feed", []) if f["n"] > seen and f["text"].startswith("Always on:")]
         check("  ... each said once in the feed as 'Always on'", len(lines) == len(always)
               and not any("could not start" in x for x in lines), str(lines))
     await op.call(t="op.config", round_step_s=120)           # no more escalation during the rest of the test
@@ -105,7 +106,7 @@ async def run():
     if penalty == "rm -rf /":                                # the 3% penalty: F9 waits until its show is over,
         snap = await op.until(lambda s: all(a["name"] != penalty for a in s["active"]), 55)   # and then it is gone
         print(f"      (the penalty was the rm -rf; it ended by itself: {snap is not None})", flush=True)
-        left = (snap or op.snap)["active"]
+        left = plain(snap or op.snap)                        # F9 never targets an ambient one
         penalty = max(left, key=lambda a: int(a["activation"].rsplit("_", 1)[-1]))["name"] if left else None
 
     # --- a passed challenge: the troll goes ---------------------------------
