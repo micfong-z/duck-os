@@ -136,6 +136,21 @@ case "${1:-help}" in
     else
       failed="$failed dead-man-arm"
     fi
+    # tools/demo reset runs here on the host, between the test's two halves in the container.
+    # --mess wrecks the shared stage even when one of its checks fails, so the reset always runs;
+    # only --verify needs a complete mess. A last reset leaves the stage clean for the next demo.
+    echo "=== demo reset: wreck the game and the desktop, tools/demo reset, check both are back"
+    mess_ok=1
+    if ! dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e_reset.py --mess; then
+      mess_ok=0; failed="$failed demo-reset-mess"
+    fi
+    tools/demo reset --target browser || failed="$failed demo-reset"
+    if [ "$mess_ok" = 1 ]; then
+      dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e_reset.py --verify ||
+        failed="$failed demo-reset-verify"
+    fi
+    echo "=== demo reset: leave the stage clean"
+    if out="$(tools/demo reset --target browser 2>&1)"; then echo "READY"; else echo "$out"; failed="$failed demo-reset-final"; fi
     echo
     if [ -n "$failed" ]; then echo "FAILED:$failed"; exit 1; fi
     echo "all test files passed"

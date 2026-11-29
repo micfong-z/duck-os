@@ -687,6 +687,7 @@ async def handle_operator(msg: dict) -> str:
         now = time.monotonic()
         for sess in room.sessions.values():
             sess["credits"], sess["at"] = float(WALLET_START), now
+        room.feed.clear()                                     # the next audience starts on a clean feed
         room.say("Operator: new round, wallets and cooldowns reset")
     elif t == "op.config":
         try:
