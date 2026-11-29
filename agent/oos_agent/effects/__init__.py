@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from ..inputpipe import InputState
 from .audio import effects as audio_effects
+from .audio_skip import effects as audio_skip_effects
 from .clocks import ClockSwarm
 from .color import ColorSwap
 from .display import CursorLag, CursorMirror, ScreenFreeze, WindowDrift
@@ -31,4 +32,5 @@ def build(state: InputState, screen) -> list:
         *[ColorSwap()],                                                           # color.py
         *[ClockSwarm()],                                                          # clocks.py
         *audio_effects(),                                                         # audio.py (only where PipeWire is installed)
+        *audio_skip_effects(),                                                    # audio_skip.py (only where PipeWire is installed)
     ]
