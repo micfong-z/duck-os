@@ -6,7 +6,7 @@ For the team at 09:00 and during judging (14:45 to 16:45: a 3-minute live demo a
 - **[CONFIRM ...]**: only a human can check it. Check it before judging.
 - **[COUNTS]**: a test pass count, filled in from the final suite run.
 
-Checked tonight on a fresh Docker VM: `vm/up --check` passed 35 of 35, `tools/demo reset` printed READY in 2 s, and Lip-sync fail, set to 800 ms, was heard about 832 ms late through the browser. The QEMU guest has not been checked since #66 and #68 merged (section 2).
+Checked overnight on a fresh Docker VM: `vm/up --check` passed 35 of 35, `tools/demo reset` printed READY in 2 s, and Lip-sync fail, set to 800 ms, was heard about 832 ms late through the browser. The QEMU guest has not been checked since #66 and #68 merged (section 2).
 
 The theme has to be obvious without explaining it. Every troll knocks the computer out of sync with the human: keys, mouse, picture, sound, time. The fight-back is literally getting back in sync. The finale's kernel panic says "not syncing".
 
@@ -188,7 +188,7 @@ OOS_BEAT_AUDIO_LEAD_MS=200 vm/agent   # or the tick 200 ms early (0 to 300)
 tools/demo reset --paused
 ```
 
-READY took 2 s on the Docker VM tonight, panel clock restored. On the stage machine it takes [CONFIRM] s ([CONFIRM] s with `--video`, which waits up to 25 s for Firefox). `tools/demo` prints its own time: write it here after rehearsal.
+READY took 2 s on the Docker VM overnight, panel clock restored. On the stage machine it takes [CONFIRM] s ([CONFIRM] s with `--video`, which waits up to 25 s for Firefox). `tools/demo` prints its own time: write it here after rehearsal.
 
 If the next demo uses Lip-sync fail, add the prop: `tools/demo reset --paused --video file:///opt/oos/agent/oos_agent/media/lipsync.html`. The Volunteer then clicks the ball page once and clicks back into the notes. To check without changing anything: `tools/demo check --paused`.
 

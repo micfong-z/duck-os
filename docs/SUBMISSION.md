@@ -78,7 +78,7 @@ agent, inside the Debian 13 XFCE desktop   Python
 - **Resync:** the card and the scoring share one monotonic clock, and taps are timed on the true key before any troll touches it, so bought lag cannot block the fight-back.
 - **Sound and network:** Lip-sync fail is a PipeWire delay filter in front of the speakers. Packets out of order is a tc netem queue, fed by an nftables rule on the desktop user's id.
 - **The VMs.** One cloud-init file builds the Debian 13 guest. Linux runs it under QEMU/KVM. On a Mac it runs as a container inside Docker Desktop's Linux VM, with a virtual USB keyboard and tablet fed from the browser and the same kernel grab. It refuses to start on Linux Docker Engine, where its devices would type into the host. Its sound streams to the desktop page in the browser.
-- **Tests:** the end-to-end tests observe the desktop, not an exit code: keys logged as they arrive, the pointer read back from X, the card's pixels and the clocks' digits read off the screen, and a frozen server to prove the dead-man. `tools/mvp test` runs [COUNTS] checks in [COUNTS] files. `vm/up --check` passes 35 of 35 on a fresh Mac VM. With Packets out of order on, the game's own connection never lagged more than 63 ms.
+- **Tests:** the end-to-end tests observe the desktop, not an exit code: keys logged as they arrive, the pointer read back from X, the card's pixels and the clocks' digits read off the screen, and a frozen server to prove the dead-man. `tools/mvp test` runs [COUNTS] checks in [COUNTS] files. `vm/up --check` passes 35 of 35 on a fresh Mac VM. Under Packets out of order, the game's own connection waited 63 ms at most in testing.
 
 ## Challenges we ran into
 
