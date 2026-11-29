@@ -163,9 +163,12 @@ packages:
   # looking at input devices
   - evtest
   - libinput-tools
-  # audio
+  # audio. pipewire-bin runs the audio lag troll's filter (pipewire -c) and has pw-cli;
+  # pulseaudio-utils has pactl, which the troll uses to find its sink (audio.py, issue #65)
   - pipewire
+  - pipewire-bin
   - pipewire-pulse
+  - pulseaudio-utils
   - wireplumber
   # access from the host
   - openssh-server

@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""End-to-end checks for audio.lag (agent/oos_agent/effects/audio.py, issue #65), fired through
+the control server like any troll. Runs under tools/mvp test, like e2e.py.
+
+Where the desktop has a PipeWire session (the VM; a test container with one), it listens: a click
+played to the default output must reach that output's monitor delay_ms late, measured against a
+reference click that bypasses the filter (tests/audio_lag_check.py does the measuring); after the
+operator clears it the click is on time again and no filter process or sink is left; and when the
+agent is killed mid-effect the filter dies with it and the agent comes back.
+
+The browser desktop has no sound at all. There the effect is still offered, so it checks that
+firing it fails at once with plugin_error, that a phone that buys it is refunded and that nothing
+is left running, then prints SKIP for the listening part and passes.
+
+On the VM, run it as check.py runs its suite (OOS_TEST_SERVER pointing at the server).
+"""
+import asyncio
+import os
+import pwd
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, "/opt/oos/tests")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from e2e import Client, check, operator, results  # noqa: E402
+
+import audio_lag_check as listen  # noqa: E402
+
+EFFECT, DELAY = "audio.lag", 800
+USER = pwd.getpwnam(os.environ.get("OOS_TEST_DESKTOP_USER", "demo"))
+RUNTIME = f"/run/user/{USER.pw_uid}"
+
+
+def has_sound():
+    return os.path.exists(f"{RUNTIME}/pipewire-0") and os.path.exists(f"{RUNTIME}/pulse/native")
+
+
+def wait_for(pred, timeout):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if pred():
+            return True
+        time.sleep(0.1)
+    return bool(pred())
+
+
+async def no_sound(op):
+    """The browser desktop: refused at once, refunded, nothing running."""
+    await op.call(t="op.reset_round")
+    t0 = time.monotonic()
+    code = await op.call(t="op.fire", effect=EFFECT, params={"delay_ms": DELAY}, ttl_ms=10_000)
+    took = time.monotonic() - t0
+    check("no sound here: firing fails at once (plugin_error)", code == "plugin_error" and took < 2.0,
+          f"{code} in {took * 1000:.0f} ms")
+    phone = await Client("player").open()
+    try:
+        before = phone.you["credits"]
+        code = await phone.call(t="buy", effect=EFFECT)
+        snap = await phone.until(lambda s: True)
+        check("no sound here: a phone's purchase fails and is refunded",
+              code == "plugin_error" and snap and snap["you"]["credits"] >= before,
+              f"{code}, credits {before} -> {snap and snap['you']['credits']}")
+        check("no sound here: nothing left running", snap and not snap["active"], str(snap and snap["active"]))
+    finally:
+        await phone.close()
+    print(f"SKIP  {USER.pw_name} has no PipeWire session here (the browser desktop has no sound): "
+          "nothing to listen to", flush=True)
+
+
+async def with_sound(op):
+    listen.U = USER
+    listen.WORK = tempfile.mkdtemp(prefix="oos-e2e-audio-")
+    os.chmod(listen.WORK, 0o755)
+    audio = listen.effect_module()
+    try:
+        listen.make_sounds()
+        sink = listen.pactl("get-default-sink")
+        base, _ = listen.measure(sink)
+        check("baseline: a click is on time", base is not None and abs(base) < 20, f"{base} ms")
+
+        await op.call(t="op.reset_round")
+        code = await op.call(t="op.fire", effect=EFFECT, params={"delay_ms": DELAY}, ttl_ms=30_000)
+        check("fire the audio lag", code == "ok", code)
+        check("one filter sink, one filter process",
+              listen.sinks().count(audio.SINK) == 1 and len(audio.leftovers()) == 1,
+              f"{listen.sinks()} {audio.leftovers()}")
+        check("the default output is unchanged", listen.pactl("get-default-sink") == sink)
+        on, trials = listen.measure(sink)
+        check(f"every sound arrives {DELAY} ms late (+-40 ms)", on is not None and abs(on - DELAY) <= 40,
+              f"{on} ms {trials}")
+
+        await op.clear()
+        check("cleared: no filter process, no filter sink",
+              wait_for(lambda: not audio.leftovers() and audio.SINK not in listen.sinks(), 3),
+              f"{audio.leftovers()} {listen.sinks()}")
+        off, _ = listen.measure(sink)
+        check("cleared: a click is on time again", off is not None and abs(off) < 20, f"{off} ms")
+
+        # The agent dies mid-effect: the filter must go with it.
+        await op.call(t="op.reset_round")
+        check("fire again", await op.call(t="op.fire", effect=EFFECT, ttl_ms=30_000) == "ok")
+        check("the filter is running", wait_for(lambda: len(audio.leftovers()) == 1, 3))
+        subprocess.run(["pkill", "-KILL", "-f", "python3 -m oos_agent"])
+        check("agent killed: the filter dies with it",
+              wait_for(lambda: not audio.leftovers() and audio.SINK not in listen.sinks(), 3),
+              f"{audio.leftovers()} {listen.sinks()}")
+        try:
+            await op.close()
+        except Exception:
+            pass
+        op = await operator()
+        check("the agent is back online", bool(await op.until(lambda s: s["room"]["agent_online"], 20)))
+        late, _ = listen.measure(sink)
+        check("after the crash: a click is on time", late is not None and abs(late) < 20, f"{late} ms")
+    finally:
+        import shutil
+        shutil.rmtree(listen.WORK, ignore_errors=True)
+    return op
+
+
+async def run():
+    op = await operator()
+    snap = await op.until(lambda s: s["room"]["agent_online"] and s["menu"], 20)
+    check("agent offers the audio lag", bool(snap) and any(m["effect"] == EFFECT for m in snap["menu"]))
+    if not snap:
+        return
+    if snap["room"]["held"]:
+        await op.call(t="op.resume")
+    await op.call(t="op.round", on=False)
+    await op.call(t="op.test_mode", on=False)
+    await op.clear()
+    try:
+        if has_sound():
+            op = await with_sound(op)
+        else:
+            await no_sound(op)
+    finally:
+        try:
+            await op.clear()
+            await op.close()
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    asyncio.run(run())
+    print(f"\n{sum(results)}/{len(results)} checks passed")
+    sys.exit(0 if results and all(results) else 1)
