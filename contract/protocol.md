@@ -77,7 +77,7 @@ The volunteer presses F9, and the server targets the newest troll on screen (not
 
 A `snapshot`'s `room` carries:
 
-- `round`: `on`, `step_s`, and `next_troll_ms`
+- `round`: `on`, `step_s`, `next_troll_ms`, and `full` (true while a round is at its cap: a due step adds nothing until a slot frees, so show "waiting for a free slot" rather than the countdown)
 - `challenge`: the running one, or the last result for 6 s. Its fields are `id`, `state` (`running`, `passed`, `failed`, `lost` or `cancelled`), `by`, `target`, `bpm`, `beats`, `need`, `score`, `hits`, `misses`, `mean_abs_ms`, `penalty`, `first_beat_in_ms`, `interval_ms` and `ready_in_ms`
 
 `first_beat_in_ms` is the server's estimate of the agent's beat 0, to within the ack's one-way latency, measured when the snapshot was built. A page can draw beats from it. Inside the guest, draw from `agent/oos_agent/challenge.py` instead (one process, one clock).
