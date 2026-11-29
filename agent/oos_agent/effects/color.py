@@ -57,24 +57,38 @@ def _cm_owner() -> int:
 FIRST_FRAME_S = 1.0     # the longest start() waits for picom's first painted frame
 
 
-def _lit(failed: bool = False) -> bool:
-    """Does any pixel in a few thin strips across the screen show something other than black?
-    `failed` is the answer if the screen cannot be read, so a check can never stop a start."""
+def _sample() -> Optional[list]:
+    """Some 5000 pixels spread over the screen, as (r, g, b), or None if the screen cannot be read.
+    24-bit screens only (Xvnc and the VM's Xorg both are)."""
     try:
         from Xlib import X, display as xdisplay
         d = xdisplay.Display()
         try:
             root = d.screen().root
             g = root.get_geometry()
-            for k in (1, 3, 5, 7, 9):
-                data = root.get_image(0, g.height * k // 10, g.width, 2, X.ZPixmap, 0x00FFFFFF).data
-                if data.count(0) < len(data):
-                    return True
-            return False
+            out = []
+            for k in range(18):
+                data = root.get_image(0, g.height * (2 * k + 1) // 36, g.width, 1, X.ZPixmap, 0x00FFFFFF).data
+                out += [(data[i + 2], data[i + 1], data[i]) for i in range(0, len(data) - 3, 16)]
+            return out
         finally:
             d.close()
     except Exception:
-        return failed
+        return None
+
+
+def _painted(before: Optional[list], now: Optional[list]) -> bool:
+    """Has picom drawn its first recoloured frame? Until then the screen still shows the old picture
+    (Xorg) or black (Xvnc, and Xorg a moment later). A channel swap moves every colourful pixel, so
+    most of them must have moved, and not to black. With too few colourful pixels to tell, the
+    screen only has to be lit. If the screen cannot be read, the answer is yes: never hold a start."""
+    if not before or not now or len(before) != len(now):
+        return True
+    colourful = [(b, n) for b, n in zip(before, now) if max(b) - min(b) >= 30]
+    if len(colourful) < 50:
+        return any(n != (0, 0, 0) for n in now) or all(b == (0, 0, 0) for b in before)
+    moved = sum(1 for b, n in colourful if n != (0, 0, 0) and max(abs(x - y) for x, y in zip(b, n)) >= 15)
+    return moved >= 0.9 * len(colourful)
 
 
 async def _until(predicate, timeout: float) -> bool:
@@ -157,7 +171,7 @@ class Compositor:
                                                     # keyword falls back to the swap shader instead)
             os.chmod(plain, 0o644)
             self.files = [path, logpath, plain]
-            lit = await asyncio.to_thread(_lit)
+            before = await asyncio.to_thread(_sample)
             self.proc = spawn(self.user, ["picom", "--config", "/dev/null", "--backend", "glx",
                                           "--window-shader-fg", path,
                                           "--window-shader-fg-rule", f"{plain}:class_i = 'oos-{SHADED_COPY}'",
@@ -167,10 +181,10 @@ class Compositor:
                     or self.proc.poll() is not None:
                 raise RuntimeError("picom did not start: " + self._last_log())
             # picom takes the screen before it has painted it. With no shader cache yet (the first
-            # start on a fresh machine) the screen is black for a moment, and a frozen screen copied
-            # then stays black. A channel swap never turns black into a colour or back, so wait for
-            # what was lit before picom to be lit again: about 0.1 s cold, nothing when warm.
-            if lit and not await _until(lambda: self.proc.poll() is not None or _lit(True), FIRST_FRAME_S):
+            # start on a fresh machine) the old picture, then black, stays up for about 0.15 s, and a
+            # frozen screen copied then keeps it. Wait for the recoloured frame; nothing when warm.
+            if not await _until(lambda: self.proc.poll() is not None or _painted(before, _sample()),
+                                FIRST_FRAME_S):
                 log.warning("picom has not painted its first frame after %.1f s; going on", FIRST_FRAME_S)
         except Exception:
             await self.stop()
