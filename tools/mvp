@@ -10,7 +10,7 @@ ensure_env() {
   [ -f "$ENV_FILE" ] || ( umask 077; printf 'OOS_AGENT_TOKEN=%s\nOOS_OPERATOR_TOKEN=%s\n' "$(rand)" "$(rand)" > "$ENV_FILE" )
   # Older clones predate the desktop token: add one.
   grep -q '^OOS_DESKTOP_TOKEN=' "$ENV_FILE" || printf 'OOS_DESKTOP_TOKEN=%s\n' "$(rand)" >> "$ENV_FILE"
-  # And the cookie secret, so restarting the server keeps phones and the operator logged in.
+  # And the cookie secret, so restarting the server keeps the operator logged in (STOP ALL over HTTP needs it).
   grep -q '^OOS_COOKIE_SECRET=' "$ENV_FILE" || printf 'OOS_COOKIE_SECRET=%s\n' "$(rand)" >> "$ENV_FILE"
 }
 load_env() { ensure_env; set -a; . "./$ENV_FILE"; set +a; }

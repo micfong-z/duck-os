@@ -971,7 +971,20 @@ const WHY = {
 const WHY_MORE = { agent_error:"The desktop could not do that", plugin_error:"The desktop could not start that one",
   stale_epoch:"Everything was just stopped. Try again", unknown_effect:WHY.not_available, unknown_type:"That did not work" };
 const NUKE_BUSY = "The nuke has the screen: wait for it to finish";
-const nukeRunning = () => !!(state.snap && state.snap.active && state.snap.active.some(a => a.effect === NUKE));
+// Whether rm -rf / has the screen right now (the desktop answers every buy "busy" until its joke is over).
+// The nuke's activation can outlive the joke (in a round it stays on until stopped), so its presence is not
+// enough. While other trolls run, the agent marks them paused exactly while the nuke has the screen; with
+// none running, assume the joke's length (about 50 s) from when this phone first saw the activation.
+const NUKE_SCREEN_MS = 55000, nukeSeen = new Map();
+function nukeHasScreen(snap) {
+  const nk = snap && snap.active ? snap.active.find(a => a.effect === NUKE) : null;
+  if (!nk) { nukeSeen.clear(); return false; }
+  const key = String(nk.activation || "nuke");
+  if (!nukeSeen.has(key)) { nukeSeen.clear(); nukeSeen.set(key, performance.now()); }
+  const others = snap.active.filter(a => a.effect !== NUKE);
+  return others.length ? others.some(a => a.paused === true) : performance.now() - nukeSeen.get(key) < NUKE_SCREEN_MS;
+}
+const nukeRunning = () => nukeHasScreen(state.snap);
 const why = code => code === "busy" && nukeRunning() ? NUKE_BUSY : ownKey(WHY, code) ? WHY[code] : ownKey(WHY_MORE, code) ? WHY_MORE[code] : "That did not work. Try again";
 const FIX_OK = "Back in sync: the oldest effect is gone.";
 // "nocookie": joins that work but whose socket is refused before it opens, again and again. The usual cause
@@ -1074,7 +1087,7 @@ function context() {
   // this snapshot does not say (max 0: unknown), so then nothing is refused as "full" here: the server's "busy" answers.
   const n = snap.active.length, max = room.cap != null ? room.cap : room.round && room.round.on ? 0 : room.max_concurrent;
   const block = state.link !== "ok" ? state.link : !room.agent_online ? "offline" : room.held ? "held" : room.paused ? "paused" : "";
-  const nukeOn = snap.active.some(a => a.effect === NUKE);
+  const nukeOn = nukeHasScreen(snap);
   return { snap, age:state.age, room, you, credits, free:!!room.test_mode, n, max, full:max > 0 && n >= max, block, nukeOn };
 }
 
