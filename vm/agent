@@ -17,6 +17,9 @@
 # The handover counts only once the VM's agent has connected to the game server (its log says
 # "connected to"), within OOS_VM_CONNECT_S seconds (default 15). If it doesn't, the VM's agent is
 # switched off again, the browser desktop gets the game back, and this fails with the agent's log.
+# The resync beat's tick settings (agent/oos_agent/beatview.py) reach the VM's agent when they are
+# set here: OOS_BEAT_SOUND=0 silences the tick, OOS_BEAT_AUDIO_LEAD_MS=0..300 plays it that many ms
+# early. Unset, the agent's own defaults apply. For example: OOS_BEAT_AUDIO_LEAD_MS=60 vm/agent
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
@@ -116,6 +119,15 @@ esac
 
 [ -f "$ENV_FILE" ] || { echo "vm: no .mvp.env; start the game server first with tools/mvp up" >&2; exit 1; }
 token="$(sed -n 's/^OOS_AGENT_TOKEN=//p' "$ENV_FILE")"
+# Checked before anything changes. agent.env is read as shell (the Docker VM) and by systemd, so
+# only plain numbers go into it.
+beat_sound="${OOS_BEAT_SOUND:-}" beat_lead="${OOS_BEAT_AUDIO_LEAD_MS:-}"
+case "$beat_sound" in ""|0|1) ;; *) die "OOS_BEAT_SOUND must be 0 (no tick) or 1 (the tick, the default)" ;; esac
+case "$beat_lead" in
+  "") ;;
+  *[!0-9]*|????*) die "OOS_BEAT_AUDIO_LEAD_MS must be a whole number of milliseconds from 0 to 300" ;;
+  *) [ "$beat_lead" -le 300 ] || die "OOS_BEAT_AUDIO_LEAD_MS must be a whole number of milliseconds from 0 to 300" ;;
+esac
 CONNECT_S="${OOS_VM_CONNECT_S:-15}"
 case "$CONNECT_S" in ""|*[!0-9]*) die "OOS_VM_CONNECT_S must be a whole number of seconds" ;; esac
 
@@ -124,10 +136,13 @@ COPYFILE_DISABLE=1 tar -C "$ROOT" --exclude=__pycache__ -cf - agent |
   guest 'sudo rm -rf /opt/oos/agent && sudo mkdir -p /opt/oos && sudo tar --warning=no-unknown-keyword -C /opt/oos -xf -'
 
 echo "vm: installing the agent as a service in the guest"
-printf '%s\n' \
-  "PYTHONPATH=/opt/oos/agent" "PYTHONUNBUFFERED=1" "DISPLAY=:0" "XAUTHORITY=/home/demo/.Xauthority" \
-  "OOS_SERVER=$server" "OOS_AGENT_TOKEN=$token" "OOS_ALLOW_TEST_MODE=1" |
-  guest 'sudo mkdir -p /etc/oos && sudo install -m 600 /dev/stdin /etc/oos/agent.env'
+{
+  printf '%s\n' \
+    "PYTHONPATH=/opt/oos/agent" "PYTHONUNBUFFERED=1" "DISPLAY=:0" "XAUTHORITY=/home/demo/.Xauthority" \
+    "OOS_SERVER=$server" "OOS_AGENT_TOKEN=$token" "OOS_ALLOW_TEST_MODE=1"
+  [ -z "$beat_sound" ] || echo "OOS_BEAT_SOUND=$beat_sound"
+  [ -z "$beat_lead" ] || echo "OOS_BEAT_AUDIO_LEAD_MS=$beat_lead"
+} | guest 'sudo mkdir -p /etc/oos && sudo install -m 600 /dev/stdin /etc/oos/agent.env'
 
 if [ "$backend" = qemu ]; then
   guest 'sudo install -m 644 /dev/stdin /etc/systemd/system/oos-agent.service' <<'UNIT'
