@@ -10,7 +10,7 @@ pid. So:
     only skips a command line; cd drift only changes where cd lands).
 Shells opened before the hook was installed are untouched; tools/demo reset opens a fresh one.
 
-Both are always on in a round (manifest ambient "round"), never sold: phones never see them.
+Both are always on (manifest ambient "always"), never sold, and invisible to the room.
 """
 from __future__ import annotations
 
@@ -74,10 +74,10 @@ class ShellTroll(Effect):
     max_duration_ms = 600_000           # meant to stay on; a round's 10 min cap is the same
     cooldown_ms = 5_000
     unlock_after = OPERATOR_ONLY
-    # Always on in a round, never sold: the server starts it with Start round and clears it with
-    # STOP ALL or End round (Micfong's ambient mechanism). Until that lands, unlock_after keeps it
-    # off the phones and the operator fires it.
-    ambient = "round"
+    # Always on, round or not, and invisible to the room: the server keeps it on whenever the agent is
+    # online and the game isn't held (contract/protocol.md, ambient "always"). STOP ALL, panic and the
+    # dead-man clear it until Resume. unlock_after also keeps it off any phone's menu.
+    ambient = "always"
 
     def __init__(self, flags: str = FLAGS):
         self.flags = flags
