@@ -21,7 +21,12 @@ tools/mvp up          # builds the image, starts two containers, prints the addr
 
 Click into the desktop and type the sentence in the text editor. In another window, buy "Keyboard lag" on the phone page. The board announces the purchase with a countdown, and your typing arrives 600 ms late until it runs out.
 
-To use real phones, run `tools/mvp up --lan`. That publishes the phone page and the operator login on this machine's local network address and puts that address in the QR code. The phones must be on the same network and that network must allow devices to reach each other, which venue Wi-Fi often does not; a phone hotspot does. The desktop itself is never published beyond `127.0.0.1`, because it has no password. Nothing here is reachable from the internet.
+To use real phones, run `tools/mvp up --lan`. That publishes the phone page and the operator login on this machine's local network address and puts that address in the QR code. The phones must be on the same network and that network must allow devices to reach each other, which venue Wi-Fi often does not; a phone hotspot does. With `--lan` the desktop is reachable too, but only through its address with the token (`tools/mvp urls`), so give phones the phone page and nothing else. Nothing here is reachable from the internet.
+
+### On stage
+
+- Open the desktop page in kiosk or app mode, so the browser keeps as few shortcuts as possible for itself: `google-chrome --app="<desktop address>"` (or `--kiosk`), or `firefox --kiosk "<desktop address>"`. The page also asks before it closes or reloads, so a stray Ctrl/Cmd+W from the volunteer does not end the show.
+- Open the board full screen on its own display (F11), and the operator panel on a phone or laptop that is never projected.
 
 Other commands: `tools/mvp test`, `tools/mvp fire <effect> [ms]`, `tools/mvp panic`, `tools/mvp shot [file]`, `tools/mvp logs`, `tools/mvp down`, and for the kernel input path `tools/mvp up --uinput` with `tools/mvp uinput-check` (see "Building effects" below).
 

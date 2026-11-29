@@ -172,7 +172,18 @@ let state = { snap:null, age:0 };
 // "max", "m:<effect>" for a Fire row, "a:<activation>" for a Stop row).
 // chReadyAt: when the challenge has recharged (performance.now() time), remembered from the last challenge
 // the snapshot showed, because the server drops room.challenge 6 s after a result but recharges for 20 s.
-const ui = { link:LIVE ? "connecting" : "ok", fails:0, flaps:0, nextAt:0, stopRefused:false, ans:new Map(), chReadyAt:0 };
+const ui = { link:LIVE ? "connecting" : "ok", fails:0, flaps:0, nextAt:0, stopRefused:false, ans:new Map(), chReadyAt:0, auth:"unknown" };
+// When the socket will not open, ask the server why instead of guessing. A plain GET of the operator socket's
+// address answers 401 when the login is gone, and 400 ("not an upgrade") when the login is fine; no answer at
+// all means the server is down. Only a 401 asks for the token again.
+let probing = false;
+function probeAuth() {
+  if (!LIVE || probing) return;
+  probing = true;
+  fetch("/ws?role=operator", { credentials:"same-origin", cache:"no-store" })
+    .then(r => { ui.auth = r.status === 401 ? "lost" : "ok"; }, () => { ui.auth = "unreachable"; })
+    .finally(() => { probing = false; redraw(); });
+}
 
 // ================= operator: messages =================
 // Exactly what the old page sent, and nothing else:
@@ -214,7 +225,11 @@ const WHY = {
   paused:"the audience is paused", insufficient_credits:"not enough credits", agent_error:"the desktop refused"
 };
 const hasKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);     // "constructor" is not a code
-const why = code => (code != null && code !== "None" && code !== "" && hasKey(WHY, code) && WHY[code]) ||
+// "busy" has two causes: the room is at its cap, or rm -rf / has the screen (the desktop refuses everything new
+// until its joke is over). While the nuke is running, say the second.
+const nukeOn = () => { const a = state.snap && Array.isArray(state.snap.active) ? state.snap.active : []; return a.some(x => x && x.effect === NUKE); };
+const why = code => code === "busy" && nukeOn() ? "the rm -rf has the screen: wait for its joke to end" : whyBase(code);
+const whyBase = code => (code != null && code !== "None" && code !== "" && hasKey(WHY, code) && WHY[code]) ||
   (code != null && code !== "None" && code !== "" ? String(code).replace(/_/g, " ") : "refused, no reason given");
 
 // The one place a socket message leaves the page. Never queued: a Fire that lands after a reconnect is
@@ -367,9 +382,11 @@ function render(snap, age) {
     const quiet = LIVE ? (got ? now - got : 0) : 12000 + age;
     title = ui.link === "connecting" ? "Connecting to the room..." : "Reconnecting...";
     // STOP ALL needs no socket, but it does need the login: once that looks lost, say so instead
-    sub = (quiet ? `No update for ${secs(quiet)} s. ` : "") + (ui.stopRefused ? "STOP ALL was refused: log in again."
-      : ui.fails >= 4 ? "If the server restarted, STOP ALL needs you to log in again." : "STOP ALL still works without this link.");
-    if (ui.fails >= 4) { act = "relogin"; btn = "Log in again<small>if the server restarted</small>"; }
+    const lost = ui.stopRefused || ui.auth === "lost";
+    sub = (quiet ? `No update for ${secs(quiet)} s. ` : "") + (lost ? "The panel's login is gone: log in again. STOP ALL needs it too."
+      : ui.auth === "unreachable" ? "The server is not answering, so STOP ALL cannot reach it either. Out of band: tools/mvp panic, or both Shift keys + Esc in the desktop."
+      : "STOP ALL still works without this link.");
+    if (lost) { act = "relogin"; btn = "Log in again<small>the login is gone</small>"; }
     else { act = "retry"; btn = `Retry now<small>${ui.nextAt > now ? "next try in " + secs(ui.nextAt - now) + " s" : "trying..."}</small>`; }
   } else {
     title = room.held ? "HELD: everything is stopped" : !room.agent_online ? "Waiting for the desktop" : room.paused ? "Audience paused" : "Live";
@@ -513,7 +530,7 @@ function showLogin(again, err) {
     // logging in again from the panel: under the pinned STOP ALL, the panel stays
     if (!f.classList.contains("again")) { f.classList.add("again"); $("panel").insertBefore(f, $("panel").children[1]); }
     f.querySelector("h1").textContent = "Log in again";
-    f.querySelector("p").textContent = "The panel may have lost its login: it lasts 4 hours, and a server restart ends it. STOP ALL needs it too.";
+    f.querySelector("p").textContent = "The panel's login is gone. It lasts a day and renews while the panel stays connected. STOP ALL needs it too.";
     f.hidden = false; showErr(err);
     scrollTo(0, 0); $("token").focus();
     return;
@@ -557,7 +574,7 @@ function connect() {
   ws = s; connAt = performance.now(); s.opened = false; s.gotSnap = false;
   s.onopen = () => {
     if (ws !== s) return;
-    s.opened = true; s.openedAt = lastMsg = performance.now(); ui.fails = 0; ui.stopRefused = false;
+    s.opened = true; s.openedAt = lastMsg = performance.now(); ui.fails = 0; ui.stopRefused = false; ui.auth = "ok";
     // the server checked the cookie to let this socket in, so any "log in again" form can go
     if (panelShown && $("login").classList.contains("again")) { $("login").hidden = true; showErr(""); }
   };
@@ -594,7 +611,7 @@ function dropped(s) {
     afterLogin = false;
     return;
   }
-  if (!opened) ui.fails++; else if (healthy) ui.flaps = 0; else ui.flaps++;
+  if (!opened) { ui.fails++; if (ui.fails >= 2) probeAuth(); } else if (healthy) ui.flaps = 0; else ui.flaps++;
   ui.link = panelShown ? "down" : "connecting";
   const n = opened ? ui.flaps : ui.fails;
   const delay = healthy ? 400 : Math.min(5000, 500 * 2 ** Math.min(n - 1, 4) * (0.8 + Math.random() * 0.4));
@@ -627,7 +644,7 @@ if (LIVE) {
   else if (link === "connecting") $("boot").hidden = false;
   else loadFixture(FX).then(fx => {
     panelShown = true; $("panel").hidden = false;
-    if (link === "reconnecting" || link === "relogin") { ui.link = "down"; ui.fails = link === "relogin" ? 4 : 1; ui.nextAt = performance.now() + 2000; }
+    if (link === "reconnecting" || link === "relogin") { ui.link = "down"; ui.fails = link === "relogin" ? 4 : 1; ui.auth = link === "relogin" ? "lost" : "unknown"; ui.nextAt = performance.now() + 2000; }
     const first = list(fx.snapshot.menu)[0];
     if (answer && first) ui.ans.set("m:" + first.effect, { kind:"no", text:"not done: " + why(answer), until:Infinity });
     fixtureClock(age => render(fx.snapshot, age));
