@@ -92,7 +92,10 @@ def timeline():
           all(view.ring_key(t + beatview.EARLY_S) == ("b", 0) for t, _ in view.counts)
           and all(view.ring_key(t + 0.05) in (("b", 1), ("b", 2)) for t, _ in view.counts))
     check("  ... with the arc nearly closed just before", view.ring_key(b[3] - 0.005) == ("a", beatview.STEPS - 1))
-    check("  ... and settled between beats", beatview.settle(0.5) == 0 and view.ring_key(b[3] + 0.5 * iv)[1] == beatview.STEPS // 2)
+    # A quarter-step past the midpoint, not on it: exactly halfway is a step boundary, and float
+    # rounding of beat times taken from the real monotonic clock lands either side of it.
+    check("  ... and settled between beats", beatview.settle(0.5) == 0
+          and view.ring_key(b[3] + 0.5 * iv + 0.25 * iv / beatview.STEPS)[1] == beatview.STEPS // 2)
     first = view.counts[0][0]
     check("the first count's arc closes on it with no pulse before", view.ring_key(first - iv + 0.05) == ("b", 1)
           and view.ring_key(first - 0.1) == ("a", 16) and view.ring_key(first - iv - 0.01) == "rest")
