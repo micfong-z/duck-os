@@ -31,7 +31,8 @@ RUN mkdir -p /etc/oos/xorg.conf.d && touch /etc/oos/vnc-tokens && chmod 600 /etc
 # "speakers"; oos-audio-stream sends what it plays through websockify ("<token>-audio") to
 # oos-audio.js, which is added to the viewer page here (web/desktop.html itself stays as it is).
 # parec and pactl come from pulseaudio-utils (vm/user-data's packages normally bring it). The real
-# pulseaudio daemon must never start beside pipewire-pulse: no autospawn.
+# pulseaudio daemon must never start beside pipewire-pulse: no autospawn, and no session autostart
+# entry for it (its start-pulseaudio-x11 only runs pactl, so that is belt and braces).
 COPY oos-speakers.conf /etc/pipewire/pipewire.conf.d/
 COPY oos-audio oos-audio-stream /usr/local/bin/
 COPY oos-audio.js /usr/share/novnc/
@@ -39,6 +40,7 @@ RUN { command -v parec >/dev/null && command -v pactl >/dev/null || { apt-get up
       && apt-get install -y --no-install-recommends pulseaudio-utils && rm -rf /var/lib/apt/lists/*; }; } \
  && mkdir -p /etc/pulse/client.conf.d \
  && printf 'autospawn = no\n' > /etc/pulse/client.conf.d/00-oos-no-autospawn.conf \
+ && rm -f /etc/xdg/autostart/pulseaudio.desktop \
  && sed -i 's|</body>|<script type="module" src="oos-audio.js"></script>\n</body>|' /usr/share/novnc/oos.html \
  && grep -q 'src="oos-audio.js"' /usr/share/novnc/oos.html
 
