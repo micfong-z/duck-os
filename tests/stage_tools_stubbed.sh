@@ -84,6 +84,7 @@ EOF
 
 # The QEMU guest's systemd: the oos-agent unit, its runs (inv-N) and its journal ("inv-N<TAB>line").
 # What a restart's run logs comes from $G/state/mode: connect, never, crash or restartfail.
+# $S/vanish_after_restart: the guest stops answering ssh once the restart is done.
 stub "$STUBS/guest/systemctl" <<'EOF'
 #!/bin/sh
 st="$G/state"
@@ -92,6 +93,7 @@ case "$*" in
   daemon-reload) ;;
   "enable oos-agent") touch "$st/enabled" ;;
   "restart oos-agent")
+    [ ! -f "$S/vanish_after_restart" ] || touch "$S/qemu_down"
     mode="$(cat "$st/mode")"
     if [ "$mode" = restartfail ]; then
       j "oos-agent.service: Control process exited, code=exited, status=1/FAILURE"
@@ -143,7 +145,10 @@ exit 0
 EOF
 
 # docker: the compose stack (control, desktop: running while $S/<service>_running exists), the
-# Docker VM ($S/vm_docker_state) and the payloads tools/demo pipes in.
+# Docker VM ($S/vm_docker_state) and the payloads tools/demo pipes in. Faults, each while its file
+# exists in $S: vm_exec_fails (every docker exec into the Docker VM fails, as while it restarts),
+# vm_start_fails (vm/agent's command that starts the VM's agent fails), compose_stop_fails, and
+# compose_ps_all (compose ps lists the desktop even when it is stopped, as some versions might).
 stub "$STUBS/docker" <<'EOF'
 #!/bin/sh
 echo "docker $*" >> "$S/calls"
@@ -184,6 +189,10 @@ case "${1:-}" in
     case "$ctr" in
       oos-vm-docker)
         [ "$(cat "$S/vm_docker_state" 2>/dev/null)" = running ] || { echo "Error: container $ctr is not running" >&2; exit 1; }
+        ! on vm_exec_fails || { echo "Error response from daemon: container $ctr is restarting" >&2; exit 1; }
+        if on vm_start_fails; then
+          case "$*" in *"touch /etc/oos/agent.enabled"*) echo "OCI runtime exec failed" >&2; exit 1 ;; esac
+        fi
         case "$1" in
           sh) [ "$2" = -c ] && exec "$STUBS/guest-run" "$3" ;;
           test) exec "$STUBS/guest-run" "$*" ;;
@@ -200,7 +209,9 @@ case "${1:-}" in
     sub="$1"; shift
     echo "compose $sub $*" >> "$S/compose"
     case "$sub" in
-      stop) case " $* " in *" desktop "*) rm -f "$S/desktop_running" ;; esac; exit 0 ;;
+      stop)
+        ! on compose_stop_fails || { echo "Error response from daemon: compose stop failed" >&2; exit 1; }
+        case " $* " in *" desktop "*) rm -f "$S/desktop_running" ;; esac; exit 0 ;;
       up)
         case " $* " in
           *" control "*) touch "$S/control_running" ;;
@@ -208,7 +219,7 @@ case "${1:-}" in
           *) touch "$S/control_running" "$S/desktop_running" ;;
         esac
         exit 0 ;;
-      ps) if on desktop_running; then echo ctr-desktop; fi; exit 0 ;;
+      ps) if on desktop_running || on compose_ps_all; then echo ctr-desktop; fi; exit 0 ;;
       exec) on desktop_running || { echo 'service "desktop" is not running' >&2; exit 1; }; exit 0 ;;
       pause|unpause|logs|down) exit 0 ;;
     esac
@@ -266,13 +277,25 @@ docker_vm() { echo running > "$S/vm_docker_state"; }
 mode() { if real; then echo "$1" > /etc/oos-stub-mode; else echo "$1" > "$G/state/mode"; fi; }
 record_vm() { echo "OOS_GAME=vm" >> "$T/.mvp.env"; }
 run() {        # run [K=V...] SCRIPT [ARGS...]: $RC, $OUT and $ERR (files)
+  start "$@"
+  wait "$PID"; RC=$?
+}
+start() {      # as run, but in the background: $PID; then interrupt_when TEXT SIGNAL
   local envs=()
   while [ $# -gt 0 ]; do case "$1" in *=*) envs+=("$1"); shift ;; *) break ;; esac; done
   OUT="$WORK/$CASE/out" ERR="$WORK/$CASE/err"
   env -i PATH="$STUBS:/usr/bin:/bin" HOME="$WORK" OOS_STUB_T="$T" OOS_STUB_S="$S" OOS_STUB_G="$G" OOS_STUBS="$STUBS" \
     OOS_STUB_GUEST="$GUEST" DOCKER_HOST=unix:///nonexistent.sock ${envs[@]+"${envs[@]}"} \
-    "$T/$1" "${@:2}" >"$OUT" 2>"$ERR" </dev/null
-  RC=$?
+    "$T/$1" "${@:2}" >"$OUT" 2>"$ERR" </dev/null &
+  PID=$!
+}
+# Once the script has said TEXT (up to 20 s), send it SIGNAL, as an operator's Ctrl-C or kill would;
+# then $RC. (A job started with & from a script ignores SIGINT, so tests send TERM: the same trap.)
+interrupt_when() {
+  local i=0
+  while [ "$i" -lt 200 ] && ! grep -q -- "$1" "$OUT" 2>/dev/null; do i=$((i + 1)); sleep 0.1; done
+  kill -"$2" "$PID" 2>/dev/null
+  wait "$PID"; RC=$?
 }
 check() {      # check LABEL COMMAND... (the first failure in a case shows what the script said)
   local label="$1"; shift
@@ -351,6 +374,7 @@ if ! real; then
   rolled_back
   check "the VM's agent is switched off" docker_agent_off
   check "shows the agent's log" says "$ERR" "Cannot connect to host"
+  check "says how to wait longer" says "$ERR" "OOS_VM_CONNECT_S="
 
   new_case docker-only-an-earlier-run-connected; docker_vm; mode never
   printf '%s\n' "oos.agent starting" "oos.agent connected to ws://host.docker.internal:8080/agent" > "$G/var/log/oos-agent.log"
@@ -358,20 +382,97 @@ if ! real; then
   rolled_back
   check "the VM's agent is switched off" docker_agent_off
 
+  new_case docker-agent-crashes; docker_vm; mode crash
+  run OOS_VM_CONNECT_S=3 vm/agent
+  rolled_back
+  check "the VM's agent is switched off" docker_agent_off
+  check "shows the agent's log" says "$ERR" "No module named 'evdev'"
+
+  new_case docker-start-fails; docker_vm; touch "$S/vm_start_fails"
+  run OOS_VM_CONNECT_S=3 vm/agent
+  rolled_back
+  check "says why" says "$ERR" "couldn't start the agent in the Docker VM"
+  check "the VM's agent is switched off" docker_agent_off
+
+  new_case qemu-guest-vanishes-after-restart; qemu_vm; touch "$S/vanish_after_restart"
+  run OOS_VM_CONNECT_S=3 vm/agent
+  rolled_back
+  check "says it couldn't reach the VM to switch its agent off" says "$ERR" "couldn't reach the VM"
+
+  new_case compose-stop-fails; docker_vm; touch "$S/compose_stop_fails"
+  run OOS_VM_CONNECT_S=3 vm/agent
+  rolled_back
+  check "says why" says "$ERR" "couldn't stop the browser desktop"
+  check "the VM's agent is off" docker_agent_off
+
+  # Run again while the VM holds the game (say, for new agent code): if compose can't stop the
+  # browser desktop, nothing about the VM's agent has changed yet, so it keeps the game.
+  for vm in docker qemu; do
+    new_case "compose-stop-fails-while-the-$vm-vm-holds-the-game"; record_vm; rm -f "$S/desktop_running"
+    if [ "$vm" = docker ]; then docker_vm; touch "$G/etc/oos/agent.enabled"; else qemu_vm; touch "$G/state/enabled"; fi
+    touch "$S/compose_stop_fails"
+    run OOS_VM_CONNECT_S=3 vm/agent
+    check "fails (non-zero)" fails
+    check "says why" says "$ERR" "couldn't stop the browser desktop"
+    check "says the VM keeps the game" says "$ERR" "the VM keeps the game"
+    check "OOS_GAME=vm stays" recorded
+    check "the VM's agent stays on" "${vm}_agent_on"
+    check "the browser desktop isn't started (two agents would compete)" desktop_down
+  done
+
+  # OOS_VM_CONNECT_S: digits are decimal (08 isn't a bad octal number); skip doesn't wait.
+  new_case connect-s-08-never-connects; docker_vm; mode never
+  run OOS_VM_CONNECT_S=08 vm/agent
+  rolled_back
+  check "the VM's agent is switched off" docker_agent_off
+  check "no arithmetic error" silent "$ERR" "value too great"
+  check "waits 8 s" says "$OUT" "up to 8 s"
+
+  new_case connect-s-09-connects; docker_vm
+  run OOS_VM_CONNECT_S=09 vm/agent
+  check "exits 0" ok
+  check "no arithmetic error" silent "$ERR" "value too great"
+  check "OOS_GAME=vm is recorded" recorded
+
+  new_case connect-s-default; docker_vm
+  run vm/agent
+  check "exits 0" ok
+  check "waits up to 25 s by default" says "$OUT" "up to 25 s"
+
+  new_case connect-s-skip; docker_vm; mode never
+  run OOS_VM_CONNECT_S=skip vm/agent
+  check "exits 0" ok
+  check "says the connection is not checked" says "$OUT" "NOT checking"
+  check "OOS_GAME=vm is recorded" recorded
+  check "the browser desktop stays stopped" desktop_down
+  check "the VM's agent is on" docker_agent_on
+
+  # Interrupted (Ctrl-C, kill) while waiting for the VM's agent: undone, as when it never connects.
+  for vm in docker qemu; do
+    new_case "interrupted-while-waiting-$vm"; "${vm}_vm"; mode never
+    start OOS_VM_CONNECT_S=30 vm/agent
+    interrupt_when "waiting for the VM's agent" TERM
+    rolled_back
+    check "says it was interrupted" says "$ERR" "interrupted"
+    check "the VM's agent is switched off" "${vm}_agent_off"
+  done
+
   # 2. vm/agent: the beat tick's settings reach the guest when set here.
   new_case beat-settings-set; docker_vm
   run OOS_VM_CONNECT_S=10 OOS_BEAT_SOUND=0 OOS_BEAT_AUDIO_LEAD_MS=60 vm/agent
   check "exits 0" ok
   check "agent.env has OOS_BEAT_SOUND=0" says "$(agent_env)" '^OOS_BEAT_SOUND=0$'
   check "agent.env has OOS_BEAT_AUDIO_LEAD_MS=60" says "$(agent_env)" '^OOS_BEAT_AUDIO_LEAD_MS=60$'
+  check "says what it passed on" says "$OUT" "beat tick.*OOS_BEAT_SOUND=0 OOS_BEAT_AUDIO_LEAD_MS=60"
 
   new_case beat-settings-unset; docker_vm
   run OOS_VM_CONNECT_S=10 vm/agent
   check "exits 0" ok
   check "agent.env has the server" says "$(agent_env)" '^OOS_SERVER=ws://host.docker.internal:8080/agent$'
   check "agent.env has no OOS_BEAT_ line" silent "$(agent_env)" 'OOS_BEAT_'
+  check "says the agent's defaults apply" says "$OUT" "beat tick: the agent's defaults"
 
-  for bad in "OOS_BEAT_AUDIO_LEAD_MS=100ms" "OOS_BEAT_AUDIO_LEAD_MS=301" "OOS_BEAT_SOUND=off"; do
+  for bad in "OOS_BEAT_AUDIO_LEAD_MS=100ms" "OOS_BEAT_AUDIO_LEAD_MS=301" "OOS_BEAT_SOUND=off" "OOS_VM_CONNECT_S=15s"; do
     new_case "beat-setting-refused-${bad%%=*}"; docker_vm
     run OOS_VM_CONNECT_S=10 "$bad" vm/agent
     check "$bad: fails" fails
@@ -399,6 +500,19 @@ if ! real; then
   check "fails (non-zero)" fails
   check "says the VM holds the game" says "$ERR" "the VM holds the game"
   check "points to tools/demo check, not vm/up --check (QEMU has none)" silent "$ERR" "vm/up --check"
+
+  # A compose that lists a stopped desktop in ps: the desktop is still seen as stopped.
+  new_case mvp-compose-ps-lists-a-stopped-desktop-while-the-vm-holds-the-game; docker_vm; record_vm
+  rm -f "$S/desktop_running"; touch "$G/etc/oos/agent.enabled" "$S/compose_ps_all"
+  run tools/mvp fire input.mouse_mirror 1000
+  check "fails (non-zero)" fails
+  check "says the VM holds the game" says "$ERR" "the VM holds the game"
+  check "never runs compose exec" no_exec
+
+  new_case mvp-compose-ps-lists-all-desktop-running; touch "$S/compose_ps_all"
+  run tools/mvp fire input.mouse_mirror 1000
+  check "exits 0" ok
+  check "runs it in the desktop" says "$S/compose" "^compose exec"
 
   new_case mvp-no-desktop-and-no-vm; rm -f "$S/desktop_running"
   run tools/mvp fire input.mouse_mirror 1000
@@ -432,6 +546,28 @@ if ! real; then
   run tools/demo check
   check "exits 0" ok
   check "checks the Docker VM" says "$OUT" "the Docker VM"
+
+  # The Docker VM is running but docker exec into it fails (it is restarting, say): no answer.
+  new_case demo-record-says-vm-docker-vm-exec-fails-no-browser-desktop; docker_vm; record_vm
+  touch "$S/vm_exec_fails"; rm -f "$S/desktop_running"
+  run tools/demo check
+  check "fails (non-zero)" fails
+  check "says no VM answers" says "$ERR" "no VM answers"
+  check "doesn't say the VM answered that its agent is off" silent "$ERR" "agent is off"
+
+  new_case demo-record-says-vm-docker-vm-exec-fails-browser-desktop-up; docker_vm; record_vm
+  touch "$S/vm_exec_fails"
+  run tools/demo reset
+  check "fails (non-zero)" fails
+  check "says no VM answers" says "$ERR" "no VM answers"
+  check "doesn't reset the browser desktop" silent "$S/calls" "exec -i ctr-desktop"
+  check "doesn't touch the game" silent "$S/calls" "exec -i ctr-control"
+
+  new_case demo-record-says-vm-docker-vm-agent-off-no-browser-desktop; docker_vm; record_vm
+  rm -f "$S/desktop_running"
+  run tools/demo check
+  check "fails (non-zero)" fails
+  check "says the VM's agent is off" says "$ERR" "agent is off"
 
   new_case demo-record-says-vm-but-its-agent-is-off; qemu_vm; record_vm
   run tools/demo check
