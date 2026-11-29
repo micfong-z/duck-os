@@ -154,7 +154,7 @@ fi
 # does nothing (window-close=off), so Alt+F4 can't close it. Its menu bar is hidden too where QEMU
 # has show-menubar (7.2 does; 6.2, Ubuntu 22.04's, doesn't and keeps the menu), so there is no
 # Machine menu to click, and Ctrl+Alt+Q, which works only while the menu shows, can't quit.
-# vm/up --stop switches it off; or Ctrl+Alt+M shows the menu, then Machine > Quit.
+# vm/up --stop switches it off; or Machine > Quit, after Ctrl+Alt+M if the menu is hidden.
 display=gtk,zoom-to-fit=on,show-cursor=off,grab-on-hover=on,window-close=off
 # An unknown -display key stops QEMU, and -version exits right after the options parse: a safe test.
 if qemu-system-x86_64 -display "$display,show-menubar=off" -version >/dev/null 2>&1; then

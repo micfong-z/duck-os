@@ -50,7 +50,7 @@ Keep your mouse off the VM's browser tab while it runs, or close the tab: the ta
 | Command | What it does |
 |---|---|
 | `vm/up` | Start the VM, building the image if needed, and print its addresses. If it's already running, just print them |
-| `vm/up --stop` | Switch it off. `vm/up` brings it back as it was. (QEMU: the window's close button does nothing, so Alt+F4 can't switch the VM off. Use this, or press Ctrl+Alt+M in the window to show its hidden menu, then Machine > Quit) |
+| `vm/up --stop` | Switch it off. `vm/up` brings it back as it was. (QEMU: the window's close button does nothing, so Alt+F4 can't switch the VM off. Use this, or Machine > Quit in the window's menu, pressing Ctrl+Alt+M there first if the menu is hidden) |
 | `vm/up --fresh` | Throw this VM away and start a clean one from `vm/user-data`. Run `vm/agent` again afterwards |
 | `vm/up --ssh` | A shell in the VM as `ops`, with passwordless sudo. `vm/up --ssh <command>` runs one command |
 | `vm/up --check` | The end-to-end check above (Docker backend; run `vm/agent` first) |

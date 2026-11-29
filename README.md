@@ -94,7 +94,7 @@ If QEMU isn't installed on the host, `vm/up` runs it inside Docker, so no `sudo`
 
 While the pointer is over the window, the window takes the keyboard. On an X11 session that includes Alt+Tab and Super, so they go to the VM and not to your laptop. On Ubuntu's default Wayland session, GNOME keeps Super and Alt+Tab, and `vm/up` prints a note saying so. For the demo, log in with "Ubuntu on Xorg" (the gear on the login screen), and rehearse on the laptop you will use on stage.
 
-The window's close button does nothing, so Alt+F4 can't close it, and its menu bar is hidden (QEMU 7.2 or newer; Ubuntu 22.04's QEMU 6.2 keeps it). To switch the VM off, run `vm/up --stop`. If the guest doesn't answer, press Ctrl+Alt+M in the window to show its menu, then choose Machine > Quit. Downloaded images and the VM's disk live in `vm/images/`, which git ignores.
+The window's close button does nothing, so Alt+F4 can't close it, and its menu bar is hidden (QEMU 7.2 or newer; Ubuntu 22.04's QEMU 6.2 keeps it). To switch the VM off, run `vm/up --stop`. If the guest doesn't answer, choose Machine > Quit in the window's menu, pressing Ctrl+Alt+M there first if the menu is hidden. Downloaded images and the VM's disk live in `vm/images/`, which git ignores.
 
 To play the game on the VM instead of the Docker desktop:
 
