@@ -565,7 +565,7 @@ Suggested unit file (not executed):
 
 ```ini
 [Unit]
-Description=OUT OF SYNC input daemon
+Description=DuckOS input daemon
 StartLimitIntervalSec=60
 StartLimitBurst=3
 

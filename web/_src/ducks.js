@@ -1,4 +1,4 @@
-// ---- OUT OF SYNC: the duck cast (inlined into every page by build.py) ----
+// ---- DuckOS: the duck cast (inlined into every page by build.py) ----
 // Every duck is drawn by duckSvg() from ONE chibi base: a round head about as big as the body,
 // two big eyes with highlights, a small bill, rosy cheeks. A species only changes colours,
 // markings (clipped to the head or the body) and one accessory that tells its joke.

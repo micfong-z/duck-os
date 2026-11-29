@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Out of Sync MVP launcher. Needs only Docker.
+# DuckOS MVP launcher. Needs only Docker.
 # Usage: tools/mvp <up [--lan|--local] [--uinput]|down|urls|test [file]|fire <effect> [ms]|uinput-check|panic|shot [file]|logs>
 # --lan sticks across later "up" runs until "up --local".
 set -euo pipefail

@@ -183,7 +183,7 @@ The phone shows these instead of the manifest descriptions. An unknown id uses t
 | `display.cursor_lag` | Arrow trails behind |
 | `display.cursor_mirror` | Arrow on the wrong side |
 | `app.stutter` | App keeps freezing |
-| `terminal.fake_rm` | Deletes everything (not really) |
+| `terminal.fake_rm` | Deletes everything |
 
 ## Components
 

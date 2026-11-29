@@ -1,4 +1,4 @@
-# Out of Sync: the Devpost submission
+# DuckOS: the Devpost submission
 
 Written against `main` at 5edea87 (29 Nov 2026). Paste each section into the Devpost field of the same name.
 
@@ -6,23 +6,23 @@ Markers to resolve before pasting:
 
 - `[CONFIRM: ...]` is something only a person can check. Settle it, then delete the marker.
 
-Word count: the main fields (Inspiration to What's next, headings included, without the diagram and the CONFIRM notes) come to 1,176 words. Counting each part of a hyphenated word, 1,197. The limit is 1,200, so cut something before you add anything.
+Word count: the main fields (Inspiration to What's next, headings included, without the diagram and the CONFIRM notes) come to 1,178 words. Counting each part of a hyphenated word, 1,199. The limit is 1,200, so cut something before you add anything.
 
 ---
 
 ## Project name
 
-Out of Sync
+DuckOS
 
 ## Tagline
 
-The audience's phones knock a computer out of sync with its user. The only way back is to tap in sync.
+The operating system that's out of sync with you. The audience drives it; tap in sync to win it back.
 
-[CONFIRM: Devpost's tagline limit. This line is 102 characters. If the limit is 150 or more, use the more concrete version (146 characters): "The audience's phones knock a computer out of sync with its user: late keys, a backwards mouse, lying clocks. The only way back is to tap in sync."]
+[CONFIRM: Devpost's tagline limit. This line is 101 characters. If the limit is 150 or more, use the more concrete version (149 characters): "The operating system that's out of sync with you: late keys, a backwards mouse, lying clocks, all bought by the audience. Tap in sync to win it back."]
 
 ## Inspiration
 
-Everyone has typed into a laptop that lags: the hand moves, and the screen catches up later. That is "out of sync" at its most literal, and we wanted a whole room to feel it, laugh at it and fight it.
+Everyone has typed into a laptop that lags: the hand moves, and the screen catches up later. That is "out of sync" at its most literal, so we built DuckOS: an operating system out of sync with you, for a whole room to laugh at.
 
 Our plan started from stream donation alerts, where viewers pay to change a streamer's screen. Kkabir added the twist: the volunteer fights back by tapping a beat. The cure for being out of sync is getting back in sync.
 
@@ -100,7 +100,7 @@ agent, inside the Debian 13 XFCE desktop   Python
 - Time the beat and the taps on one clock.
 - Four people with AI agents move fast when ownership is written down.
 
-## What's next for Out of Sync
+## What's next for DuckOS
 
 - Hosting over HTTPS, so phones off the local network can join.
 - An automated check for the QEMU guest.
@@ -131,6 +131,8 @@ Not a Devpost field and not in the word count. The main fields have no room left
 ## Media checklist
 
 Not a Devpost field: what to capture for the gallery and the video. Shoot on the stage machine, with test mode off and the operator token never on screen. Each caption should make the theme obvious on its own.
+
+**Logo or title image:** Devpost's fields are plain text, so only an image can style the name. Write DuckOS with "uck" tiny, so at a glance it reads DOS. Use it as the thumbnail.
 
 Where each shot comes from:
 

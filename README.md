@@ -1,8 +1,8 @@
 [micfong.space](https://micfong.space)
 
-## Out of Sync
+## D<sub><sup>uck</sup></sub>OS
 
-Our CamHack 2026 build. A volunteer uses a Linux desktop on the projector while the audience scans a QR code and spends fake credits to knock it out of sync: the keyboard lags, the pointer mirrors, windows drift.
+Say DuckOS; with the "uck" set tiny, it reads "DOS" at a glance. Our CamHack 2026 build. A volunteer uses a Linux desktop on the projector while the audience scans a QR code and spends fake credits to knock it out of sync: the keyboard lags, the pointer mirrors, windows drift.
 
 - **[docs/PLAN.md](docs/PLAN.md)**: the plan, the decisions still open, and who builds what.
 - **[docs/EFFECTS.md](docs/EFFECTS.md)**: 151 effects, each with a mechanism and an undo.
