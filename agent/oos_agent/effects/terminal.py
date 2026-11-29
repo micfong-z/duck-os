@@ -276,9 +276,9 @@ class FakeRm(Effect):
     screen. Then it fakes a restart (black, BIOS, GRUB countdown, boot lines, login fading into the
     desktop), with input ignored, and the screen and the terminals come back exactly as they were.
     Only then does a terminal pop up front and centre to say "jk we got you", and close again a few
-    seconds later. After that the effect sits idle until it ends: during a round a penalty troll
-    stays on, and a crash that never left would make the desktop unusable. Also fired as a penalty
-    by the resync challenge.
+    seconds later. Then the show is over: played() returns and the core ends the effect (reason
+    "played"), so it never lingers as an idle troll, even in a round. Also fired as a penalty by the
+    resync challenge.
 
     Every picture is a click-through overlay layer: nothing really restarts. stop() at any moment
     (STOP ALL, the panic chord, the dead-man, its time limit) removes them all at once."""

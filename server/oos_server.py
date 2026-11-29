@@ -156,6 +156,7 @@ class Room:
         held = bool(state.get("held"))
         if held and not self.held:
             self.say("PANIC: everything stopped and held")
+            self.end_challenge("cancelled")                   # the agent dropped it with no result
         self.held = held
         self.dirty.set()
 
@@ -232,8 +233,10 @@ class Room:
         return "ok"
 
     async def _fix(self, sess: dict) -> str:
+        if self.solo_playing():
+            return "busy"                                     # the rm -rf has the screen: nothing ends, nothing is charged
         now = time.monotonic()
-        ready = [a for a in self.active if now - self.started.get(a["activation"], 0) >= MIN_ON_S]
+        ready = [a for a in self.on_screen() if now - self.started.get(a["activation"], 0) >= MIN_ON_S]
         if not ready:
             return "nothing_to_fix"
         price = 0 if self.test_mode else FIX_PRICE            # TEMPORARY (test mode)
@@ -279,6 +282,19 @@ class Room:
             return False
         group = effect.get("exclusive_group")
         return not any(self.manifest.get(a["effect"], {}).get("exclusive_group") == group for a in self.active)
+
+    def is_solo(self, effect_id: str) -> bool:
+        """A solo effect (the fake rm -rf) has the screen to itself while it plays: the agent pauses
+        every other troll, refuses anything new, and ends the solo effect once its show is over."""
+        return bool(self.manifest.get(effect_id, {}).get("solo", effect_id == FAKE_RM))
+
+    def solo_playing(self) -> bool:
+        return any(self.is_solo(a["effect"]) for a in self.active)
+
+    def on_screen(self) -> list:
+        """The trolls the volunteer can see: not paused for the rm -rf, and not the rm -rf itself.
+        Re-sync and the resync challenge only ever pick one of these."""
+        return [a for a in self.active if not a.get("paused") and not self.is_solo(a["effect"])]
 
     def next_troll(self) -> Optional[str]:
         listed = [e for e in BASE_TROLLS if e in self.manifest]
@@ -346,12 +362,15 @@ class Room:
                 return "held"
             if self.challenge and self.challenge["state"] == "running":
                 return "challenge_running"
+            if self.solo_playing():
+                return "busy"                                 # the rm -rf has the screen; F9 again once it is over
             if now < self.challenge_ready_at:
                 self.say(f"Resync recharging: {int(self.challenge_ready_at - now) + 1} s")
                 return "cooldown"
-            if not self.active:
+            targets = self.on_screen()
+            if not targets:
                 return "nothing_to_fix"
-            target = max(self.active, key=lambda a: self.started.get(a["activation"], 0))
+            target = max(targets, key=lambda a: self.started.get(a["activation"], 0))
             name = self.name_of(target["effect"])
             cid = f"ch_{self.n}_{secrets.token_hex(2)}"
             self.n += 1
@@ -372,7 +391,8 @@ class Room:
         if self.challenge and self.challenge["state"] == "running":
             self.challenge["state"] = state
             self.challenge["ended"] = time.monotonic()
-            self.challenge_ready_at = time.monotonic() + CHALLENGE_COOLDOWN_S
+            if state in ("passed", "failed"):                 # cancelled or lost was nobody's fault: F9 is ready at once
+                self.challenge_ready_at = time.monotonic() + CHALLENGE_COOLDOWN_S
             self.dirty.set()
 
     async def challenge_result(self, res: dict) -> None:
