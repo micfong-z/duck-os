@@ -41,8 +41,10 @@ class Tracked(Effect):
 
 
 class Nuke(Tracked):
-    """Stands in for the fake rm -rf: solo, and its show is over when done is set."""
+    """Stands in for the fake rm -rf: solo, and its show is over when done is set. Its time limits
+    and cooldown are the real one's (agent/oos_agent/effects/terminal.py FakeRm)."""
     solo = True
+    default_duration_ms, max_duration_ms, cooldown_ms = 50_000, 55_000, 60_000
 
     def __init__(self, id=NUKE):
         super().__init__(id)
@@ -153,7 +155,8 @@ async def resync_during_the_show():
     check("  ... reported ended with reason 'played'", any(e["effect"] == NUKE and e["reason"] == "played"
                                                          for e in agent.events), str(agent.events))
     check("  ... the server forgets its buyer and start time", nuke_act not in room.by and nuke_act not in room.started)
-    check("  ... and its cooldown starts", room.cooldown.get(NUKE, 0) > time.monotonic())
+    left = room.cooldown.get(NUKE, 0) - time.monotonic()
+    check("  ... and its cooldown starts (outside a round, its own 60 s)", 55 < left <= 60, f"{left:.0f} s")
     check("  ... the paused troll runs again", t["a"].running and entry(room, "x.a").get("paused") is False)
     check("  ... with nothing playing solo", rt.solo is None)
 
@@ -164,33 +167,50 @@ async def resync_during_the_show():
 
 
 async def resync_skips_paused_and_solo():
-    """Whatever the timing, Re-sync and F9 only ever pick a troll the volunteer can see."""
+    """Re-sync and F9 only ever pick a troll the volunteer can see, and a paused troll means a solo show
+    is playing (the agent pauses the others exactly while it plays), so then both wait."""
     room, rt, agent, t = make()
     now = time.monotonic()
     room.active = [{"activation": "a_old", "effect": "x.b", "remaining_ms": 60_000, "seen": now, "paused": True},
                    {"activation": "a_mid", "effect": "x.a", "remaining_ms": 60_000, "seen": now, "paused": False},
-                   {"activation": "a_new", "effect": "x.b", "remaining_ms": 60_000, "seen": now, "paused": True}]
-    room.started = {"a_old": now - 30, "a_mid": now - 20, "a_new": now - 10}
-    code = await room.request_challenge("The volunteer")
-    check("F9 skips a paused troll, even the newest", code == "ok" and room.challenge["activation"] == "a_mid",
-          f"{code} {room.challenge and room.challenge['activation']}")
-    room.challenge = None
-    code = await room.fix(phone())
-    target = (agent.sent_t("disable") or [{}])[-1].get("activation")
-    check("Re-sync skips a paused troll, even the oldest", code == "ok" and target == "a_mid", f"{code} {target}")
+                   {"activation": "a_nuke", "effect": NUKE, "remaining_ms": 50_000, "seen": now, "paused": False}]
+    room.started = {"a_old": now - 30, "a_mid": now - 20, "a_nuke": now - 10}
+    check("on screen: neither the paused troll nor the rm -rf", [a["activation"] for a in room.on_screen()] == ["a_mid"],
+          str([a["activation"] for a in room.on_screen()]))
+    room.active = room.active[:2]               # the rm -rf has just ended; the agent has not resumed x.b yet
+    check("a paused troll alone still means a solo show is playing", room.solo_playing())
+    check("  ... so F9 waits (busy)", await room.request_challenge("The volunteer") == "busy")
+    check("  ... and so does Re-sync, sending nothing", await room.fix(phone()) == "busy" and not agent.sent_t("disable"))
 
 
 async def older_agent():
-    """An agent from before issue #70 sends no solo flag and keeps the rm -rf on after its show: the
-    server must not treat it as playing, or Re-sync and F9 would answer busy for up to 10 minutes."""
+    """An agent from before issue #70 sends no solo flag and keeps the rm -rf on after its show. While
+    its show plays the other trolls are paused (that agent already does that): Re-sync and F9 must wait,
+    as they do with a new agent. After the show they must not wait on the idle rm -rf for 10 minutes."""
     room, rt, agent, t = make()
+    check("a current agent is not reported as older", not room.older_agent())
     for e in room.manifest.values():
         e.pop("solo", None)
+    check("older agent: the server can tell (no solo flag in its manifest)", room.older_agent())
+    await room.set_round(True)
     await room.fire("x.a", "The OS")
     await room.fire(NUKE, "Penalty")
+    check("older agent, in a round: its rm -rf is asked for 55 s at most, not 10 min",
+          0 < entry(room, NUKE).get("remaining_ms", 0) <= 55_000, f"{entry(room, NUKE).get('remaining_ms', 0) // 1000} s")
+    age(room)
+    sess = phone()
+    before = room.credits(sess)
+    code = await room.fix(sess)
+    check("older agent mid-show: Re-sync is refused (busy)", code == "busy", code)
+    check("  ... costs nothing and the show goes on", room.credits(sess) >= before and t["nuke"].running
+          and NUKE in effects(room) and not agent.sent_t("disable"), f"{before:.1f} -> {room.credits(sess):.1f}")
+    check("older agent mid-show: F9 is refused (busy)", await room.request_challenge("The volunteer") == "busy")
     t["nuke"].done.set()
     await settle()
-    room.active.append({"activation": "a_idle", "effect": NUKE, "remaining_ms": 500_000,
+    left = room.cooldown.get(NUKE, 0) - time.monotonic()
+    check("older agent, in a round: phones wait 3 min to buy its rm -rf again",
+          left > oos_server.SOLO_ROUND_COOLDOWN_S - 5, f"{left:.0f} s")
+    room.active.append({"activation": "a_idle", "effect": NUKE, "remaining_ms": 50_000,
                         "seen": time.monotonic(), "paused": False})       # as the older agent would report it
     age(room)
     check("older agent: an idle rm -rf does not block F9", await room.request_challenge("The volunteer") == "ok")
@@ -206,6 +226,11 @@ async def f9_during_the_show():
     check("F9 while the rm -rf plays starts no challenge (busy)", code == "busy", code)
     check("  ... nothing sent, no recharge", agent.sent_t("challenge") == [] and room.challenge is None
           and room.challenge_ready_at == 0.0, str(room.challenge))
+    said = [f["text"] for f in room.feed if "has the screen" in f["text"]]
+    check("  ... the feed says why (the board shows it)", len(said) == 1 and "rm -rf /" in said[0], str(said))
+    await room.request_challenge("The volunteer")
+    check("  ... once, however often F9 is pressed", sum("has the screen" in f["text"] for f in room.feed) == 1,
+          str([f["text"] for f in room.feed]))
     code = await oos_server.handle_operator({"t": "op.challenge"})
     check("  ... nor from the operator's button", code == "busy", code)
     t["nuke"].done.set()
@@ -230,8 +255,10 @@ async def penalty_in_a_round():
         nuke = entry(room, NUKE)
         check("a failed challenge fires the rm -rf as a penalty", room.challenge.get("penalty") == "rm -rf /"
               and nuke.get("activation"), str(room.challenge.get("penalty")))
-        check("  ... asked to stay on like any troll in a round", nuke.get("remaining_ms", 0) > 300_000,
-              f"{nuke.get('remaining_ms', 0) // 1000} s")
+        check("  ... asked for its own limit (55 s), not the round's 10 min: it ends itself",
+              50_000 <= nuke.get("remaining_ms", 0) <= 55_000, f"{nuke.get('remaining_ms', 0) // 1000} s")
+        line = next((f["text"] for f in room.feed if "unleashed RM -RF" in f["text"]), "")
+        check("  ... and the feed does not call it 'until stopped'", line and "until stopped" not in line, line)
         room.challenge_ready_at = 0.0            # as op.reset_round would; the failure set a 20 s recharge
         age(room)
         check("mid-show: F9 is refused (busy)", await room.request_challenge("The volunteer") == "busy")
@@ -243,6 +270,14 @@ async def penalty_in_a_round():
         code = await room.request_challenge("The volunteer")
         check("  ... and F9 targets the troll that is back on screen", code == "ok"
               and room.challenge.get("effect") == "x.a", f"{code} {room.challenge.get('effect')}")
+
+        # Once per round for phones: on main the round's rm -rf stayed on, so nobody could buy it again.
+        left = room.cooldown.get(NUKE, 0) - time.monotonic()
+        check("in a round, phones wait 3 min to buy the rm -rf again", left > oos_server.SOLO_ROUND_COOLDOWN_S - 5,
+              f"{left:.0f} s")
+        check("  ... a phone that tries gets 'cooldown'", await room.fire(NUKE, "Test Otter", sess=phone()) == "cooldown")
+        await oos_server.handle_operator({"t": "op.reset_round"})
+        check("  ... until op.reset_round (Start round sends it)", await room.fire(NUKE, "Test Otter", sess=phone()) == "ok")
     finally:
         oos_server.FAKE_RM_CHANCE = chance
         await rt.stop_all("test")

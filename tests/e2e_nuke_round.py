@@ -2,11 +2,12 @@
 """End-to-end checks for the fake rm -rf during a round (issue #70). Runs inside the desktop
 container under tools/mvp test, like e2e.py, and reuses its helpers.
 
-In a round the rm -rf is asked to stay on like every troll (as the challenge's penalty is). While its
-show plays, a phone's Re-sync and the volunteer's F9 are refused (busy), cost nothing and end nothing,
-and the colour swap stays paused. Once the joke has closed, the rm -rf has gone from the room by itself
-(not 10 minutes later), the colour swap is back on screen, F9 targets the newest troll on screen (not
-the rm -rf), and a phone's Re-sync ends the oldest one, which the volunteer sees go.
+In a round every troll is asked to stay on for 10 minutes, but the rm -rf only for its own 55 s: it
+ends itself once its show is over, and the limit is a backstop. While its show plays, a phone's Re-sync
+and the volunteer's F9 are refused (busy), cost nothing and end nothing, the feed says why, and the
+colour swap stays paused. Once the joke has closed, the rm -rf has gone from the room by itself (before
+its 55 s limit could end it), the colour swap is back on screen, F9 targets the newest troll on screen
+(not the rm -rf), and a phone's Re-sync ends the oldest one, which the volunteer sees go.
 """
 import asyncio
 import subprocess
@@ -67,11 +68,11 @@ async def run():
     await op.call(t="op.test_mode", on=False)
     await op.clear()
     await op.call(t="op.reset_round")
-    await op.call(t="op.config", round_step_s=120)       # no escalation lands during this test
-    keylog_window()
-    rfb = Rfb()
     phone = None
     try:
+        await op.call(t="op.config", round_step_s=120)   # no escalation lands during this test
+        keylog_window()
+        rfb = Rfb()
         check("start a round", await op.call(t="op.round", on=True) == "ok")
         check("colour swap on", await op.call(t="op.fire", effect=SWAP) == "ok" and wait_for(lambda: len(picom()) == 1, 6))
         check("keyboard lag on", await op.call(t="op.fire", effect=LAG) == "ok")
@@ -82,15 +83,20 @@ async def run():
               f"acked after {time.monotonic() - t0:.1f} s")
         fired = time.monotonic()
         snap = await op.until(lambda s: entry(s, SWAP).get("paused") is True, 3)
-        check("  ... asked to stay on like any troll in a round", entry(snap, NUKE).get("remaining_ms", 0) > 300_000,
-              f"{entry(snap, NUKE).get('remaining_ms', 0) // 1000} s")
+        left = entry(snap, NUKE).get("remaining_ms", 0)
+        check("  ... asked for its own 55 s, not the round's 10 min", 45_000 <= left <= 55_000, f"{left // 1000} s")
         check("  ... the colour swap pauses (picom gone), still on in the room", snap is not None
               and wait_for(lambda: not picom(), 3), str(picom()))
 
         # Before the crash (input is blocked during it): F9 and a phone's Re-sync.
+        seen = max((f["n"] for f in (op.snap or {}).get("feed", [])), default=0)
+        said = lambda s: any(f["n"] > seen and "has the screen" in f["text"] for f in s["feed"])   # noqa: E731
         rfb.tap(XK_F9)
-        snap = await op.until(lambda s: challenge(s).get("state") == "running", 2.0)
-        check("mid-show: F9 starts no challenge", snap is None, str(challenge(snap)))
+        snap = await op.until(lambda s: challenge(s).get("state") == "running" or said(s), 3.0)
+        check("mid-show: F9 reaches the server and starts no challenge", snap is not None
+              and challenge(snap).get("state") != "running", str(challenge(snap)))
+        check("  ... the feed says why", snap is not None and said(snap),
+              str([f["text"] for f in (snap or {}).get("feed", [])][-3:]))
         code = await op.call(t="op.challenge")
         check("mid-show: nor does the operator's challenge button (busy)", code == "busy", code)
         await phone.until(lambda s: False, max(0.0, fired + 3.5 - time.monotonic()))    # past MIN_ON_S
@@ -107,7 +113,8 @@ async def run():
         gone = time.monotonic() - fired
         await reopen(phone, op)
         op, phone = await operator(), await Client("player").open()
-        check("after the joke, the rm -rf has left the room by itself", snap is not None and gone < 55, f"after {gone:.0f} s")
+        # Its time limit would end it at 55 s, so leaving well before that is the show ending itself.
+        check("after the joke, the rm -rf has left the room by itself", snap is not None and gone < 53, f"after {gone:.0f} s")
         snap = await op.until(lambda s: True, 1.0) or op.snap
         check("  ... the round is still on, with no troll left paused", snap["room"]["round"]["on"]
               and not any(a.get("paused") for a in snap["active"]), str(snap["active"]))
