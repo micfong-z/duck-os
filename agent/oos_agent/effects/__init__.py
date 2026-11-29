@@ -14,6 +14,7 @@ from .display import CursorLag, CursorMirror, ScreenFreeze, WindowDrift
 from .input import (BackspaceBetrayal, DrunkCursor, KeyLag, KeyShift, LayoutDrift, MouseLag,
                     MouseMirror, StaleClick)
 from .network import effects as network_effects
+from .shell import effects as shell_effects
 from .system import AppStutter
 from .terminal import FakeRm
 
@@ -26,6 +27,7 @@ def build(state: InputState, screen) -> list:
           DrunkCursor(state), LayoutDrift(state), BackspaceBetrayal(state)],     # input.py
         *[WindowDrift(screen), ScreenFreeze(), CursorLag(), CursorMirror()],      # display.py
         *[AppStutter()],                                                          # system.py
+        *shell_effects(),                                                         # shell.py (where bash sources the hook)
         *network_effects(),                                                       # network.py (root VMs only)
         *[FakeRm(state)],                                                              # terminal.py
         *[ColorSwap()],                                                           # color.py
