@@ -331,7 +331,8 @@ const SPECIES_OF = {
   "input.backspace_betrayal":"backspace_betrayal", "window.drift":"window_drift", "display.freeze":"freeze",
   "display.cursor_lag":"cursor_lag", "display.cursor_mirror":"cursor_mirror", "app.stutter":"stutter",
   "display.color_swap":"colour_swap", "time.clock_swarm":"clock_swarm", "audio.lag":"audio_lag", "audio.skip":"audio_skip", "network.reorder":"reorder",
-  "display.flip":"flip", "input.reverse_typing":"reverse_typing", "display.window_trail":"window_trail"
+  "display.flip":"flip", "input.reverse_typing":"reverse_typing", "display.window_trail":"window_trail",
+  "display.ducks":"duckling"
 };
 
 // One duck, as the inner SVG of a 120 x 120 box. o.mood "sleep" closes the eyes and drops the props.
