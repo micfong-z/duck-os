@@ -35,7 +35,7 @@ tools/mvp down      # stop it
 | Phone page | http://localhost:8080/ | The audience. They spend fake credits on trolls |
 | Operator panel | http://localhost:8080/operator | You. Log in with the token from `.mvp.env`, and never show it on the projector |
 
-To let real phones join, run `tools/mvp up --lan`. That puts your machine's network address in the QR code. The phones must be on the same network, and a phone hotspot works better than venue Wi-Fi.
+To let real phones join, run `tools/mvp up --lan`. That puts your machine's network address in the QR code. The phones must be on the same network, and a phone hotspot works better than venue Wi-Fi. If it picks the wrong address (a VPN can do that), give it the right one: `OOS_LAN_IP=192.168.1.20 tools/mvp up --lan`.
 
 ### Playing a round
 
@@ -56,7 +56,7 @@ Any one of these stops every troll at once:
 
 - **STOP ALL** in the operator panel, then **Resume** when ready.
 - **Both Shift keys + Esc** inside the desktop.
-- `tools/mvp panic` from a terminal.
+- `tools/mvp panic` from a terminal. It works whichever desktop holds the game, the VM included.
 
 Nothing runs forever: during a round, every troll has a 10 minute limit, and if the agent loses contact with the server for 10 s it switches everything off by itself. `tools/mvp logs` shows what happened.
 
@@ -75,7 +75,7 @@ The tests check what really reaches the desktop: which key arrived, and where th
 vm/up            # boot the Debian 13 guest
 vm/up --ssh      # open a shell in it (as ops, with sudo)
 vm/up --fresh    # throw it away and reinstall from the clean image
-vm/up --stop     # switch it off (Mac; on Linux, close the window)
+vm/up --stop     # switch it off
 vm/up --check    # Mac: check it end to end (after vm/agent)
 ```
 
@@ -88,9 +88,11 @@ vm/up --check    # Mac: check it end to end (after vm/agent)
 
 On Linux, the first run downloads Debian 13 (about 400 MB), then the guest installs its desktop. That takes about 10 minutes, and the window shows a text console and an `oos login:` prompt meanwhile. Don't log in: leave the window open, and the guest reboots by itself into the XFCE desktop as the volunteer (`demo`, password `demo`). Later starts take seconds.
 
+The guest reads `vm/user-data` only on that first boot. If the file has changed since, `vm/up` prints a warning on every start. Run `vm/up --fresh` to rebuild the guest from the current file, which takes about 10 minutes, then run `vm/agent` again.
+
 If QEMU isn't installed on the host, `vm/up` runs it inside Docker, so no `sudo` is needed. To install it on the host instead, run `sudo apt install qemu-system-x86 qemu-utils xorriso`.
 
-Close the window to switch the VM off. Downloaded images and the VM's disk live in `vm/images/`, which git ignores.
+While the pointer is over the window, the window takes the whole keyboard, so the volunteer's Alt+Tab, Super and Alt+F4 go to the VM and not to your laptop. The window's close button does nothing. To switch the VM off, run `vm/up --stop` or choose Machine > Quit in the window's menu (Ctrl+Alt+Q). Downloaded images and the VM's disk live in `vm/images/`, which git ignores.
 
 To play the game on the VM instead of the Docker desktop:
 
@@ -103,6 +105,8 @@ vm/agent stop    # give the game back to the Docker desktop
 ```
 
 The server takes one desktop at a time, so `vm/agent` stops the Docker desktop while the VM plays. Whichever desktop holds the game is the one the trolls land on. These commands work the same with either way of running the VM.
+
+`vm/agent` records in `.mvp.env` that the VM has the game. While it does, `tools/mvp up` starts only the game server and keeps the Docker desktop off, and `tools/mvp urls` says which desktop holds the game. `vm/agent stop` works even when the VM has crashed. If it couldn't reach the VM, it warns you to run it again once the VM is back.
 
 In the VM the agent grabs the real keyboard and mouse at the kernel level and passes everything through the trolls. The panic keys (both Shift keys + Esc) work there too, and if the agent ever stops, the keyboard and mouse go straight back to normal.
 
