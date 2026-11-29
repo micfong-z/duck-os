@@ -222,10 +222,14 @@ class PanelClock:
         return ok
 
     def _drop_note(self) -> None:
+        """Never raises: a note we cannot delete (another user's, in sticky /var/tmp) must not make
+        start() or stop() fail. It only means hide() leaves the panel alone while it is there."""
         try:
             os.unlink(self.note)
         except FileNotFoundError:
             pass
+        except OSError as exc:
+            log.warning("panel clock: cannot remove %s: %s", self.note, exc)
 
     def restore(self) -> bool:
         """Undo hide(). Safe to call twice. If xfconf fails, the note stays for recover()."""

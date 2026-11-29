@@ -264,6 +264,21 @@ def panel_checks():
     clocks.PanelClock(fake, note).recover()
     check("empty note, xfconf back: the blank is cleared", fake.props == BASE and not os.path.exists(note))
 
+    # A note the agent cannot delete (here a directory; on a desktop, another user's file in sticky
+    # /var/tmp) must not make recover(), and with it start(), raise: the panel is just left alone.
+    stuck = os.path.join(tmp, "stuck-note")
+    os.mkdir(stuck)
+    fake = FakeXfconf(blanked, stuck)
+    try:
+        clocks.PanelClock(fake, stuck).recover()
+        raised = None
+    except Exception as exc:                        # noqa: BLE001
+        raised = exc
+    check("a note that cannot be removed: recover does not raise", raised is None, repr(raised))
+    check("a note that cannot be removed: start leaves the panel alone",
+          not clocks.PanelClock(fake, stuck).hide("demo"))
+    os.rmdir(stuck)
+
     # No clock in the panel, or xfconf unreachable at start: nothing is written, nothing changes.
     fake = FakeXfconf({"/plugins/plugin-1": "applicationsmenu"}, note)
     check("no clock plugin: nothing to blank, no note", not clocks.PanelClock(fake, note).hide("demo")
