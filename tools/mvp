@@ -136,6 +136,15 @@ case "${1:-help}" in
     else
       failed="$failed dead-man-arm"
     fi
+    # tools/demo reset runs here on the host, between the test's two halves in the container.
+    echo "=== demo reset: wreck the game and the desktop, tools/demo reset, check both are back"
+    if dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e_reset.py --mess; then
+      tools/demo reset --target browser || failed="$failed demo-reset"
+      dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e_reset.py --verify ||
+        failed="$failed demo-reset-verify"
+    else
+      failed="$failed demo-reset-mess"
+    fi
     echo
     if [ -n "$failed" ]; then echo "FAILED:$failed"; exit 1; fi
     echo "all test files passed"

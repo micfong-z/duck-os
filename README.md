@@ -50,6 +50,23 @@ To let real phones join, run `tools/mvp up --lan`. That puts your machine's netw
 
 For rehearsing, **Test mode** in the operator panel makes everything free and keeps effects on. Switch it off before a real audience.
 
+### Between demos
+
+```sh
+tools/demo reset                 # a fresh game and desktop for the next judge, in a few seconds
+tools/demo reset --video URL     # the same, plus Firefox on that page beside the notes
+tools/demo check                 # preflight: server, agent, test mode, hold, round, the phones' address
+```
+
+`tools/demo reset` works on whichever desktop holds the game: the browser desktop, the Docker VM or the QEMU VM. It does the following, then prints **READY**:
+
+- It presses STOP ALL, ends the round and switches test mode off (`--test-mode` keeps it on).
+- It reopens the audience and resets wallets, cooldowns and unlocks.
+- It closes every app window and puts `~/notes.txt` back to its starting text.
+- It reopens the notes and one terminal where the desktop starts them, and focuses the notes.
+
+If any step fails, it prints **NOT READY** and says what failed. If the desktop part failed, the game stays held.
+
 ### If anything goes wrong
 
 Any one of these stops every troll at once:
