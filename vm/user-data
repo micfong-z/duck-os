@@ -78,6 +78,48 @@ write_files:
       Name=Out of Sync apps
       Exec=/usr/local/bin/oos-apps
       OnlyShowIn=XFCE;
+  # Firefox without first-run pages, prompts or telemetry (issue #30). The Docker demo carries the
+  # same policy in docker/firefox-policies.json: change both together. Firefox reads
+  # /etc/firefox/policies, not /etc/firefox-esr/policies.
+  - path: /etc/firefox/policies/policies.json
+    content: |
+      {
+        "policies": {
+          "DisableTelemetry": true,
+          "DisableFirefoxStudies": true,
+          "DisableAppUpdate": true,
+          "DontCheckDefaultBrowser": true,
+          "OverrideFirstRunPage": "",
+          "OverridePostUpdatePage": "",
+          "CaptivePortal": false,
+          "PasswordManagerEnabled": false,
+          "DisableProfileImport": true,
+          "DisplayBookmarksToolbar": "never",
+          "UserMessaging": {
+            "SkipOnboarding": true,
+            "ExtensionRecommendations": false,
+            "FeatureRecommendations": false,
+            "MoreFromMozilla": false
+          },
+          "Homepage": { "URL": "about:home", "StartPage": "homepage" },
+          "FirefoxHome": {
+            "Search": true,
+            "TopSites": false,
+            "SponsoredTopSites": false,
+            "Highlights": false,
+            "Pocket": false,
+            "SponsoredPocket": false,
+            "Snippets": false
+          },
+          "Preferences": {
+            "browser.aboutwelcome.enabled": { "Value": false, "Status": "default" },
+            "browser.sessionstore.resume_from_crash": { "Value": false, "Status": "default" },
+            "browser.translations.automaticallyPopup": { "Value": false, "Status": "default" },
+            "datareporting.policy.dataSubmissionPolicyBypassNotification": { "Value": true, "Status": "default" },
+            "gfx.webrender.software": { "Value": true, "Status": "default" }
+          }
+        }
+      }
   # The kernel input path: the agent creates its devices through /dev/uinput.
   - path: /etc/modules-load.d/oos.conf
     content: |
@@ -92,6 +134,10 @@ packages:
   - lightdm
   - dbus-x11
   - mousepad
+  # the web browser: Firefox ESR only, no Chromium. sensible-utils is the link from XFCE's Web
+  # Browser launcher to it (exo-open -> sensible-browser -> x-www-browser)
+  - firefox-esr
+  - sensible-utils
   # the agent and what the effects drive
   - python3-aiohttp
   - python3-evdev

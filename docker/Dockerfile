@@ -15,6 +15,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       iproute2 iputils-ping procps psmisc faketime ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
+# The volunteer's web browser: Firefox ESR only, no Chromium (issue #30). Its own layer, above the
+# effects block, so adding an effects package never downloads Firefox again. sensible-utils is the
+# link from XFCE's Web Browser launcher to it (exo-open -> sensible-browser -> x-www-browser);
+# without it the launcher asks the volunteer to choose a browser.
+RUN apt-get update && apt-get install -y --no-install-recommends firefox-esr sensible-utils \
+    && rm -rf /var/lib/apt/lists/*
+
 # Packages that effects need. Effects owners: add yours here, one per line, in alphabetical
 # order. It is a separate layer so the big base layer above stays cached and nobody edits it.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -32,6 +39,9 @@ RUN useradd -m -s /bin/bash demo \
     && chown -R demo:demo /home/demo
 
 COPY docker/oos-desktop docker/oos-reset /usr/local/bin/
+# Firefox without first-run pages, prompts or telemetry. vm/user-data carries the same policy
+# for the VM: change both together. Firefox reads /etc/firefox/policies, not /etc/firefox-esr.
+COPY docker/firefox-policies.json /etc/firefox/policies/policies.json
 COPY agent /opt/oos/agent
 COPY server /opt/oos/server
 COPY web /opt/oos/web
