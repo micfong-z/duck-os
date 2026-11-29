@@ -25,16 +25,39 @@ from ..session import desktop_user, kill_group, run_as, spawn
 log = logging.getLogger("oos.color")
 
 # picom (v10+) calls window_shader() for every window it draws; default_post_processing applies
-# its own opacity and dimming. Only the colour channels are reordered.
+# its own opacity and dimming. The colour channels are reordered (SWIZZLE); then, by strength, the
+# colours are pushed far past natural saturation and a vivid rainbow is washed over everything,
+# greys included, so white pages and black text lose their contrast. It depends only on the pixel
+# and its place in the window, never on time, so picom redraws only what changes (no animation:
+# the VMs render in software).
 SHADER = """#version 330
 in vec2 texcoord;
 uniform sampler2D tex;
 vec4 default_post_processing(vec4 c);
 vec4 window_shader() {
     vec4 c = default_post_processing(texelFetch(tex, ivec2(texcoord), 0));
-    return vec4(c.%s, c.a);
+    vec3 rgb = c.%s;
+    float sat = %s, wash = %s, contrast = %s;
+    vec3 w = vec3(0.299, 0.587, 0.114);
+    float l = dot(rgb, w);
+    rgb = clamp(mix(vec3(l), rgb, sat), 0.0, 1.0);
+    vec3 band = 0.5 + 0.5 * cos(6.28318 * ((0.8 * texcoord.x + texcoord.y) / 240.0 + vec3(0.0, 0.33, 0.67)));
+    rgb = mix(rgb, band, wash);
+    rgb = clamp(rgb + (0.5 + (l - 0.5) * contrast) - dot(rgb, w), 0.0, 1.0);
+    return vec4(rgb, c.a);
 }
 """
+
+# strength: (saturation, rainbow wash, contrast left). 0 is the plain channel swap. Lightness keeps
+# its order (text stays darker than its page) but is squeezed towards the middle, so the rainbow
+# and the text fight for every pixel.
+STRENGTH = {0: ("1.0", "0.0", "1.0"), 1: ("2.5", "0.3", "0.75"), 2: ("4.0", "0.5", "0.45"),
+            3: ("6.0", "0.62", "0.3")}
+
+
+def make_shader(swizzle: str, strength: int = 0) -> str:
+    return SHADER % (swizzle, *STRENGTH[strength])
+
 
 XFWM_COMPOSITING = ["xfconf-query", "-c", "xfwm4", "-p", "/general/use_compositing"]
 RESTORE_NOTE = "/tmp/oos-compositor-restore"    # xfwm4's setting to put back, while we hold it
@@ -167,7 +190,7 @@ class Compositor:
             os.chmod(logpath, 0o666)
             fd, plain = tempfile.mkstemp(prefix="oos-shader-plain-", suffix=".glsl")
             with os.fdopen(fd, "w") as fh:
-                fh.write(SHADER % "rgb")            # every channel where it was (picom 12.5's "default"
+                fh.write(make_shader("rgb"))        # every channel where it was (picom 12.5's "default"
                                                     # keyword falls back to the swap shader instead)
             os.chmod(plain, 0o644)
             self.files = [path, logpath, plain]
@@ -229,12 +252,14 @@ COMPOSITOR = Compositor()
 class ColorSwap(Effect):
     """Every colour on screen has its red, green and blue channels rotated, live. turns=1 shows
     the screen as GBR (red shows as blue, green as red, blue as green); turns=2 rotates one step
-    further, BRG (red shows as green, green as blue, blue as red)."""
+    further, BRG (red shows as green, green as blue, blue as red). strength 1-3 then pushes the
+    colours far past natural saturation and washes a rainbow over everything, greys included, so
+    text gets hard to read; strength 0 is the plain swap."""
     id, name = "display.color_swap", "Colour swap"
-    description = ("Every colour on screen swaps around: reds turn blue, greens turn red, blues turn "
-                   "green. Two turns: reds turn green instead.")
+    description = ("Every colour on screen swaps around and turns up to eleven: neon, rainbow-washed, "
+                   "and hard to read.")
     category, group, tier = "display", "compositor", 2
-    params = {"turns": Param(1, 2, 1, "")}
+    params = {"turns": Param(1, 2, 1, ""), "strength": Param(0, 3, 2, "")}
     default_duration_ms = 20_000
     max_duration_ms = 45_000
     cooldown_ms = 30_000
@@ -250,7 +275,8 @@ class ColorSwap(Effect):
 
     async def start(self, params: Dict[str, int]):
         turns = self.params["turns"].clamp(params.get("turns", 1))
-        await self.compositor.start(SHADER % self.SWIZZLE[turns])
+        strength = self.params["strength"].clamp(params.get("strength", self.params["strength"].default))
+        await self.compositor.start(make_shader(self.SWIZZLE[turns], strength))
 
     async def stop(self):
         await self.compositor.stop()

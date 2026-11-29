@@ -46,7 +46,7 @@ async def run():
 
         # Swap first, then freeze.
         await op.call(t="op.reset_round")
-        check("fire the colour swap", await op.call(t="op.fire", effect="display.color_swap", ttl_ms=20000) == "ok")
+        check("fire the colour swap", await op.call(t="op.fire", effect="display.color_swap", params={"strength": 0}, ttl_ms=20000) == "ok")
         share = settles(before, "gbr")
         check("swap: the bars show as GBR", share >= 0.97, f"{share:.1%}")
         check("then fire the frozen screen", await op.call(t="op.fire", effect="display.freeze", ttl_ms=8000) == "ok")
@@ -63,7 +63,7 @@ async def run():
         await op.call(t="op.reset_round")
         check("fire the frozen screen", await op.call(t="op.fire", effect="display.freeze", ttl_ms=15000) == "ok")
         check("a freeze layer is up", wait_for(lambda: find_window("oos-freeze") != "", 3))
-        check("then fire the colour swap", await op.call(t="op.fire", effect="display.color_swap", ttl_ms=15000) == "ok")
+        check("then fire the colour swap", await op.call(t="op.fire", effect="display.color_swap", params={"strength": 0}, ttl_ms=15000) == "ok")
         share = settles(before, "gbr")
         check("swap over the frozen picture: it shows as GBR too", share >= 0.97, f"{share:.1%}")
         await op.clear()
@@ -75,7 +75,7 @@ async def run():
         subprocess.run(["sh", "-c", "rm -rf /home/demo/.cache/mesa_shader_cache*"])
         await op.call(t="op.reset_round")
         check("cold shader cache: fire the colour swap",
-              await op.call(t="op.fire", effect="display.color_swap", ttl_ms=20000) == "ok")
+              await op.call(t="op.fire", effect="display.color_swap", params={"strength": 0}, ttl_ms=20000) == "ok")
         check("... and at once the frozen screen",
               await op.call(t="op.fire", effect="display.freeze", ttl_ms=8000) == "ok")
         check("a freeze layer is up", wait_for(lambda: find_window("oos-freeze") != "", 3))
