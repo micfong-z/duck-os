@@ -118,10 +118,57 @@ class PanelClock:
         return out
 
     def _write_note(self, saved: Dict[str, list]) -> None:
+        """On disk for real before anything changes: a hard power-off right after must not leave an
+        empty note behind while xfconf has already saved the blank."""
         tmp = self.note + ".tmp"
         with open(tmp, "w") as fh:
             json.dump({"channel": CHANNEL, "props": saved}, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, self.note)
+        try:
+            fd = os.open(os.path.dirname(self.note) or ".", os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+
+    def _originals(self, user) -> Tuple[Optional[Dict[str, list]], List[str]]:
+        """What hide() would save: {property: [existed, type, value]} for every clock plugin, with
+        values read exactly ({} if the panel has no clock; None if xfconf cannot be read), and the
+        properties of any plugin that is already showing exactly our blank. That can only be left
+        over from a run whose restore note was lost: those count as never set, so putting them back
+        brings the default clock, not the blank. Only the whole blank counts (digital mode and both
+        formats a single space), never a lone mode=2 that someone chose."""
+        listing = self._listing(user)
+        if listing is None:
+            log.warning("panel clock: xfconf is not reachable")
+            return None, []
+        plugins = sorted(p for p, v in listing.items()
+                         if re.fullmatch(r"/plugins/plugin-\d+", p) and v == "clock")
+        saved: Dict[str, list] = {}
+        stale: List[str] = []
+        for plugin in plugins:
+            mine: Dict[str, list] = {}
+            for name, (_blank, kind) in BLANK.items():
+                prop = f"{plugin}/{name}"
+                if prop not in listing:
+                    mine[prop] = [False, kind, None]
+                    continue
+                r = self._q(user, "-p", prop)
+                if r.returncode != 0 or r.stdout.startswith("Value is an array"):
+                    log.warning("panel clock: cannot read %s", prop)
+                    return None, []
+                value = r.stdout[:-1] if r.stdout.endswith("\n") else r.stdout
+                mine[prop] = [True, kind, value]
+            if all(v[0] and v[2] == BLANK[p.rsplit("/", 1)[1]][0] for p, v in mine.items()):
+                log.warning("panel clock: %s is still blank from an earlier run; its default comes back", plugin)
+                mine = {p: [False, v[1], None] for p, v in mine.items()}
+                stale += list(mine)
+            saved.update(mine)
+        return saved, stale
 
     def hide(self, user) -> bool:
         """Blank every clock plugin. True if the panel clock is now blank. The previous values are
@@ -131,28 +178,13 @@ class PanelClock:
             # the note holds the real originals, so leave the panel alone rather than read the blank.
             log.warning("panel clock: an old restore note is still waiting; not touching the panel")
             return False
-        listing = self._listing(user)
-        if listing is None:
-            log.warning("panel clock: xfconf is not reachable; the panel clock stays")
+        saved, _stale = self._originals(user)
+        if saved is None:
+            log.warning("panel clock: cannot read its settings; the panel clock stays")
             return False
-        plugins = sorted(p for p, v in listing.items()
-                         if re.fullmatch(r"/plugins/plugin-\d+", p) and v == "clock")
-        if not plugins:
+        if not saved:
             log.info("panel clock: the panel has no clock to blank")
             return False
-        saved: Dict[str, list] = {}
-        for plugin in plugins:
-            for name, (_blank, kind) in BLANK.items():
-                prop = f"{plugin}/{name}"
-                if prop not in listing:
-                    saved[prop] = [False, kind, None]
-                    continue
-                r = self._q(user, "-p", prop)
-                if r.returncode != 0 or r.stdout.startswith("Value is an array"):
-                    log.warning("panel clock: cannot read %s; the panel clock stays", prop)
-                    return False
-                value = r.stdout[:-1] if r.stdout.endswith("\n") else r.stdout
-                saved[prop] = [True, kind, value]
         try:
             self._write_note(saved)
         except OSError:
@@ -212,11 +244,22 @@ class PanelClock:
         try:
             with open(self.note) as fh:
                 saved = json.load(fh)["props"]
+            if not isinstance(saved, dict):
+                raise TypeError("props is not a mapping")
         except FileNotFoundError:
             return
         except (OSError, ValueError, KeyError, TypeError):
-            log.warning("panel clock: unreadable restore note %s; removing it", self.note)
-            self._drop_note()
+            # The originals are lost, but our blank is unmistakable: take it off, which brings the
+            # default clock back. Anything that is not exactly our blank is left alone.
+            log.warning("panel clock: unreadable restore note %s; clearing any blank clock instead", self.note)
+            user = desktop_user()
+            if user is None:
+                return
+            current, stale = self._originals(user)
+            if current is None:
+                return                          # xfconf not reachable: keep the note, try again later
+            if self._put_back(user, {p: current[p] for p in stale}):
+                self._drop_note()
             return
         user = desktop_user()
         if user is None:
@@ -453,7 +496,12 @@ class Clock:
         mask.fill_rectangle(m, px + ph // 2, py, pw - ph, ph)
         m.free()
         # The same two steps overlay.sprite() takes: a click-through window, shaped, then shown.
-        layer = overlay._window(self.x, self.y, self.w, self.h, "clock", Z, background_pixmap=self.face)
+        # Its background is the back buffer, not the bare face: when something that covered the
+        # clock goes away (a frozen screen ending, a menu it is raised above) and no compositor
+        # keeps the window's pixels, the X server repaints from the background, which then still
+        # has the hands and the lit digits of the last frame. (The server keeps a reference to the
+        # pixmap; draw() copies to the window as well, so nothing relies on that for normal frames.)
+        layer = overlay._window(self.x, self.y, self.w, self.h, "clock", Z, background_pixmap=self.back)
         layer.win.shape_mask(shape.SO.Set, shape.SK.Bounding, 0, 0, mask)
         mask.free()
         self.layer = overlay._show(layer)
@@ -502,6 +550,12 @@ class Clock:
             except Exception:
                 pass
         self.lit = self.back = self.face = None
+
+
+    def repaint(self) -> None:
+        """Draw the next frame even if nothing moved (a fallback, in case exposed pixels came back
+        without the hands)."""
+        self.last = None
 
 
 def _upload(root, image):
@@ -565,6 +619,7 @@ class ClockSwarm(Effect):
         self.overlay, self.panel = overlay, panel
         self.task: Optional[asyncio.Task] = None
         self.faces_task: Optional[asyncio.Task] = None
+        self.giveback: Optional[asyncio.Task] = None      # the panel clock going back after the drawing died
         self.clocks: List[Clock] = []
         self.pens: Optional[Pens] = None
         self.swarm: Optional[Swarm] = None
@@ -573,8 +628,9 @@ class ClockSwarm(Effect):
         self.spots: List[Tuple[int, int]] = []
         self.accents: list = []
         self.d = D_MAX
-        self.interval = 10
+        self.interval = self.params["interval_s"].default
         self.next_birth = 0.0
+        self.frames = 0
         try:
             panel.recover()                     # a previous agent may have died with the clock blank
         except Exception:
@@ -621,12 +677,16 @@ class ClockSwarm(Effect):
     async def start(self, params: Dict[str, int]) -> None:
         await self.stop()
         await asyncio.to_thread(self.panel.recover)
-        interval = self.params["interval_s"].clamp(params.get("interval_s", 10))
-        count = self.params["max_clocks"].clamp(params.get("max_clocks", 10))
+        interval = self.params["interval_s"].clamp(params.get("interval_s", self.params["interval_s"].default))
+        count = self.params["max_clocks"].clamp(params.get("max_clocks", self.params["max_clocks"].default))
         user = desktop_user()
         if user is None:
             raise RuntimeError("cannot tell who the desktop user is")
         sw, sh = self.overlay.size()
+        if self.overlay.screen.root_depth != 24:
+            # The faces are 24-bit pixmaps (as overlay.picture() needs too). Fail before the panel
+            # clock is touched, rather than blank it and then show nothing.
+            raise RuntimeError(f"the clock swarm needs a 24-bit screen, not {self.overlay.screen.root_depth}")
         rng = random.Random()
         d, spots = await asyncio.to_thread(plan, rng, self._free_area(sw, sh), count)
         accents = rng.sample(ACCENTS, count)
@@ -656,16 +716,26 @@ class ClockSwarm(Effect):
 
     async def _draw_faces(self, d: int, accents) -> None:
         for i in range(2, len(accents)):
-            self.faces[i] = await asyncio.to_thread(face_image, d, accents[i])
+            try:
+                self.faces[i] = await asyncio.to_thread(face_image, d, accents[i])
+            except Exception:                   # births must not stop: borrow one of the pair's faces
+                log.exception("could not draw clock %d's face; it borrows another", i)
+                self.faces[i] = self.faces[i % 2]
 
     def _add_clock(self, i: int) -> None:
         x, y = self.spots[i]
         self.clocks.append(Clock(self.overlay, x, y, self.d, self.faces[i], self.accents[i], self.pens))
 
     def _frame(self, now: float, now_m: float) -> None:
+        self.frames += 1
+        if self.frames % FPS == 0:              # about once a second, every clock is drawn afresh
+            for clock in self.clocks:
+                clock.repaint()
         for i, clock in enumerate(self.clocks):
             clock.draw(now + self.swarm.error(i, now_m))
         self.overlay.flush()
+        if self.overlay.d is None:              # flush() found the X connection gone, layers and all
+            raise RuntimeError("the overlay's X connection is gone")
 
     async def _run(self) -> None:
         next_debug = time.monotonic() + 1.0
@@ -686,7 +756,21 @@ class ClockSwarm(Effect):
         except asyncio.CancelledError:
             raise
         except Exception:
-            log.exception("the clock swarm stopped drawing")
+            log.exception("the clock swarm stopped drawing; giving the panel clock back")
+            self._give_up()
+
+    def _give_up(self) -> None:
+        """The drawing died (the X connection dropped, or a bug): never leave the desktop with the
+        true time hidden and nothing in its place. The clocks go, and the panel clock comes back now,
+        off the event loop; stop() later waits for that rather than cutting it short."""
+        clocks, self.clocks = self.clocks, []
+        for clock in clocks:
+            clock.destroy()
+        self.overlay.flush()
+        _drop_debug()
+        self.panel_hidden = False
+        if self.panel.saved is not None and self.giveback is None:
+            self.giveback = asyncio.create_task(asyncio.to_thread(self.panel.restore))
 
     def _write_debug(self, now: float, now_m: float) -> None:
         """What every clock shows at one instant (one `now` for all of them), as exact floats."""
@@ -716,6 +800,12 @@ class ClockSwarm(Effect):
                     await task
                 except (asyncio.CancelledError, Exception):
                     pass
+        giveback, self.giveback = self.giveback, None
+        if giveback is not None:                # let it finish: cutting it short would leave the note
+            try:
+                await asyncio.shield(giveback)
+            except Exception:
+                log.exception("putting the panel clock back failed")
         clocks, self.clocks = self.clocks, []
         for clock in clocks:
             clock.destroy()

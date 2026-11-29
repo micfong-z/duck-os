@@ -10,7 +10,8 @@
     1280x720 screen never overlap each other, a panel or the screen edge;
   * the panel clock, against a stand-in for xfconf-query: the old values are on disk before the
     first change, stop puts every value back and deletes what was not there, and a later agent
-    repairs from the note when this one died.
+    repairs from the note when this one died. If the note was lost or emptied, our blank (and only
+    our blank) is taken off, so the default clock comes back instead of a permanent blank.
 """
 import json
 import os
@@ -218,6 +219,50 @@ def panel_checks():
     check("note still waiting: a new start does not touch the panel", not again and len(fake.calls) == calls)
     panel.recover()
     check("later recovery restores the real originals", fake.props == custom and not os.path.exists(note))
+
+    # The restore note was lost (a hard power-off, /var/tmp cleared) while xfconf kept the blank. A
+    # new start must not save the blank as the "original": stop then brings the default clock back.
+    blanked = dict(BASE, **{"/plugins/plugin-8/mode": "2", "/plugins/plugin-8/digital-time-format": " ",
+                            "/plugins/plugin-8/digital-date-format": " "})
+    fake = FakeXfconf(blanked, note)
+    panel = clocks.PanelClock(fake, note)
+    hidden = panel.hide("demo")
+    with open(note) as fh:
+        saved = json.load(fh)["props"]
+    check("note lost, clock still blank: start saves it as never set",
+          hidden and all(v[0] is False for v in saved.values()), str(saved))
+    check("note lost, clock still blank: stop brings the default clock back",
+          panel.restore() and fake.props == BASE and not os.path.exists(note), str(sorted(set(fake.props) ^ set(BASE))))
+
+    # Only the whole blank counts: digital mode with a real format is somebody's choice, kept as it is.
+    digital = dict(BASE, **{"/plugins/plugin-8/mode": "2", "/plugins/plugin-8/digital-time-format": " ",
+                            "/plugins/plugin-8/digital-date-format": "%d %b"})
+    fake = FakeXfconf(digital, note)
+    panel = clocks.PanelClock(fake, note)
+    panel.hide("demo")
+    panel.restore()
+    check("digital mode with a real date format: back byte for byte, mode kept", fake.props == digital,
+          str({k: v for k, v in fake.props.items() if k.startswith("/plugins/plugin-8/")}))
+
+    # The note is there but unreadable (empty after a crash): the next agent takes our blank off,
+    # and leaves every other clock alone.
+    two_blank = dict(blanked, **{"/plugins/plugin-20": "clock", "/plugins/plugin-20/mode": "2",
+                                 "/plugins/plugin-20/digital-time-format": "%H:%M"})
+    fake = FakeXfconf(two_blank, note)
+    open(note, "w").close()
+    clocks.PanelClock(fake, note).recover()
+    want = dict(BASE, **{"/plugins/plugin-20": "clock", "/plugins/plugin-20/mode": "2",
+                         "/plugins/plugin-20/digital-time-format": "%H:%M"})
+    check("empty note: the next agent clears our blank, nothing else", fake.props == want and not os.path.exists(note),
+          str(sorted(set(fake.props) ^ set(want))))
+    fake = FakeXfconf(blanked, note)
+    fake.down = True
+    open(note, "w").close()
+    clocks.PanelClock(fake, note).recover()
+    check("empty note, xfconf down: the note stays for the next try", os.path.exists(note))
+    fake.down = False
+    clocks.PanelClock(fake, note).recover()
+    check("empty note, xfconf back: the blank is cleared", fake.props == BASE and not os.path.exists(note))
 
     # No clock in the panel, or xfconf unreachable at start: nothing is written, nothing changes.
     fake = FakeXfconf({"/plugins/plugin-1": "applicationsmenu"}, note)

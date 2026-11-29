@@ -13,12 +13,15 @@ Every check observes the desktop:
     xfconf properties exactly as before after stop, after STOP ALL (with a customised clock),
     after the panic chord, when the time limit runs out, and after the agent is killed
     mid-effect (the restarted agent repairs it from its note);
+  * if the overlay's X connection is cut mid-effect, the clocks go and the panel clock comes back
+    at once, though the effect is still on; the next fire works;
   * the focused window never changes, typing still reaches it, and the window under a clock is
     whatever is beneath it (clicks go through).
 
 The panel pixel checks assume the default 1280x720 layout with the clock at the right end of the
-top panel, like the other suites. A desktop whose panel has no clock skips the panel checks. An
-agent that does not offer the effect skips the whole file.
+top panel, like the other suites. A desktop whose panel has no clock skips the panel checks (an
+xfconf-query that fails is a failure, not a skip). An agent that does not offer the effect skips
+the whole file.
 """
 import asyncio
 import json
@@ -104,6 +107,17 @@ def clock_windows():
     return set(out.split()) if out else set()
 
 
+def kill_x_client(wid):
+    """Cut the X connection that owns this window (XKillClient): the agent's overlay connection."""
+    from Xlib import display as xdisplay
+    d = xdisplay.Display(ENV["DISPLAY"])
+    try:
+        d.create_resource_object("window", int(wid)).kill_client()
+        d.sync()
+    finally:
+        d.close()
+
+
 def decode(img, c):
     """The clock's HH:MM:SS as seconds of the day, read from the screen; None if unreadable."""
     lay = layout(c["d"])
@@ -164,6 +178,7 @@ class Seen:
         self.not_wrong = []
         self.shrank = []
         self.last_err = {}
+        self.panel_not_hidden = []   # samples where the effect says it did not blank the panel clock
 
 
 async def run_and_watch(op, rfb, keylog, has_panel):
@@ -181,6 +196,8 @@ async def run_and_watch(op, rfb, keylog, has_panel):
         rel = time.monotonic() - t0
         wins, j, now = clock_windows(), read_json(), time.time()
         seen.samples.append((rel, wins, j))
+        if j and not j.get("panel_hidden"):
+            seen.panel_not_hidden.append(round(rel, 1))
         if j and j["clocks"]:
             avg = sum(c["shown"] for c in j["clocks"]) / len(j["clocks"])
             seen.worst_avg = max(seen.worst_avg, abs(avg - j["t"]))
@@ -207,6 +224,9 @@ async def run_and_watch(op, rfb, keylog, has_panel):
         if has_panel:
             check(f"{at:g} s in: the panel clock is blank on screen", panel_clock_ink(img) == 0,
                   f"{panel_clock_ink(img)} dark pixels where it was")
+    if has_panel:
+        check("the effect reports the panel clock blanked, every sample", not seen.panel_not_hidden,
+              f"not blanked at {seen.panel_not_hidden[:4]} s")
     dt, sym = tapped or (None, None)
     check("typing still reaches the focused window", sym == "k" and dt is not None and dt < 0.25,
           f"{sym!r} after {dt and dt * 1000:.0f} ms")
@@ -287,7 +307,12 @@ async def run():
     keylog = keylog_window()
     leftovers = []                       # panel settings this test made, to remove whatever happens
     try:
-        has_panel = bool(clock_plugins())
+        # This desktop always has a panel clock: if xfconf cannot be read, that is a regression to
+        # report, not a reason to skip every panel check.
+        listing = xfq("-l", "-v")
+        check("xfconf-query reads the panel's settings", listing.returncode == 0,
+              (listing.stderr or "").strip()[:120])
+        has_panel = listing.returncode == 0 and bool(clock_plugins())
         props0 = panel_props()
         img0 = screen()
         ink0 = panel_clock_ink(img0) if has_panel else 0
@@ -379,6 +404,35 @@ async def run():
         check("time limit: every clock gone when it runs out", wait_for(lambda: not clock_windows(), 6))
         if has_panel:
             check("time limit: the panel clock exactly as before", wait_for(lambda: panel_props() == props0, 5))
+
+        # --- the drawing dies mid-effect: the overlay's X connection is cut -----------------------
+        # The effect stays active (only its time limit, STOP ALL or a resync ends it), so it must not
+        # leave the screen with the panel clock blank and no clocks: the panel clock comes back now.
+        await op.call(t="op.reset_round")
+        check("fire, then cut the overlay's X connection",
+              await op.call(t="op.fire", effect=EFFECT, ttl_ms=30000) == "ok")
+        up = wait_for(lambda: len(clock_windows()) == 2 and (not has_panel or blank(panel_props())), 3)
+        wins = clock_windows()
+        if up and wins:
+            kill_x_client(next(iter(wins)))
+        check("X cut: every clock is gone", up and wait_for(lambda: not clock_windows(), 3), str(clock_windows()))
+        if has_panel:
+            check("X cut: the panel clock comes straight back", up and wait_for(lambda: panel_props() == props0, 5),
+                  str(panel_props()))
+            check("X cut: the clock is back on screen", wait_for(lambda: panel_clock_ink(screen()) > 30, 5))
+        check("X cut: no restore note or debug file left",
+              wait_for(lambda: not os.path.exists(RESTORE_NOTE) and not os.path.exists(DEBUG_JSON), 3))
+        snap = await op.until(lambda s: True, 2) or op.snap
+        check("X cut: the effect itself is still on (its time limit ends it)",
+              bool(snap) and any(a["effect"] == EFFECT for a in snap["active"]))
+        await op.clear()
+        await op.call(t="op.reset_round")
+        check("X cut: the next fire works on a new connection",
+              await op.call(t="op.fire", effect=EFFECT, ttl_ms=20000) == "ok"
+              and wait_for(lambda: len(clock_windows()) == 2 and (not has_panel or blank(panel_props())), 3))
+        await op.clear()
+        check("X cut: and stops cleanly", wait_for(lambda: not clock_windows(), 3)
+              and (not has_panel or wait_for(lambda: panel_props() == props0, 5)))
 
         # --- the agent dies mid-effect --------------------------------------------------------
         await op.call(t="op.reset_round")
