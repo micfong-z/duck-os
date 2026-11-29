@@ -12,6 +12,7 @@ from .audio import effects as audio_effects
 from .clocks import ClockSwarm
 from .color import ColorSwap
 from .display import CursorLag, CursorMirror, ScreenFreeze, WindowDrift
+from .ducks import DuckInvasion
 from .input import (BackspaceBetrayal, DrunkCursor, KeyLag, KeyShift, LayoutDrift, MouseLag,
                     MouseMirror, StaleClick)
 from .network import effects as network_effects
@@ -35,4 +36,5 @@ def build(state: InputState, screen) -> list:
         *[ClockSwarm()],                                                          # clocks.py
         *audio_effects(),                                                         # audio.py (only where PipeWire is installed)
         *audience_effects(state),                                                 # audience.py (flip: only where X can rotate)
+        *[DuckInvasion()],                                                        # ducks.py
     ]
