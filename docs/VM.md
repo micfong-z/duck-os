@@ -65,10 +65,12 @@ The game server takes one desktop at a time. Whichever holds the game is where t
 The container has no sound card, so the VM's sound plays in the desktop page instead: whatever an app in the VM plays (a video in Firefox, say) comes out of the browser showing the desktop. The QEMU guest plays through QEMU's own sound card instead.
 
 - **Click once into the desktop.** Browsers start a page's sound only after a click or key press in it. The click you make to give the VM your keyboard does it. If another page embeds the desktop in a frame, the click must land inside the frame.
-- **One desktop page at a time.** Every open desktop page plays the sound, so two tabs echo. Add `&audio=off` to the address of any extra one (a second screen, say).
+- **The page you last clicked into plays it.** Two pages playing would echo, so when a desktop page starts playing, any other desktop page in the same browser goes quiet until you click into it (or press a key in it). That covers the tab `vm/up` opens plus a kiosk window of your own. Pages in different browsers, or one at `localhost` and one at the network address, can't tell each other: add `&audio=off` to the address of the extra one. `OOS_VM_NO_OPEN=1 vm/up` stops `vm/up` opening a tab at all.
+- **A page that hasn't been clicked takes nothing.** It connects to the sound only while it plays.
 - **It is about 120-150 ms behind the VM** (an 80 ms buffer absorbs network and page hiccups). `&audio-ms=40` lowers that to about 90 ms, with more risk of dropouts.
 - **Audio trolls are heard.** The page hears the VM's speakers after any troll's delay, so `audio.lag` makes the sound trail the picture in the page too.
-- After `tools/mvp up --lan`, a page opened at the machine's network address is not a "secure context", so the browser plays the sound a slightly slower way. `localhost` is best.
+- **Project the `localhost` address.** `vm/up` prints and opens the desktop at `localhost` even after `tools/mvp up --lan`. Only `localhost` is a "secure context", where the page plays with an AudioWorklet. At the network address (the "Other devices" line), the browser uses an older player, ScriptProcessor. It is about 10-20 ms slower and stutters when the page is busy drawing the desktop. (`tools/mvp urls` prints the network address after `--lan`; on the machine that shows the desktop, use `localhost` instead.)
+- **It mends itself.** If the sound's connection drops or stalls (nothing arrives for 2.5 s), the page connects again by itself within a few seconds, without a reload.
 - To see what the page's player is doing, run `await oosAudio.stats()` in the browser console: `state` should be `running` and `fillMs` near 80.
 
 `vm/up --check` checks the sound as the page receives it. To also play it in a real (headless) Firefox, run `docker exec oos-vm-docker python3 /opt/oos/tests/test_vm_sound.py` after a `vm/up --check` (which copies the tests in).
@@ -151,8 +153,8 @@ So test anything that depends on systemd, LightDM, a real sound card or x86 on t
 | Port 6081 is taken | `OOS_VM_PORT=6091 vm/up --fresh`. The VM keeps that port, and later `vm/up` runs print it |
 | `vm/user-data or vm/docker/ changed` | `vm/up --fresh`, then `vm/agent` |
 | Trolls don't show up on the VM | `vm/agent` (the browser desktop may hold the game), then `vm/agent logs`: it should say `grabbed … oos-vm-keyboard`, `grabbed … oos-vm-tablet` and `connected` |
-| No sound from the VM | Click once into the desktop page: browsers start sound only after a click there. Still nothing: reload the page and click again. A VM made before the sound was added needs `vm/up --fresh` (then `vm/agent`). Then `await oosAudio.stats()` in the browser console (`state` should be `running`), and `docker exec oos-vm-docker tail /var/log/oos-audio.log` |
-| The sound echoes | Two desktop pages are open and both play it. Close one, or add `&audio=off` to its address |
+| No sound from the VM | Click once into the desktop page: browsers start sound only after a click there. Still nothing: reload the page (the desktop page asks whether to leave; confirm) and click again. A VM made before the sound was added needs `vm/up --fresh` (then `vm/agent`). Then `await oosAudio.stats()` in the browser console (`state` should be `running`), and `docker exec oos-vm-docker tail /var/log/oos-audio.log` |
+| The sound echoes | Two desktop pages play it: they are in different browsers, or one is at `localhost` and one at the network address, so they can't hand the sound to each other. Close one, or add `&audio=off` to its address |
 | A character doesn't arrive | The VM has a US layout. Each character you type is sent as the US key that makes it, so anything a US keyboard has arrives as typed. Characters it lacks (Option-key symbols, accents) are dropped, and `£` arrives as `#` |
 | `refusing: this Docker shares this machine's kernel` | You're on Linux: use the QEMU guest (`vm/up` with KVM) |
 | Anything else | `docker logs oos-vm-docker`, and the logs in `/var/log/` in the container |
@@ -162,4 +164,4 @@ So test anything that depends on systemd, LightDM, a real sound card or x86 on t
 - **US keyboard layout only.** Characters a US keyboard lacks, such as Mac Option-key symbols, are ignored.
 - **After the agent restarts, the first pointer move can jump to an edge** until the hand has moved on both axes. The agent learns the tablet's position only from changes. This happens in the QEMU guest too, and the fix belongs in `evdevpipe.py`.
 - **Windows is untested.** Docker Desktop's WSL 2 kernel needs uinput for the Docker backend to work.
-- **The page's sound is tested in Firefox only.** Before a demo, open the desktop in the browser you will present with, click into it, play something in the VM, and check `await oosAudio.stats()` there.
+- **The page's sound is tested in Firefox only** (headless Firefox ESR in the container, including the ScriptProcessor player, two pages handing the sound over, a stalled connection and a page embedded in another origin's frame). Before a demo, open the desktop in the browser you will present with, click into it, play something in the VM, and check `await oosAudio.stats()` there.

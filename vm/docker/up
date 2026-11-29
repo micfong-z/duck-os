@@ -118,16 +118,28 @@ until docker exec "$NAME" pgrep -x xfwm4 >/dev/null 2>&1; do
   sleep 1
 done
 
+# This machine always gets the desktop at localhost, even after tools/mvp up --lan: it works with
+# either bind, and only localhost is a "secure context", where the page plays the VM's sound with
+# an AudioWorklet. At the network address the browser falls back to a slower player that stutters
+# when the page is busy, so that address is only for other devices.
 host="${public#http://}"; host="${host%%:*}"
-desktop="http://$host:$PORT/oos.html?token=$token"
+desktop="http://localhost:$PORT/oos.html?token=$token"
+lan=""
+case "$host:$published" in
+  localhost:*|127.0.0.1:*|*:127.0.0.1:*) ;;    # not published beyond this machine
+  *) lan="
+  Other devices     http://$host:$PORT/oos.html?token=$token
+                    (only for another machine: there the sound uses the browser's slower player)" ;;
+esac
 agent_on="off"
 docker exec "$NAME" test -f /etc/oos/agent.enabled 2>/dev/null && agent_on="on (it holds the game while the game server runs)"
 cat <<EOF
 
-  The VM is up (Docker backend). Open the desktop in a browser and click into it (the click also
-  starts its sound; keep one desktop page open, or add &audio=off to the others):
+  The VM is up (Docker backend). Open the desktop in a browser and click into it. The click also
+  starts its sound. Only the desktop page you last clicked into plays it; others in the same
+  browser go quiet (another browser's page: add &audio=off to its address).
 
-  Desktop           $desktop
+  Desktop           $desktop$lan
   Board             $public/board   (on its own screen: it no longer shows the desktop)
 
   The agent in the VM: $agent_on
@@ -137,5 +149,6 @@ cat <<EOF
 
 EOF
 if [ -n "$started" ] && [ "$(uname -s)" = Darwin ] && [ -z "${OOS_VM_NO_OPEN:-}" ]; then
-  open "$desktop" 2>/dev/null || true
+  open "$desktop" 2>/dev/null &&
+    echo "  vm/up opened the desktop in your default browser (OOS_VM_NO_OPEN=1 vm/up does not)." || true
 fi
