@@ -97,6 +97,7 @@ class Room:
         self.challenge: Optional[dict] = None   # the current or last resync challenge
         self.challenge_ready_at = 0.0
         self.n = 0
+        self.trolls = 0                 # trolls that have run this round, from anyone (unlocks)
         self.dirty = asyncio.Event()
         self.lock = asyncio.Lock()
 
@@ -184,6 +185,8 @@ class Room:
         now = time.monotonic()
         if effect is None:
             return "not_available"
+        if sess is not None and not self.unlocked(effect):
+            return "not_available"                            # phones cannot buy it yet
         if not self.online():
             return "agent_offline"
         if self.held:
@@ -219,6 +222,7 @@ class Room:
             return str(ack.get("code", "agent_error"))
         self.by[activation] = by
         self.started[activation] = now
+        self.trolls += 1
         if not any(a["activation"] == activation for a in self.active):
             self.active.append({"activation": activation, "effect": effect_id,
                                 "remaining_ms": ack.get("remaining_ms", 0), "seen": time.monotonic()})
@@ -397,10 +401,18 @@ class Room:
                 ch["penalty"] = self.name_of(effect)
                 break
 
+    def unlocked(self, effect: dict) -> bool:
+        """Some trolls only reach the phones once enough trolls have run (manifest unlock_after)."""
+        try:
+            return self.trolls >= int(effect.get("unlock_after") or 0)
+        except (TypeError, ValueError):
+            return True
+
     # ---- views -------------------------------------------------------------
     def snapshot(self, role: str, sid: Optional[str]) -> dict:
         now = time.monotonic()
         active_ids = {a["effect"] for a in self.active}
+        shown = [e for e in self.manifest.values() if role == "operator" or self.unlocked(e)]
         menu = [{
             "effect": e["id"], "name": e["name"], "description": e.get("description", ""),
             "category": e.get("category", ""), "tier": e.get("tier", 1),
@@ -408,16 +420,18 @@ class Room:
             "duration_ms": e.get("default_duration_ms", 0),
             "cooldown_ms": max(0, int((self.cooldown.get(e["id"], 0) - now) * 1000)),
             "active": e["id"] in active_ids,
-        } for e in self.manifest.values()]
+            "unlock_after": int(e.get("unlock_after") or 0),
+        } for e in shown]
         active = [{
             "activation": a["activation"], "effect": a["effect"], "name": self.name_of(a["effect"]),
             "by": self.by.get(a["activation"], "Operator"),
             "remaining_ms": max(0, int(a.get("remaining_ms", 0) - (now - a["seen"]) * 1000)),
+            "paused": bool(a.get("paused")),            # stopped while the rm -rf has the screen
         } for a in self.active]
         snap = {"v": 1, "t": "snapshot",
                 "room": {"agent_online": self.online(), "paused": self.paused, "held": self.held,
                          "max_concurrent": self.max_concurrent, "fix_price": FIX_PRICE,
-                         "test_mode": self.test_mode, "no_expiry": self.test_mode and self.agent_test_mode,
+                         "test_mode": self.test_mode, "trolls": self.trolls, "no_expiry": self.test_mode and self.agent_test_mode,
                          "players": sum(1 for s in self.sockets.values() if s["role"] == "player"),
                          "round": {"on": self.round_on, "step_s": self.round_step_s,
                                    "next_troll_ms": max(0, int((self.next_troll_at - now) * 1000)) if self.round_on else None},
@@ -603,6 +617,7 @@ async def handle_operator(msg: dict) -> str:
     elif t == "op.reset_round":
         room.cooldown.clear()
         room.challenge_ready_at = 0.0
+        room.trolls = 0                                       # locked trolls lock again
         now = time.monotonic()
         for sess in room.sessions.values():
             sess["credits"], sess["at"] = float(WALLET_START), now

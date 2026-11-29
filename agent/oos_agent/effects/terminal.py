@@ -287,6 +287,7 @@ class FakeRm(Effect):
                    "it was joking. (Nothing is deleted, nothing restarts.)")
     category, group, tier = "terminal", "terminal-screen", 3
     default_duration_ms = 50_000           # the whole sequence, joke included, is about 41 s
+    unlock_after = 5                        # phones only see it once 5 trolls have run (the server)
     max_duration_ms = 55_000
     cooldown_ms = 60_000
 
@@ -309,6 +310,9 @@ class FakeRm(Effect):
         self.fresh: Optional[FreshTerminal] = None
         self.focus = ""                     # the window that had the keyboard before the scare
         self.gone = ""                      # a fresh terminal just closed: give the keyboard back
+
+    def manifest(self) -> dict:
+        return {**super().manifest(), "unlock_after": self.unlock_after}
 
     def _block_input(self, on: bool) -> None:
         """Ignore the volunteer's keys and pointer (InputState.input_blocked, which the input path
