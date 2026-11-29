@@ -1,8 +1,9 @@
 # Demo day
 
-For the team at 09:00 and during judging (14:45 to 16:45: a 3-minute live demo at our table, repeated for each judge). Every fact here comes from the code on main. Three kinds of marker:
+For the team at 09:00 and during judging (14:45 to 16:45: a 3-minute live demo at our table, repeated for each judge). Every fact here comes from the code on main. Four kinds of marker:
 
 - **[PENDING #N]**: true only once that PR merges. The sentence goes if it doesn't.
+- **[PENDING #N: until]**: true only until that PR merges. The sentence goes if it does.
 - **[CONFIRM ...]**: only a human can check it. Check it before judging.
 - **[COUNTS]**: a test pass count, filled in from the final suite run.
 
@@ -22,24 +23,39 @@ The theme has to be obvious without explaining it. Every troll knocks the comput
 
 | Time | Who | On screen | Narrator says |
 |---|---|---|---|
-| 0:00 | Operator, Runner, Volunteer | Operator presses **Open audience** (the reset left it paused), then **Start round**. Start round resets every wallet to 5 bread and locks the rm -rf again. Board: "ROUND STARTED: a new troll every 30 s. Press F9 to fight back". Runner hands each judge a joined phone. Volunteer presses Ctrl+End and starts typing the sentence. | "Hi, we're Out of Sync. Every troll you buy on those phones knocks this computer out of sync with [Volunteer]'s hands." |
-| 0:09 | Narrator, Judges | Each phone shows a duck, a nickname and a bread wallet that refills every second. | "[Volunteer] has one job: type one sentence. Yours is to stop them. Tap Colour swap." |
-| 0:15 | Judges, Narrator | A judge taps Colour swap (4 bread). Reds turn blue, greens turn red, blues turn green, across the whole screen. Board: "*nickname* unleashed COLOUR SWAP (until stopped)". If nobody has by 0:19, the Operator fires it. | "That's you: one tap recoloured the whole screen, and the board names you." |
-| 0:22 | Judges | Slack, and the slot for an optional extra. Judges keep buying. Narrator may read a board line aloud. | "Keep buying. Your bread refills every second." |
-| 0:30 | The OS, Narrator | The first round troll lands, usually Drifting windows: the windows slide off and bounce. Board: "The OS unleashed ...". | "That one wasn't you. In a round the computer joins in: a new troll every 30 seconds, and nothing wears off." |
-| 0:40 | Operator, Narrator | Operator fires **Clock swarm** and checks for its Running row. The panel clock goes blank. Two clocks appear, then one more every 5 s, up to 10. | "Now time. Every clock on that screen is wrong, and getting wronger." (beat) "On average, they're exactly right." |
-| 0:50 | Narrator, Volunteer | Volunteer presses **F9** on "F9". The RESYNC card names the troll at stake, counts 3, 2, 1, then its ring pulses on 8 beats, with a tick or a cross for each tap. | "Now [Volunteer] fights back: get back in sync. F9!" (Then silent.) |
-| ~1:01 | Desktop, Board | The result comes about 7 s after F9 and stays 2 s. **Pass:** RESYNCED, and that troll is gone (the clocks vanish if it was Clock swarm). **Fail:** OUT OF SYNC, penalty!, and a penalty troll lands. | Pass: "Back in sync. Taps are timed on the real key, before any troll touches it." Fail: "Out of sync: penalty troll. Taps are timed on the real key, so no excuses." |
-| 1:09 | Narrator, Operator | Wait until the result banner has gone. If Running shows 8 trolls, Stop the oldest. Fire **rm -rf /** on "everything". | "After five trolls, the big one unlocks. R-M dash R-F slash: delete everything." |
-| 1:15 | Desktop, Volunteer | A terminal pops up front and centre and types `sudo rm -rf / --no-preserve-root`. About 4 s of "removed '...'" lines with real file names, then "rm: cannot remove '/proc/1/mem'". Every other troll pauses. Volunteer lifts both hands. | (Silent.) |
-| ~1:25 | Desktop | A full-screen kernel panic for 8 s: "Kernel panic - not syncing: Attempted to kill init!". Keys and pointer are ignored; the panic keys still work. | "Kernel panic. Not syncing." |
-| ~1:33 | Desktop | A fake restart: BIOS, GRUB counting 3, 2, 1, a boot log with three red FAILED lines, a login that types itself, a fade to the desktop. The desktop is back exactly as it was (~1:49). 1.5 s later a terminal says "jk we got you" for 4 s. Then the paused trolls resume. | After the red lines: "Failed to start: Restore User Sanity. Failed to start: Trust In This Computer." Then silent until "jk" has closed and the laugh dies. |
-| ~1:58 | Narrator, Volunteer | On "Watch" the Volunteer presses **both Shift keys + Esc** and every troll stops. Board: "PAUSED FOR A MOMENT. Everything is back in sync." If nothing stops within 2 s, the Operator presses STOP ALL. | "None of this is a video. Our agent grabs this machine's keyboard and mouse at the kernel's input layer and re-sends every event: late, mirrored or remapped. Phones only send a troll's name. And both Shifts plus Escape stops everything. Watch." |
+| 0:00 | Operator, Runner, Volunteer | Operator: **Open audience**, then **Start round**. Runner hands out joined phones. Volunteer: Ctrl+End, then types the sentence. | "Hi, we're Out of Sync. Every troll you buy on those phones knocks this computer out of sync with [Volunteer]'s hands." |
+| 0:09 | Narrator, Judges | Phones show a duck, a nickname and a bread wallet. | "[Volunteer] has one job: type one sentence. Yours is to stop them. Tap Colour swap." |
+| 0:15 | Judges, Narrator | A judge taps Colour swap: reds turn blue, greens red, blues green. The board names the buyer. | "That's you: one tap recoloured the whole screen, and the board names you." |
+| 0:22 | Judges | Slack, or an optional extra. Judges keep buying. | "Keep buying. Your bread refills every second." |
+| 0:30 | The OS, Narrator | Round troll 1 lands, usually Drifting windows: the windows slide off and bounce. | "That one wasn't you. In a round the computer joins in: a new troll every 30 seconds, and nothing wears off." |
+| 0:40 | Operator, Narrator | Operator fires **Clock swarm**. The panel clock blanks and wrong clocks multiply. | "Now time. Every clock on that screen is wrong, and getting wronger." (beat) "On average, they're exactly right." |
+| 0:50 | Narrator, Volunteer | Volunteer presses **F9** on "F9". The RESYNC card counts 3, 2, 1, then its ring pulses 8 times. | "Now [Volunteer] fights back: get back in sync. F9!" (Then silent.) |
+| ~1:01 | Desktop, Board | **Pass:** RESYNCED, and that troll is gone. **Fail:** OUT OF SYNC, penalty!, and a penalty troll lands. | Pass: "Back in sync. Taps are timed on the real key, before any troll touches it." Fail: "Out of sync: penalty troll. Taps are timed on the real key, so no excuses." |
+| 1:09 | Narrator, Operator | Banner gone. Operator fires **rm -rf /** on "everything". | "After five trolls, the big one unlocks. R-M dash R-F slash: delete everything." |
+| 1:15 | Desktop, Volunteer | A terminal types `sudo rm -rf / --no-preserve-root` and files scroll by as "removed". Volunteer lifts both hands. | (Silent.) |
+| ~1:25 | Desktop | Full-screen kernel panic: "Kernel panic - not syncing". | "Kernel panic. Not syncing." |
+| ~1:33 | Desktop | Fake reboot: BIOS, GRUB, a boot log with red FAILED lines, then the desktop as it was (~1:49), then "jk we got you". | After the red lines: "Failed to start: Restore User Sanity. Failed to start: Trust In This Computer." Then silent until "jk" has closed and the laugh dies. |
+| ~1:58 | Narrator, Volunteer | On "Watch" the Volunteer presses **both Shift keys + Esc**. Every troll stops. Board: "Everything is back in sync." | "None of this is a video. Our agent grabs this machine's keyboard and mouse at the kernel's input layer and re-sends every event: late, mirrored or remapped. Phones only send a troll's name. And both Shifts plus Escape stops everything. Watch." |
 | 2:15 | Narrator, whole team | The board stays on "Everything is back in sync." | "We can put [Volunteer]'s keyboard, mouse and screen back in sync. Your trust in this computer, though: failed to start. We're Out of Sync. Thank you!" |
 
 The planned end is about 2:25, which leaves about 25 s of slack.
 
-**F9 and the round's clock.** F9 takes the newest troll on screen, and the card names it. Expect Clock swarm. A judge's purchase just before F9 changes the target, which is fine: never name the target aloud. Round trolls land at 0:30, 1:00 and every 30 s after, but none lands while the card is running. If F9 hasn't happened by 0:57, wait for the 1:00 troll to land, then press it. On main, the next round troll lands about 3 s after the result (about 1:04).
+**Behind the cues**
+
+- **0:00:** Start round resets every wallet to 5 bread and locks the rm -rf again. Board: "ROUND STARTED: a new troll every 30 s. Press F9 to fight back".
+- **0:15:** Colour swap costs 4 bread. Board: "*nickname* unleashed COLOUR SWAP (until stopped)". If nobody has bought it by 0:19, the Operator fires it.
+- **0:40:** The Operator checks for Clock swarm's Running row. Two clocks appear, then one more every 5 s, up to 10.
+- **0:50:** The card names the troll at stake, and marks each tap with a tick or a cross.
+- **~1:01:** The result comes about 7 s after F9 and stays 2 s. If Clock swarm was the target, the clocks vanish.
+- **1:09:** If Running shows 8 trolls, the Operator stops the oldest first.
+- **The show:** about 4 s of "removed '...'" lines with real file names, then "rm: cannot remove '/proc/1/mem'". Every other troll pauses. The panic screen stays 8 s ("Attempted to kill init!"); keys and pointer are ignored, but the panic keys still work. The reboot: BIOS, GRUB counting 3, 2, 1, three red FAILED lines, a login that types itself, a fade to the desktop. 1.5 s after the desktop is back, "jk we got you" shows for 4 s. Then the paused trolls resume.
+- **~1:58:** If nothing stops within 2 s, the Operator presses STOP ALL. The board's card reads "PAUSED FOR A MOMENT. Everything is back in sync."
+
+**F9 and the round's clock.** F9 takes the newest troll on screen, and the card names it. Expect Clock swarm. A judge's purchase just before F9 changes the target, which is fine: never name the target aloud. Round trolls land at 0:30, 1:00 and every 30 s after, but none lands while the card is running. If F9 hasn't happened by 0:57, wait for the 1:00 troll to land, then press it.
+
+[PENDING wave2: until] The next round troll lands about 3 s after the result (about 1:04).
+
+**What the round adds.** The panel offers 10, 20, 30, 45 or 60 s per troll; keep 30, so the marks hold. Round trolls come mildest first: Drifting windows, Keyboard lag, Backspace betrayal, Stale click, Lagging cursor, Stuttering app, Layout drift, Mouse lag, Drunk cursor, Off-by-one keys, Wrong-side cursor, Mirrored mouse. The round skips any that is already running, or blocked by a running troll of the same kind, so a judge's purchase moves the next one along.
 
 **The beat.** Tell the Volunteer to tap Space with the ring's pulse. The 3, 2, 1 is free: taps during it don't count. Beats come every 0.6 s (100 bpm). A tap counts within 120 ms of a beat. It takes 6 clean taps out of 8, and every extra press costs one, so mashing loses. There is one attempt: the next F9 waits 20 s. On the QEMU VM a tick sounds on every count and beat.
 
@@ -80,7 +96,7 @@ Never cut F9, the rm -rf, "Not syncing", the panic keys or the close. If you run
 
 [PENDING #66] Never fire Packets out of order on stage: venue Wi-Fi makes it unreliable to show.
 
-**Variant: a judge launches the rm -rf.** Rehearse it first. The Runner keeps one joined phone unspent: 30 s after Start round it has the 8 bread the rm -rf costs. Once five trolls have run, phones show NUKE UNLOCKED. At 1:09 the Runner hands that phone to a judge: "Flip the cover, then press." If nothing starts within 3 s of "everything", the Operator fires it.
+**Variant: a judge launches the rm -rf.** Rehearse it first. The Runner keeps one joined phone unspent: 30 s after Start round it has the 8 bread the rm -rf costs. Once five trolls have run, phones show NUKE UNLOCKED. The bare spine reaches only four by 1:09 after a pass, so this depends on the judges buying more. At 1:09, only if that phone shows the launch plate, the Runner hands it to a judge: "Flip the cover, then press." If nothing starts within 3 s of "everything", the Operator fires it.
 
 **What changes when the wave2 fixes merge:**
 
@@ -111,7 +127,8 @@ tools/demo check       # preflight: read every line, not just the last
 
 - If the QR code shows the wrong address (a VPN can do that), run `OOS_LAN_IP=<address> tools/mvp up --lan`. If other devices can't connect on Ubuntu, run `sudo ufw allow 8080,6080/tcp`.
 - A later `tools/mvp up` keeps the browser desktop off while the VM holds the game, so `vm/agent` doesn't need running again. Rerun `vm/agent` only after `agent/` changes.
-- `tools/demo check` must show: the agent online, test mode off, not held, no round, no troll running, and "phones join at http://*address*:8080". The menu has 17 trolls on a VM and 16 on the browser desktop.
+- `tools/demo check` must show: the agent online, test mode off, not held, no round, no troll running, and "phones join at http://*address*:8080". The menu has 16 trolls on the browser desktop.
+- [PENDING #66: until] On a VM the menu has 17 trolls.
 - [PENDING #66] On a VM the menu has 18 trolls, with Packets out of order.
 - It prints READY even when some lines say WARN. "Phones join at http://localhost:8080" is a WARN, and it means phones can't reach the game: run `tools/mvp up --lan`.
 - Don't run `tools/mvp test` on the stage laptop once judging starts. It needs the browser desktop, freezes the game server for 13 s to test the dead-man, and resets the stage.
@@ -133,7 +150,7 @@ tools/demo check       # preflight: read every line, not just the last
 **Phones**
 
 - [ ] One team phone per judge, plus the spare (and the launch phone, if you use the variant) [CONFIRM how many judges come at once]. Each is on the stage laptop's network, with the phone page open, a nickname showing and auto-lock off.
-- [ ] Join or reload them after about 13:00: a phone's session lasts 4 hours.
+- [ ] Join or reload them after about 13:00: a phone's session lasts 4 hours. Reload them again before the 5-minute talk at 17:00.
 - [ ] Bonus: a phone that isn't ours scans the board's QR code in the judging area and loads the page. If it can't, the venue Wi-Fi is blocking devices from reaching each other, so use the phone hotspot.
 - [ ] On the hotspot: join the stage laptop and every phone to it, run `tools/mvp up --lan` again (the address changes), then reload every phone.
 - [ ] Optional: a second tab on each team phone, joined to the fallback Mac's phone page, so moving to rung 2 needs no rejoining [CONFIRM].
@@ -197,7 +214,7 @@ The round setting (New troll every) is untouched by the reset.
 **Stop everything.** Each of these alone stops every troll, fastest first:
 
 1. **Volunteer: both Shift keys + Esc.** The agent reads it from the raw key, before any troll, so it works even if the server is gone. It holds the game.
-2. **Operator: STOP ALL.** It is a plain HTTP request, so it works when the panel's live link is down. It holds the game until **Resume**. On main the round carries on after Resume, so press **End round** too.
+2. **Operator: STOP ALL.** It is a plain HTTP request, so it works when the panel's live link is down. It holds the game until **Resume**. [PENDING wave2: until] The round carries on after Resume, so press **End round** too.
 3. **Anyone at the stage laptop: `tools/mvp panic`.** The HTTP stop, then a reset inside whichever desktop holds the game, the VM included: frozen apps resumed, and the agent restarted with every troll off.
 4. **By itself.** If the agent hears nothing from the server for 10 s while trolls run, it switches everything off. In a round every troll has a 10-minute limit; outside one, at most 60 s.
 5. **Last resort: `vm/agent stop`.** The VM's agent stops, the kernel hands the real keyboard and mouse back, and the game moves to the browser desktop.
@@ -211,7 +228,7 @@ Afterwards, `tools/demo reset --paused` puts everything back.
 | Rung | Stage | Switch to it with | Phones | What changes |
 |---|---|---|---|---|
 | 1 | QEMU VM on the Linux stage laptop (Kkabir) | `tools/mvp up --lan`, `vm/up`, `vm/agent` | joined to the laptop | Nothing: the full demo |
-| 2 | Docker VM on a Mac: the same guest, as a container, shown in the browser | On the Mac: `tools/mvp up --lan`, `vm/up`, `vm/agent`. Desktop page from `vm/up`, in kiosk mode | A new server: phones open the Mac's phone page (a new QR code) | Without #68 there is no sound: drop Lip-sync fail |
+| 2 | Docker VM on a Mac: the same guest, as a container, shown in the browser | On the Mac: `tools/mvp up --lan`, `vm/up`, `vm/agent`. Desktop page from `vm/up`, in kiosk mode | A new server: phones open the Mac's phone page (a new QR code) | [PENDING #68: until] No sound: drop Lip-sync fail. |
 | 3 | The browser desktop (a container) | `vm/agent stop` on the machine that runs the server. Desktop page from `tools/mvp urls` | Stay joined: same server | No sound: drop Lip-sync fail. Punchline: "Our agent sits in the desktop's VNC stream and rewrites every key and pointer event: late, mirrored or remapped." |
 
 [PENDING #68] On rung 2 the Docker VM's sound plays in the browser after one click into the desktop.
@@ -226,10 +243,10 @@ The fastest switch in the middle of a demo is rung 3 on the same machine, becaus
 | A judge's own phone won't load the page | Runner | Keep them on the team phone | "Use ours, it's quicker." |
 | No phone can buy | Operator | Check the audience is open. If it is, fire from the panel, and fix the network between judges | "Our operator is standing in." |
 | A Fire shows no new Running row | Operator | The button says why: running already, its group is running, 8 are running (Stop the oldest) or held (Resume) | (Keep talking.) |
-| F9 answers "Resync recharging: N s" | Volunteer | It waits 20 s after each result. Press once, when it is ready: on main every press adds a feed line | (Keep talking.) |
+| F9 answers "Resync recharging: N s" | Volunteer | It waits 20 s after each result. Press once, when it is ready. [PENDING wave2: until] Every press adds a feed line. | (Keep talking.) |
 | "The resync challenge got lost" | Volunteer | Press F9 again | (Keep talking.) |
 | F9 does nothing | Operator | Press **Resync challenge** in the panel: it is the same as F9, and the card's count-in shows when to tap | "Our operator pressed it for you." |
-| A judge buys Frozen screen during the round | Operator | On main it stays frozen until resynced: press Stop on it after a few seconds | "Frozen screen: the clicks still land, you just can't see them." |
+| A judge buys Frozen screen during the round | Operator | [PENDING wave2: until] It stays frozen until resynced, so press Stop on it after a few seconds. | "Frozen screen: the clicks still land, you just can't see them." |
 | The penalty is the rm -rf (a 3% chance) | Narrator | That is now the finale: go to the rm -rf rows | "Unlucky: that's the worst penalty there is." |
 | rm -rf / won't fire | Operator | "busy": 8 trolls are running, so Stop the oldest. "held": press Resume | (Keep talking.) |
 | A troll with nothing to show lands, such as Lip-sync fail with nothing playing | Narrator | Carry on | "That one's invisible. Lucky [Volunteer]." |
@@ -265,7 +282,7 @@ Strict 5 minutes at 17:00. It reuses the demo's spine (section 1) with the same 
 | 0:50-1:09 | Back in sync | Volunteer | F9 on stage. The card counts in and pulses. A pass removes the troll; a fail brings a penalty troll, which is good theatre too. If the stage laptop's sound reaches the hall, the tick helps here [CONFIRM]. |
 | 1:09-1:58 | The finale | Operator fires on "delete everything". Narrator | "Kernel panic. Not syncing." The two boot log lines. Silence through "jk we got you". |
 | 2:00-3:40 | How it works | Operator presses End round and Pause audience at 2:00 (a calm desktop), then fires one troll per point. Kkabir, Micfong, others [CONFIRM] | The five points below, about 20 s each. |
-| 3:40-4:25 | How we built it, and the jokes | Micfong, Narrator | Four people and their AI agents, coordinating on one GitHub issue used as a message board. [CONFIRM the PR count.] Tests check what really arrives, such as which key and where the pointer lands: [COUNTS]. 151 effect ideas catalogued, 17 trolls built. [PENDING #66] Say 18 trolls: Packets out of order is the 18th. Then the joke recap. |
+| 3:40-4:25 | How we built it, and the jokes | Micfong, Narrator | Four people and their AI agents, coordinating on one GitHub issue used as a message board. [CONFIRM the PR count.] Tests check what really arrives, such as which key and where the pointer lands: [COUNTS]. 151 effect ideas catalogued. [PENDING #66: until] 17 trolls built. [PENDING #66] 18 trolls built, Packets out of order included. Then the joke recap. |
 | 4:25-4:50 | Close | Operator fires Colour swap and Drifting windows. Volunteer: both Shift keys + Esc | Board: "Everything is back in sync." Narrator: the 2:15 close. |
 | 4:50-5:00 | Spare | | |
 
