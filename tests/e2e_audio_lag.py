@@ -37,6 +37,10 @@ def has_sound():
     return os.path.exists(f"{RUNTIME}/pipewire-0") and os.path.exists(f"{RUNTIME}/pulse/native")
 
 
+def ms(value):
+    return "lost" if value is None else f"{value:.0f} ms"
+
+
 def wait_for(pred, timeout):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -78,7 +82,7 @@ async def with_sound(op):
         listen.make_sounds()
         sink = listen.pactl("get-default-sink")
         base, _ = listen.measure(sink)
-        check("baseline: a click is on time", base is not None and abs(base) < 20, f"{base} ms")
+        check("baseline: a click is on time", base is not None and abs(base) < 20, ms(base))
 
         await op.call(t="op.reset_round")
         code = await op.call(t="op.fire", effect=EFFECT, params={"delay_ms": DELAY}, ttl_ms=30_000)
@@ -89,14 +93,14 @@ async def with_sound(op):
         check("the default output is unchanged", listen.pactl("get-default-sink") == sink)
         on, trials = listen.measure(sink)
         check(f"every sound arrives {DELAY} ms late (+-40 ms)", on is not None and abs(on - DELAY) <= 40,
-              f"{on} ms {trials}")
+              f"{ms(on)} {[round(t) for t in trials]}")
 
         await op.clear()
         check("cleared: no filter process, no filter sink",
               wait_for(lambda: not audio.leftovers() and audio.SINK not in listen.sinks(), 3),
               f"{audio.leftovers()} {listen.sinks()}")
         off, _ = listen.measure(sink)
-        check("cleared: a click is on time again", off is not None and abs(off) < 20, f"{off} ms")
+        check("cleared: a click is on time again", off is not None and abs(off) < 20, ms(off))
 
         # The agent dies mid-effect: the filter must go with it.
         await op.call(t="op.reset_round")
@@ -113,7 +117,7 @@ async def with_sound(op):
         op = await operator()
         check("the agent is back online", bool(await op.until(lambda s: s["room"]["agent_online"], 20)))
         late, _ = listen.measure(sink)
-        check("after the crash: a click is on time", late is not None and abs(late) < 20, f"{late} ms")
+        check("after the crash: a click is on time", late is not None and abs(late) < 20, ms(late))
     finally:
         import shutil
         shutil.rmtree(listen.WORK, ignore_errors=True)
