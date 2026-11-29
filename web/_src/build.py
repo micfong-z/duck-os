@@ -2,11 +2,14 @@
 
   python3 build.py
 
-Reads shared.css, shared.js, ducks.js and each *.src.html, and writes the served pages
+Reads shared.css, shared.js, ducks.js, nuke-card.js and each *.src.html, and writes the served pages
 web/index.html (phone), web/board.html and web/operator.html, plus two dev aids in web/_src/dev/
 (gitignored): _cast.html, a contact sheet of the ducks, and _harness.html, a screenshot aid that
 drives interactions. Edit the sources here, never the built pages, then run this script. Markers in the sources:
-  /*@shared.css*/   /*@shared.js*/   /*@ducks.js*/   %%DENIM%%   %%FREDOKA%%
+  /*@shared.css*/   /*@shared.js*/   /*@ducks.js*/   /*@nuke-card.js*/   %%DENIM%%   %%FREDOKA%%
+
+nuke-card.js is the rm -rf / launch plate (the phone's card) and the board's doomsday block: a standalone component,
+window.NukeCard, kept as approved. The phone and the board inline it after ducks.js and inject its CSS themselves.
 
 %%FREDOKA%% becomes Fredoka-latin.woff2 as a base64 data URI (see subset_font.py), so a page is one
 file and asks the server for no font.
@@ -43,7 +46,8 @@ def read(name):
 
 
 def main():
-    parts = {"/*@shared.css*/": read("shared.css"), "/*@shared.js*/": read("shared.js"), "/*@ducks.js*/": read("ducks.js")}
+    parts = {"/*@shared.css*/": read("shared.css"), "/*@shared.js*/": read("shared.js"), "/*@ducks.js*/": read("ducks.js"),
+             "/*@nuke-card.js*/": read("nuke-card.js")}
     web = os.path.dirname(HERE)
     dev = os.path.join(HERE, "dev")
     os.makedirs(dev, exist_ok=True)

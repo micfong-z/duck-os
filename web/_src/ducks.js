@@ -15,7 +15,6 @@ const STAR_D = "M0-5.4 1.5-1.5 5.4 0 1.5 1.5 0 5.4-1.5 1.5-5.4 0-1.5-1.5Z";
 // Shared clip paths: put DUCK_DEFS into the page once.
 const DUCK_DEFS = `<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>` +
   `<clipPath id="dk-ch"><circle cx="68" cy="44" r="27"/></clipPath><clipPath id="dk-cb"><path d="${BODY_D}"/></clipPath>` +
-  `<clipPath id="con-dome"><path d="M-11 0v-8a11 11 0 0 1 22 0v8Z"/></clipPath>` +
   `<pattern id="hz" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="14" height="14" fill="#f7c61d"/><rect width="7" height="14" fill="#17170f"/></pattern>` +
   `</defs></svg>`;
 
@@ -223,7 +222,7 @@ const DK = {
     hat:`<path d="M42 33C39 41 40 51 44 59C48 59 51 57 52 53C50 47 49 40 50 33Z" fill="#8a5a36" ${sk()}/><path d="M41 36C40 18 54 11 68 11S96 18 95 36C77 29 59 29 41 36Z" fill="#8a5a36" ${sk()}/><path d="M56 14C62 12.600 68 12.600 74 14" fill="none" stroke="#6b4426" stroke-width="2" stroke-linecap="round"/>`,
     face:`<path d="M40 43H51M92.400 43H96" fill="none" stroke="#6b4426" stroke-width="3.6" stroke-linecap="round"/><g fill="#bfe6ff" fill-opacity=".32" stroke="#6b4426" stroke-width="3"><circle cx="61" cy="43" r="10.600"/><circle cx="83" cy="43" r="9.600"/></g><path d="M71.600 43H73.400" stroke="#6b4426" stroke-width="3"/>`,
     neck:`<g class="a-scarf"><path d="M48 65C36 63 22 62 8 68L11 77C23 72 35 73 48 75Z" fill="#ff6b5e" ${sk()}/></g><path d="M46 63C60 72 78 72 92 63L94 71C78 80 60 80 44 71Z" fill="#ff6b5e" ${sk()}/>` },
-  // The duck general who stands by the launch console (no emblems: the hat badge is a plain brass oval)
+  // The duck general, the operator panel's mascot (no emblems: the hat badge is a plain brass oval)
   general: { body:"#6f7d52", wing:"#5d6b44", head:"#fffdf6", bill:"#ffab2e", feet:"#3a3d32", eye:"stern", tint:"#d8dcc0", point:true,
     bm:`<path d="M66 62C70 78 69 94 64 110" fill="none" stroke="#4a5636" stroke-width="2.2"/><path d="M20 93C42 100 68 100 90 93V100.500C68 107.500 42 107.500 20 100.500Z" fill="#6b4a2c"/>` +
       `<g fill="#f3c23a" ${sk(1.1)}><circle cx="59" cy="76" r="2.700"/><circle cx="58.500" cy="86" r="2.700"/><circle cx="76" cy="76" r="2.700"/><circle cx="76.500" cy="86" r="2.700"/><rect x="62" y="93.500" width="11" height="9" rx="1.600"/></g>` +
@@ -326,106 +325,6 @@ function trefoilD(cx, cy, R) {
 const launchFace = (cx, cy, r) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#d3261c" stroke="#5e0d0a" stroke-width="${(r * 0.06).toFixed(2)}"/>` +
   `<path d="M${cx - r * 0.78} ${cy - r * 0.3}A${r * 0.84} ${r * 0.84} 0 0 1 ${cx + r * 0.3} ${cy - r * 0.78}" fill="none" stroke="#ff8a7a" stroke-width="${(r * 0.09).toFixed(2)}" stroke-linecap="round" opacity=".8"/>` +
   `<circle cx="${cx}" cy="${cy}" r="${(r * 0.68).toFixed(2)}" fill="#ffd21f" stroke="#17170f" stroke-width="${(r * 0.05).toFixed(2)}"/><path d="${trefoilD(cx, cy, r * 0.54)}" fill="#17170f"/>`;
-// The small mark used wherever rm -rf is named: board chips, the announcement, operator rows.
+// The small mark used wherever rm -rf is named: board chips, the announcement, operator rows, the phone's jump chip.
+// (The launch plate itself and the board's doomsday block are nuke-card.js.)
 const nukeIcon = cls => `<svg class="nki ${cls || ""}" viewBox="0 0 48 48" aria-hidden="true"><rect x="1.500" y="1.500" width="45" height="45" rx="10" fill="url(#hz)" stroke="#17170f" stroke-width="2"/><circle cx="24" cy="24" r="19.500" fill="#17170f"/>${launchFace(24, 24, 17)}</svg>`;
-
-// Cyrillic labels. Fredoka has no Cyrillic, so these render in DejaVu Sans (or any fallback) and
-// textLength pins the width, whatever font the browser picks. The thin cuts make it read as a stencil.
-function stencil(x, y, w, size, txt, fill, cut) {
-  let s = `<text x="${x}" y="${y}" textLength="${w}" lengthAdjust="spacingAndGlyphs" font-family="'DejaVu Sans','Noto Sans',Arial,sans-serif" font-weight="700" font-size="${size}" fill="${fill}">${txt}</text>`;
-  if (cut) { const n = txt.length; for (let i = 0; i < n; i++) s += `<rect x="${(x + (i + 0.5) * w / n - size * 0.045).toFixed(1)}" y="${(y - size * 0.86).toFixed(1)}" width="${(size * 0.09).toFixed(2)}" height="${size}" fill="${cut}"/>`; }
-  return s;
-}
-
-// ---------- the launch console ----------
-// A cartoon Cold War panel: olive drab and steel, rivets, two gauges, two toggle guards, a key switch,
-// a turning beacon, and the red launch button under a square clear plastic cap (a switch guard) that is
-// hinged along its top edge and padlocked at its bottom edge. State comes from classes on a parent:
-//   .locked     padlock shut (the default look). Without .on the key is out and the beacon is still.
-//   .unlocked   the shackle has popped: the open padlock hangs off the staple.
-//   .open       the cap is flipped up: a lid standing above the button, drawn in perspective. Key turned.
-//   .on         the button is pressed in.
-// The classes are independent: the phone's running console is "locked on" (cap shut and locked over the
-// pressed button), the board's doomsday console is "unlocked open on". Nothing ever dims the button.
-// The strip above the well is kept clear: it is where the lid stands when it is open.
-function consoleSvg(cls, withGeneral) {
-  const rivet = (x, y) => `<circle cx="${x}" cy="${y}" r="2.300" fill="#c9d0d4" stroke="#3a4046" stroke-width="1"/>`;
-  const gauge = (cx, cy, r, ncls) => {
-    const f = r - 3, pt = (rad, deg) => (cx + rad * Math.sin(deg * Math.PI / 180)).toFixed(1) + " " + (cy - rad * Math.cos(deg * Math.PI / 180)).toFixed(1);
-    const ticks = Array.from({ length:7 }, (_, i) => `M${pt(f * 0.7, -60 + i * 20)}L${pt(f * 0.9, -60 + i * 20)}`).join("");
-    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#30363b"/><circle cx="${cx}" cy="${cy}" r="${f}" fill="#fbf6e2"/>` +
-      `<path d="M${pt(f * 0.86, 45)}A${(f * 0.86).toFixed(1)} ${(f * 0.86).toFixed(1)} 0 0 1 ${pt(f * 0.86, 110)}" fill="none" stroke="#e5483f" stroke-width="${(r * 0.17).toFixed(1)}"/><path d="${ticks}" stroke="#30363b" stroke-width="${r > 14 ? 1.3 : 1}"/>` +
-      `<g class="con-needle ${ncls || ""}"><path d="M${cx} ${cy}L${cx} ${(cy - f * 0.8).toFixed(1)}" stroke="#17170f" stroke-width="${r > 14 ? 2 : 1.6}" stroke-linecap="round"/></g><circle cx="${cx}" cy="${cy}" r="${(r * 0.13).toFixed(1)}" fill="#17170f"/>`;
-  };
-  const toggle = (x, up) => `<rect x="${x - 6}" y="15" width="12" height="25" rx="3" fill="#2c3136" stroke="#3a4046" stroke-width="1.200"/>` +
-    (up ? `<path d="M${x} 28V19" stroke="#e9edf0" stroke-width="3.400" stroke-linecap="round"/><path d="M${x - 6.500} 14.500H${x + 6.500}L${x + 5} 5.500H${x - 5}Z" fill="#e5483f" fill-opacity=".9" stroke="#5e0d0a" stroke-width="1.200" stroke-linejoin="round"/>`
-        : `<path d="M${x} 28V36" stroke="#e9edf0" stroke-width="3.400" stroke-linecap="round"/><rect x="${x - 7}" y="13.500" width="14" height="28" rx="3.500" fill="#e5483f" fill-opacity=".5" stroke="#5e0d0a" stroke-width="1.200"/>`);
-  return `<svg class="con ${cls || ""}" viewBox="0 0 250 150" aria-hidden="true">` +
-    `<rect x="1.500" y="1.500" width="247" height="147" rx="11" fill="#9aa4a9" stroke="#30363b" stroke-width="2.400"/><rect x="6" y="6" width="238" height="138" rx="8" fill="none" stroke="#c4ccd0" stroke-width="1.400" opacity=".7"/>` +
-    rivet(10, 10) + rivet(240, 10) + rivet(10, 140) + rivet(240, 140) +
-    // the big gauge, then two toggles with flip-up guards
-    gauge(27, 31, 18) + toggle(55, false) + toggle(69, true) +
-    // stencilled launch label, over the key column (the strip above the well belongs to the lid)
-    `<rect x="80" y="8" width="60" height="24" rx="4" fill="#4d5632" stroke="#30363b" stroke-width="1.600"/>` + stencil(86, 26.5, 48, 18, "ПУСК", "#f6efcf", "#4d5632") +
-    // beacon, and a second small gauge beside it
-    `<g transform="translate(95 58)"><rect x="-13" y="0" width="26" height="6" rx="2" fill="#30363b"/><path d="M-11 0V-8A11 11 0 0 1 11 -8V0Z" fill="#ff8a2a" stroke="#30363b" stroke-width="1.800"/>` +
-    `<g clip-path="url(#con-dome)"><g class="con-sweep"><rect x="-4.500" y="-20" width="9" height="21" fill="#fff3b0" opacity=".9"/><rect x="-9" y="-20" width="4.500" height="21" fill="#ffd257" opacity=".55"/></g></g>` +
-    `<path d="M-11 0V-8A11 11 0 0 1 11 -8V0" fill="none" stroke="#30363b" stroke-width="1.800"/></g>` +
-    gauge(122, 50, 10.5, "n2") +
-    // the duck general
-    (withGeneral === false ? "" : `<g class="con-gen" transform="translate(-6 54) scale(.8)">${duckInner("general")}</g>`) +
-    // key switch
-    `<g transform="translate(108 107)">${stencil(-17, -27, 34, 9.500, "КЛЮЧ", "#17170f", "#9aa4a9")}<circle r="15" fill="#30363b"/><circle r="11.500" fill="#c9d0d4" stroke="#17170f" stroke-width="1.200"/><path d="M0 -9V9" stroke="#17170f" stroke-width="3" stroke-linecap="round" class="con-slot"/>` +
-    `<g class="con-key"><path d="M0 4V-13" stroke="#17170f" stroke-width="6.400" stroke-linecap="round"/><path d="M0 4V-13" stroke="#f3c23a" stroke-width="3.600" stroke-linecap="round"/><circle cy="-19" r="7" fill="#f3c23a" stroke="#17170f" stroke-width="1.600"/><circle cy="-20" r="2.400" fill="#9aa4a9" stroke="#17170f" stroke-width="1.200"/></g></g>` +
-    // the strip the open lid stands over (engraved chevrons say which way it flips), the well, the button
-    `<rect x="150" y="9" width="76" height="22" rx="6" fill="#8c969b" stroke="#77818a" stroke-width="1.200"/><path d="M178 24.500l4 -4l4 4M190 24.500l4 -4l4 4M178 18.500l4 -4l4 4M190 18.500l4 -4l4 4" fill="none" stroke="#6d777d" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round"/>` +
-    `<rect x="137" y="39" width="102" height="84" rx="11" fill="url(#hz)" stroke="#17170f" stroke-width="2.200"/><rect x="145" y="46" width="86" height="70" rx="9" fill="#23272b" stroke="#17170f" stroke-width="1.600"/>` +
-    `<ellipse cx="188" cy="86" rx="33" ry="29.500" fill="#0e0f0c"/><g class="con-btn"><circle cx="188" cy="84.500" r="30" fill="#7d1410"/>${launchFace(188, 80, 30)}` +
-    // pressed in: a shadow falls across the top of the red rim (never on the yellow inset or the trefoil)
-    `<path class="con-sunk" d="M159.300 78A29 29 0 0 1 216.700 78A31 31 0 0 0 159.300 78Z" fill="#3d0806" fill-opacity=".62"/></g>` +
-    // the staple on the panel that the padlock goes through
-    `<rect x="182.500" y="117.500" width="11" height="7.500" rx="3.200" fill="#30363b" stroke="#c9d0d4" stroke-width="1.600"/>` +
-    // the cap, closed: a rounded square of clear plastic with a raised top face, edge highlights, a soft
-    // reflection in the corner (off the trefoil), and the hasp tab on its bottom edge
-    `<g class="con-cap"><rect x="148" y="42" width="80" height="78" rx="13" fill="#cfeeff" fill-opacity=".13" stroke="#fff" stroke-opacity=".95" stroke-width="2.400"/>` +
-    `<rect x="155" y="49" width="66" height="64" rx="8" fill="#fff" fill-opacity=".05" stroke="#fff" stroke-opacity=".5" stroke-width="1.300"/>` +
-    `<path d="M151.500 45.500l5 5M224.500 45.500l-5 5M151.500 116.500l5 -5M224.500 116.500l-5 -5" stroke="#fff" stroke-opacity=".45" stroke-width="1.200" stroke-linecap="round"/>` +
-    `<path d="M221 59V105a8 8 0 0 1 -8 8H165" fill="none" stroke="#63a6cf" stroke-opacity=".6" stroke-width="1.600" stroke-linecap="round"/>` +
-    `<path d="M158 54H166.500L159.500 68H158Z" fill="#fff" opacity=".5"/><path d="M169.500 53.500H173.500L166.500 67H162.500Z" fill="#fff" opacity=".24"/><path d="M216 101q2.500 6 -4 8.500" fill="none" stroke="#fff" stroke-opacity=".4" stroke-width="2" stroke-linecap="round"/>` +
-    `<path d="M179.500 113h17v10a4 4 0 0 1 -4 4h-9a4 4 0 0 1 -4 -4Z" fill="#c9d0d4" stroke="#30363b" stroke-width="1.400" stroke-linejoin="round"/><rect x="183.500" y="118.500" width="9" height="5.500" rx="2.600" fill="#30363b"/></g>` +
-    // the cap, open: the same lid standing up above the button, seen in perspective (wide at the hinge,
-    // narrower at its free edge, where the hasp tab now points up). Never a sliver: 40 units tall.
-    `<g class="con-lid"><path d="M148 40L156.300 7.800Q158 1 165 1H211Q218 1 219.700 7.800L228 40Z" fill="#cfeeff" fill-opacity=".34" stroke="#fff" stroke-opacity=".95" stroke-width="2.400" stroke-linejoin="round"/>` +
-    `<path d="M155.500 36L162 11.500Q163.200 7 168 7H208Q212.800 7 214 11.500L220.500 36Z" fill="#fff" fill-opacity=".1" stroke="#fff" stroke-opacity=".55" stroke-width="1.300" stroke-linejoin="round"/>` +
-    `<path d="M150 38.500l5 -2.500M226 38.500l-5 -2.500M160.500 4.500l3 3.500M215.500 4.500l-3 3.500" stroke="#fff" stroke-opacity=".5" stroke-width="1.200" stroke-linecap="round"/>` +
-    `<path d="M214 11.500L220.500 36" stroke="#63a6cf" stroke-opacity=".7" stroke-width="1.600" stroke-linecap="round"/>` +
-    `<path d="M168 11H176L170 32H162Z" fill="#fff" opacity=".5"/><path d="M179.500 11H183L177 32H173.500Z" fill="#fff" opacity=".26"/>` +
-    `<path d="M180.500 2.500v-4.500a3.500 3.500 0 0 1 3.500 -3.500h8a3.500 3.500 0 0 1 3.500 3.500v4.500Z" fill="#c9d0d4" stroke="#30363b" stroke-width="1.400" stroke-linejoin="round"/><rect x="184.500" y="-3.800" width="7" height="2.800" rx="1.400" fill="#30363b"/></g>` +
-    // the hinge along the cap's top edge
-    `<rect x="160" y="35" width="56" height="9" rx="4" fill="#c9d0d4" stroke="#30363b" stroke-width="1.600"/><circle cx="168" cy="39.500" r="1.700" fill="#30363b"/><circle cx="208" cy="39.500" r="1.700" fill="#30363b"/>` +
-    // the padlock: a steel shackle through the staple and a brass body. Unlocked, the whole lock swings on
-    // the staple and the body drops off the shackle's free leg, so the open shackle shows a clear gap.
-    `<g class="con-lock"><g class="con-shk"><path d="M180.500 139V126a7.500 7.500 0 0 1 15 0V133" fill="none" stroke="#17170f" stroke-width="5.800" stroke-linecap="round"/><path d="M180.500 139V126a7.500 7.500 0 0 1 15 0V133" fill="none" stroke="#e3e8ec" stroke-width="2.800" stroke-linecap="round"/></g>` +
-    `<g class="con-pad"><rect x="174" y="130.500" width="28" height="17" rx="4" fill="#f3c23a" stroke="#17170f" stroke-width="1.700"/><path d="M178 134h20" stroke="#ffe58f" stroke-width="1.600" stroke-linecap="round"/>` +
-    `<circle cx="188" cy="138" r="2.500" fill="#17170f"/><rect x="186.900" y="138.200" width="2.200" height="5.800" rx="1.100" fill="#17170f"/></g></g>` +
-    `</svg>`;
-}
-// The small brass and hazard plates that sit beside the console.
-const plateSvg = (txt, kind) => kind === "hazard"
-  ? `<svg class="plate hz" viewBox="0 0 132 26" aria-hidden="true"><rect x="1" y="1" width="130" height="24" rx="4" fill="url(#hz)" stroke="#17170f" stroke-width="1.600"/><rect x="18" y="4" width="96" height="18" rx="3" fill="#17170f"/>${stencil(25, 18.500, 82, 14, txt, "#f7c61d", "#17170f")}</svg>`
-  : `<svg class="plate br" viewBox="0 0 132 26" aria-hidden="true"><rect x="1" y="1" width="130" height="24" rx="4" fill="#d8b24a" stroke="#5b4513" stroke-width="1.600"/><circle cx="8" cy="13" r="2" fill="#8a6c22"/><circle cx="124" cy="13" r="2" fill="#8a6c22"/>${stencil(18, 18.500, 96, 14, txt, "#3b2c0a")}</svg>`;
-
-// A mushroom cloud made of rubber ducks, for the board's rm -rf moment. Pure decoration.
-function duckCloudSvg(cls) {
-  const rub = (x, y, s, r, i) => `<g class="cl-d" style="--i:${i}"><g transform="translate(${x} ${y}) rotate(${r}) scale(${s})"><path d="M-9 4C-13 4 -15 -1 -11 -4C-7 -6 -4 -3 -3 -1C-1 -1 1 -2 1 -6C1 -12 13 -12 13 -5C13 -2 11 0 9 1C11 6 7 10 0 10C-5 10 -9 8 -9 4Z" fill="#ffd42a" ${sk(1.5)}/>` +
-    `<path d="M12 -6.500L17.500 -5L12.500 -2.500Z" fill="#ff7a2e" ${sk(1.2)}/><circle cx="8" cy="-7" r="1.500" fill="${OL}"/></g></g>`;
-  const cap = [[150,74,2.1,-8],[108,92,1.8,10],[194,90,1.9,-14],[76,118,1.7,-6],[226,116,1.7,8],[128,124,2,4],[176,126,2,-10],[150,104,2.2,6],[100,148,1.6,12],[204,148,1.6,-12],[56,146,1.4,-16],[246,144,1.4,14],[152,150,1.8,0],[124,60,1.5,12],[180,58,1.5,-10],[88,84,1.3,-20],[216,82,1.3,18]];
-  const stem = [[150,186,1.7,6],[140,214,1.5,-10],[160,240,1.5,10],[146,266,1.6,-4],[156,292,1.5,8],[136,300,1.3,-14],[168,304,1.3,14]];
-  const foot = [[84,330,1.4,-8],[112,322,1.5,6],[190,322,1.5,-6],[218,330,1.4,10],[150,326,1.7,0],[56,338,1.1,-14],[246,338,1.1,12]];
-  let i = 0;
-  return `<svg class="cloud ${cls || ""}" viewBox="0 0 300 350" aria-hidden="true">` +
-    `<path d="M150 22C196 16 244 44 262 86C290 96 296 140 268 156C240 176 196 172 180 160C176 200 172 262 190 312C204 322 226 322 250 334C200 346 100 346 50 334C74 322 96 322 110 312C128 262 124 200 120 160C104 172 60 176 32 156C4 140 10 96 38 86C56 44 104 16 150 22Z" fill="#ffb48a" stroke="#e8794f" stroke-width="3" stroke-linejoin="round"/>` +
-    `<path d="M150 40C186 36 222 56 238 88C258 96 264 124 246 138C226 150 192 148 176 138C160 148 140 148 124 138C108 148 74 150 54 138C36 124 42 96 62 88C78 56 114 36 150 40Z" fill="#ffd2b0"/>` +
-    `<g class="cl-cap">${cap.map(c => rub(c[0], c[1], c[2], c[3], i++)).join("")}</g><g class="cl-stem">${stem.map(c => rub(c[0], c[1], c[2], c[3], i++)).join("")}</g><g>${foot.map(c => rub(c[0], c[1], c[2], c[3], i++)).join("")}</g>` +
-    `<g class="cl-up">${rub(60, 60, 1.1, -20, 3)}${rub(250, 50, 1, 16, 7)}${rub(150, 6, 1.2, 4, 11)}</g></svg>`;
-}
