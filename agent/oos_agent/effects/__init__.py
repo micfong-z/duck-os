@@ -7,6 +7,7 @@ price all follow from the class attributes."""
 from __future__ import annotations
 
 from ..inputpipe import InputState
+from .audio import effects as audio_effects
 from .clocks import ClockSwarm
 from .color import ColorSwap
 from .display import CursorLag, CursorMirror, ScreenFreeze, WindowDrift
@@ -27,4 +28,5 @@ def build(state: InputState, screen) -> list:
         *[FakeRm(state)],                                                              # terminal.py
         *[ColorSwap()],                                                           # color.py
         *[ClockSwarm()],                                                          # clocks.py
+        *audio_effects(),                                                         # audio.py (only where PipeWire is installed)
     ]

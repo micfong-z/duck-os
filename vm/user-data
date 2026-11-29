@@ -163,9 +163,15 @@ packages:
   # looking at input devices
   - evtest
   - libinput-tools
-  # audio
+  # audio. pipewire-bin runs the audio lag troll's filter (pipewire -c) and has pw-cli;
+  # pulseaudio-utils has pactl, which the troll uses to find its sink (audio.py, issue #65).
+  # pipewire-audio conflicts with the real pulseaudio, so PipeWire is the only server apps can
+  # reach: with both installed, systemd enables both pulse sockets and either may win.
   - pipewire
+  - pipewire-audio
+  - pipewire-bin
   - pipewire-pulse
+  - pulseaudio-utils
   - wireplumber
   # access from the host
   - openssh-server
