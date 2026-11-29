@@ -56,6 +56,7 @@ BASE_TROLLS = ("window.drift", "input.key_lag", "input.backspace_betrayal", "inp
 NEVER_ESCALATE = {"terminal.fake_rm", "display.freeze"}   # penalties or one-shots, not background trolls
 ROUND_TRIES = 4                # trolls a round step tries in turn when one cannot start
 START_FAILED = {"plugin_error", "unknown_effect"}         # the agent could not start that effect; another may start
+NOTHING_STARTS = {"busy", "held", "agent_offline", "agent_timeout", "stale_epoch"}   # no other effect would start either
 FAILED_REST_S = 60             # rounds and penalties skip an effect this long after it could not start
 RESYNC_REST_S = 120            # the round brings back a troll the volunteer resynced only after this (or if nothing else fits)
 CHALLENGE = {"bpm": 100, "beats": 8, "tolerance_ms": 120, "need": 6}
@@ -464,6 +465,9 @@ class Room:
             targets = self.on_screen()
             if not targets:
                 return "nothing_to_fix"
+            # A one-shot (the Frozen screen, 8 s) is over before a challenge on it could end, so a pass would
+            # remove nothing: target a troll that stays on, and the one-shot only if nothing else is on.
+            targets = [a for a in targets if a["effect"] not in NEVER_ESCALATE] or targets
             target = max(targets, key=lambda a: self.started.get(a["activation"], 0))
             name = self.name_of(target["effect"])
             cid = f"ch_{self.n}_{secrets.token_hex(2)}"
@@ -528,8 +532,10 @@ class Room:
             if code == "ok":
                 ch["penalty"] = self.name_of(effect)
                 return
-            if code not in START_FAILED:
+            if code in NOTHING_STARTS:
                 break                                         # full, held or no answer: another would fare no better
+            # Otherwise only this one is out: it could not start, or a buy that held the lock turned it (or
+            # something in its exclusive group) on after the options were drawn. Try the next.
         self.say("No penalty could start this time")
 
     def unlocked(self, effect: dict) -> bool:
@@ -762,10 +768,10 @@ async def handle_operator(msg: dict) -> str:
     if t == "op.stop_all":
         await room.stop_all("Operator")
     elif t == "op.resume":
-        room.held = False
+        if room.round_on:          # still on after the panic chord: a full step first, not what ran out while held.
+            room.next_troll_at = time.monotonic() + room.round_step_s   # Before held goes: the round loop may tick
+        room.held = False                                               # while the resume below waits for its ack
         await room.command({"t": "resume", "epoch": room.epoch})
-        if room.round_on:          # still on after the panic chord: a full step first, not what ran out while held
-            room.next_troll_at = time.monotonic() + room.round_step_s
         room.say("Operator: resumed")
     elif t == "op.pause":
         room.paused = bool(msg.get("on"))

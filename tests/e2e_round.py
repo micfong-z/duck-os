@@ -136,11 +136,34 @@ async def run():
     snap = await op.until(lambda s: bool(s["active"]), 3)
     check("  ... so Resume brings no troll back", snap is None, str([a["name"] for a in (snap or {}).get("active", [])]))
 
-    # --- ending the round ---------------------------------------------------
-    await op.call(t="op.fire", effect="input.stale_click")
+    # --- ending a live round ------------------------------------------------
+    # STOP ALL ended the round above, so start another to end it the normal way.
+    await op.call(t="op.config", round_step_s=120)           # the step is still 5 from above: no escalation here
+    check("a new round after STOP ALL", await op.call(t="op.round", on=True) == "ok")
+    check("  ... an operator troll in it", await op.call(t="op.fire", effect="input.stale_click") == "ok")
+    snap = await op.until(lambda s: s["room"]["round"]["on"]
+                          and any(a["effect"] == "input.stale_click" for a in s["active"]), 3)
+    stale = next((a for a in (snap or {}).get("active", []) if a["effect"] == "input.stale_click"), {})
+    check("  ... stays on, with the round's cap of 8", stale.get("remaining_ms", 0) > 300_000
+          and (snap or {}).get("room", {}).get("cap") == 8,
+          f"{stale.get('remaining_ms', 0) // 1000} s left, cap {(snap or {}).get('room', {}).get('cap')}")
+    seen = max((f["n"] for f in (snap or op.snap)["feed"]), default=0)
     check("end the round", await op.call(t="op.round", on=False) == "ok")
     snap = await op.until(lambda s: not s["room"]["round"]["on"] and not s["active"], 5)
     check("ending it switches every troll off", snap is not None)
+    room = (snap or op.snap)["room"]
+    over = [f["text"] for f in (snap or op.snap)["feed"] if f["n"] > seen and "Round over" in f["text"]]
+    check("  ... says 'Round over', and the cap is back to max_concurrent", over and room["cap"] == room["max_concurrent"],
+          f"{over}, cap {room['cap']} of {room['max_concurrent']}")
+    check("  ... and the agent's normal time limits are back",
+          await op.call(t="op.fire", effect="input.stale_click", ttl_ms=600_000) == "ok")
+    snap = await op.until(lambda s: any(a["effect"] == "input.stale_click" for a in s["active"]), 3)
+    stale = next((a for a in (snap or {}).get("active", []) if a["effect"] == "input.stale_click"), {})
+    check("  ... (10 min asked, at most 60 s given)", 0 < stale.get("remaining_ms", 0) <= 60_000,
+          f"{stale.get('remaining_ms', 0) // 1000} s left")
+    if stale:
+        await op.call(t="op.disable", activation=stale["activation"])
+    await op.until(lambda s: not s["active"], 3)
     keylog_window()                                          # the round's trolls may have moved focus
     before_keys = len(log_lines())
     rfb.tap(XK_SPACE)

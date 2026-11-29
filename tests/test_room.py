@@ -711,6 +711,84 @@ async def hello_while_held():
         await server.close()
 
 
+class Picks:
+    """Forces the penalty's draw: shuffle puts `first` at the front, and the rm -rf roll never comes up."""
+    def __init__(self, first):
+        self.first = first
+
+    def __enter__(self):
+        self.old = oos_server.random.shuffle, oos_server.random.random
+        oos_server.random.shuffle = lambda xs: xs.sort(key=lambda e: e != self.first)
+        oos_server.random.random = lambda: 1.0
+
+    def __exit__(self, *exc):
+        oos_server.random.shuffle, oos_server.random.random = self.old
+
+
+async def a_penalty_after_a_concurrent_buy():
+    """The penalty's options are drawn before it waits for the room's lock. A phone's buy holding that lock can
+    turn on the first pick meanwhile: the penalty must move on to the next one, not announce PENALTY! with
+    nothing behind it."""
+    room, rt, agent, t = make(Slow("x.s", 0.2), Tracked("x.c"))
+    await room.fire("x.a", "The OS")
+    await room.request_challenge("The volunteer")
+    sess = phone()
+    with Picks("x.s"):
+        buy = asyncio.create_task(room.fire("x.s", sess["nick"], sess=sess))
+        await asyncio.sleep(0)                            # the buy holds the lock while x.s takes 0.2 s to start
+        await room.challenge_result({"challenge": room.challenge["id"], "passed": False, "score": 1})
+        code = await buy
+    said = [f["text"] for f in room.feed]
+    check("a buy turns on the penalty's first pick first: the penalty lands on another troll",
+          code == "ok" and room.challenge.get("penalty") in ("B", "C") and len(rt.active) == 3,
+          f"buy {code}, penalty {room.challenge.get('penalty')}, running {effects(room)}")
+    check("  ... and the feed never says none could start", not any("penalty could start" in s for s in said), str(said[-3:]))
+    await rt.stop_all("test")
+
+
+async def resume_while_the_round_ticks():
+    """Resume after the panic chord, in a round whose countdown ran out while held: the round loop can tick
+    while Resume waits for the agent's ack. It must not fire a troll at that moment."""
+    room, rt, agent, t = make()
+    await room.set_round(True)
+    await room.fire("x.a", "The OS")
+    await rt.stop_all("panic", hold=True)                 # the panic chord: the agent holds by itself
+    due(room)                                             # the countdown ran out during the hold
+    agent.background = True                               # Resume's ack comes later, as over a real socket
+    resume = asyncio.create_task(oos_server.handle_operator({"t": "op.resume"}))
+    await asyncio.sleep(0)                                # Resume is waiting for its ack...
+    await room._round_tick()                              # ...when the round loop ticks
+    code = await resume
+    await settle()
+    check("Resume after the panic chord: no troll fires while its ack is on the way",
+          code == "ok" and not room.active and not rt.active, f"{code} {effects(room)}")
+    left = room.next_troll_at - time.monotonic()
+    check("  ... the next one waits a full step", left > room.round_step_s - 1, f"{left:.1f} s")
+    agent.background = False
+    await rt.stop_all("test")
+
+
+async def f9_skips_a_one_shot():
+    """A phone's Frozen screen keeps its own 8 s in a round, so it is gone before a challenge on it could end:
+    F9 targets a troll that stays on instead. With nothing else on, it may still target the one-shot."""
+    room, rt, agent, t = make(Freeze())
+    await room.set_round(True)
+    await room.fire("x.a", "The OS")
+    sess = phone()
+    await room.fire("display.freeze", sess["nick"], sess=sess)  # the newest troll on screen
+    code = await room.request_challenge("The volunteer")
+    check("F9 with a Frozen screen and a troll on: the challenge targets the troll", code == "ok"
+          and room.challenge.get("effect") == "x.a", f"{code} {room.challenge.get('effect')}")
+    await rt.stop_all("test")
+
+    room, rt, agent, t = make(Freeze())
+    await room.fire("display.freeze", "Operator")
+    code = await room.request_challenge("The volunteer")
+    check("  ... with only the Frozen screen on, F9 still has a target", code == "ok"
+          and room.challenge.get("effect") == "display.freeze", f"{code} {room.challenge.get('effect')}")
+    await rt.stop_all("test")
+
+
 async def main():
     await resync_during_the_show()
     await resync_skips_paused_and_solo()
@@ -722,7 +800,8 @@ async def main():
     for test in (a_won_resync_sticks, countdown_during_a_challenge, a_slow_page_cannot_freeze_the_rest,
                  activation_ids_survive_a_server_restart, a_failed_start_does_not_stall_the_round,
                  stop_all_ends_the_round, recharge_line_once, penalty_wording, a_frozen_screen_bought_in_a_round,
-                 a_slow_start_is_answered, hello_while_held):
+                 a_slow_start_is_answered, hello_while_held, a_penalty_after_a_concurrent_buy,
+                 resume_while_the_round_ticks, f9_skips_a_one_shot):
         try:
             await test()
         except Exception as exc:                          # one broken case must not hide the others' results
