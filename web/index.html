@@ -328,6 +328,27 @@ main { flex:1; padding:10px 10px 18px; }
   .wallet { height:44px; } .count b { font-size:30px; } .loaf { height:34px; }
   .fix { min-height:44px; padding:3px 8px 3px 12px; } .fix .t { font-size:17px; } .fix .cost { padding:4px 10px; }
 }
+
+/* ---- page effects (issue #110): a few trolls reach the phones too. pageFx() puts one class on <html> per
+   running effect id and takes it off the moment the id leaves active[]. Only #app changes, never the JK card. ---- */
+#app { transition:filter 1.2s ease; }
+html.fx-colour #app { filter:hue-rotate(180deg) saturate(1.25); }             /* every colour swaps round; brightness stays */
+/* Upside down: #app becomes its own viewport-sized scroller first, so the turn pivots on the screen's middle and
+   the pinned header and dock stay on screen (upside down). Taps still land where the finger is. */
+html.fx-flip #app { position:fixed; inset:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; transform:rotate(180deg); animation:fx-flip-in .9s ease-in-out; }
+@keyframes fx-flip-in { from { transform:rotate(0deg); } to { transform:rotate(180deg); } }
+html.fx-backwards #app, html.fx-backwards #app *:not(svg):not(svg *) { direction:rtl; unicode-bidi:bidi-override; }   /* every line reads backwards */
+
+/* ---- JK WE GOT YOU: while the desktop says "jk we got you" at the end of rm -rf / (room.joke_ms) ---- */
+.jk { position:fixed; inset:0; z-index:100; display:grid; place-items:center; padding:16px; background:rgba(17, 26, 68, .62); pointer-events:none; }
+.jk[hidden] { display:none; }
+.jk-card { display:grid; justify-items:center; text-align:center; transform:rotate(-4deg); animation:jk-in .5s cubic-bezier(.3, 1.5, .6, 1) both, jk-wob 2.6s ease-in-out .5s infinite alternate; }
+.jk-card .dk { width:min(34vw, 150px); height:min(34vw, 150px); margin-bottom:-6px; }
+.jk-card b { display:block; font-weight:700; line-height:.9; color:var(--butter); paint-order:stroke; -webkit-text-stroke:4px var(--denim-deep); text-shadow:5px 6px 0 var(--coral); }
+.jk-card .jk1 { font-size:min(36vw, 190px); letter-spacing:.02em; }
+.jk-card .jk2 { font-size:min(11vw, 64px); margin-top:6px; white-space:nowrap; }
+@keyframes jk-in { from { transform:scale(.4) rotate(-14deg); opacity:0; } to { transform:scale(1) rotate(-4deg); opacity:1; } }
+@keyframes jk-wob { from { transform:rotate(-4deg); } to { transform:rotate(3deg) scale(1.03); } }
 </style>
 </head>
 <body>
@@ -357,6 +378,7 @@ main { flex:1; padding:10px 10px 18px; }
     <button id="fix" class="fix off" type="button"></button>
   </footer>
 </div>
+<div id="jk" class="jk" role="status" aria-live="assertive" hidden></div>
 <script>
 // ---- OUT OF SYNC: shared data helpers (inlined into every page by build.py) ----
 const NUKE = "terminal.fake_rm";            // not a duck: the launch console
@@ -376,7 +398,8 @@ const SHORT = {
   "input.layout_drift":"Keyboard turns Dvorak", "input.backspace_betrayal":"Backspace retypes", "window.drift":"Window floats off",
   "display.freeze":"Screen freezes", "display.cursor_lag":"Arrow trails behind", "display.cursor_mirror":"Arrow on the wrong side",
   "app.stutter":"App keeps freezing", "display.color_swap":"Colours go wrong", "time.clock_swarm":"Wrong clocks everywhere",
-  "audio.lag":"Sound arrives late", "audio.skip":"Sound sticks and skips", "network.reorder":"Packets arrive shuffled", "terminal.fake_rm":"Deletes everything (not really)"
+  "audio.lag":"Sound arrives late", "audio.skip":"Sound sticks and skips", "network.reorder":"Packets arrive shuffled", "terminal.fake_rm":"Deletes everything (not really)",
+  "display.flip":"Screen turns upside down", "input.reverse_typing":"Typing comes out backwards", "display.window_trail":"Windows leave a trail"
 };
 const ownKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);    // a lookup that a key like "constructor" cannot fool
 const shortCopy = m => (ownKey(SHORT, m.effect) && SHORT[m.effect]) || String(m.description || "").split(/\s+/).slice(0, 5).join(" ").replace(/[.,;:]+$/, "");
@@ -747,6 +770,34 @@ const DK = {
       `<path d="M95 38L99 34L97 32L101.5 28.5" fill="none" ${sk(1.6)}/></g></g>` +
       `<g class="a-late"><path d="M111 47L115 51L111 55M116 47L120 51L116 55" fill="none" ${sk(2)}/></g>` },
 
+  // Ruddy duck (chestnut, black cap, white cheek, sky-blue bill) turned right over, feet in the air, inside two
+  // arrows that slowly go round: the screen is upside down
+  flip: { body:"#a8552f", wing:"#8f4526", head:"#a8552f", bill:"#5fb4f0", feet:"#7f8aa8", tint:"#dff1ff", gaze:[-1.2, 1.2], fit:"translate(117 119) rotate(180) scale(.92)",
+    hm:`<path d="M40 34C46 14 88 12 96 30C80 26 56 27 40 34Z" fill="#2b2a3a"/><ellipse cx="57" cy="56" rx="9" ry="7" fill="#fffdf6"/>`,
+    bm:`<path d="M64.5 64C68 78 67 94 62 108" fill="none" stroke="#c97a4c" stroke-width="2.6" opacity=".8"/>`,
+    front:`<g class="a-wheel"><path d="M10 64A50 50 0 0 1 56 10" fill="none" ${sk(2.4)}/><path d="M50 4L57 10L50 16" fill="none" ${sk(2.4)}/>` +
+      `<path d="M110 56A50 50 0 0 1 64 110" fill="none" ${sk(2.4)}/><path d="M70 116L63 110L70 104" fill="none" ${sk(2.4)}/></g>` },
+
+  // Shoveler (green head, white chest, chestnut flanks) facing the wrong way, its letter tiles mirrored and in
+  // reverse order: typing comes out backwards
+  reverse_typing: { body:"#fffdf6", wing:"#8fb3d9", head:"#1f6b4a", bill:"#2b2a3a", feet:"#ff9a2e", iris:"#ffd23f", tint:"#ffe6cc", fit:"translate(116 14) scale(-.9 .9)",
+    bm:`<path d="M24 86C34 96 52 100 70 96L68 108C50 110 32 106 22 98Z" fill="#b5532c"/><path d="${BACK_D}" fill="#2b2a3a" opacity=".85"/>`,
+    hm:`<ellipse cx="56" cy="30" rx="10" ry="5" fill="#4fae8c" opacity=".55" transform="rotate(-25 56 30)"/>`,
+    front:tile(34, 4, -16, "A", "a-jug j0") + tile(68, -8, 6, "B", "a-jug j1") + tile(102, 6, 18, "C", "a-jug j2") +
+      `<path d="M46 -3C52 -8 56 -9 58 -9M80 -8C86 -7 90 -4 93 -1" fill="none" ${sk(1.8)} stroke-dasharray="1 4.5"/>` },
+
+  // Mallard drake (green head, white collar, grey body) gliding along with an app window, both leaving a trail
+  // of fading ghost copies behind them that catch up late: laggy windows
+  window_trail: { body:"#c9ccd4", wing:"#a9adb8", head:"#2f8a4f", bill:"#ffd23f", feet:"#ff9a2e", tint:"#e6f0ff", gaze:[1.5, -0.3], fit:"translate(10 6) scale(.88)",
+    bm:`<path d="${CHEST_D}" fill="#7a4a3a"/><path d="M28 66C22 70 18 76 18 82" fill="none" stroke="#2b2a3a" stroke-width="3" stroke-linecap="round"/>`,
+    hm:`<ellipse cx="56" cy="30" rx="10" ry="5" fill="#6fd39a" opacity=".55" transform="rotate(-25 56 30)"/>`,
+    neck:`<path d="M46 66C60 73 78 73 92 66" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/>`,
+    behind:`<g class="a-lagm">` +
+      [[-30, ".18"], [-16, ".34"]].map(([dx, o]) => `<g transform="translate(${dx} 2)" opacity="${o}"><path d="${BODY_D}" fill="#e6f0ff" ${sk(1.8)} stroke-dasharray="3 4"/>` +
+        `<circle cx="68" cy="44" r="27" fill="#e6f0ff" ${sk(1.8)} stroke-dasharray="3 4"/><rect x="88" y="74" width="30" height="24" rx="4" fill="#e6f0ff" ${sk(1.6)} stroke-dasharray="3 4"/></g>`).join("") + `</g>`,
+    front:`<g transform="rotate(6 103 86)"><rect x="88" y="74" width="30" height="24" rx="4" fill="#fff" ${sk()}/><path d="M89 81V79A4 4 0 0 1 93 75H113A4 4 0 0 1 117 79V81Z" fill="#6aa9ff"/><path d="M88 81H118" ${sk(1.4)}/>` +
+      `<circle cx="92.500" cy="78.200" r="1.300" fill="#ff6b5e"/><circle cx="96.500" cy="78.200" r="1.300" fill="#ffd23f"/><path d="M93 88H112M93 92.500H106" fill="none" stroke="#c9cfe6" stroke-width="2" stroke-linecap="round"/></g>` },
+
   // Any effect the page has no duck for yet
   generic: { body:"#fff0c4", wing:"#f6dfa0", bill:"#ffab2e", feet:"#ff9a2e", tint:"#e6e2d6",
     front:`<g transform="translate(101 17) rotate(10)"><circle r="13.500" fill="#fff6e4" ${sk()}/><text y="6.500" text-anchor="middle" font-weight="700" font-size="19" fill="${OL}">?</text></g>` },
@@ -783,7 +834,8 @@ const SPECIES_OF = {
   "input.stale_click":"stale_click", "input.drunk_cursor":"drunk_cursor", "input.layout_drift":"layout_drift",
   "input.backspace_betrayal":"backspace_betrayal", "window.drift":"window_drift", "display.freeze":"freeze",
   "display.cursor_lag":"cursor_lag", "display.cursor_mirror":"cursor_mirror", "app.stutter":"stutter",
-  "display.color_swap":"colour_swap", "time.clock_swarm":"clock_swarm", "audio.lag":"audio_lag", "audio.skip":"audio_skip", "network.reorder":"reorder"
+  "display.color_swap":"colour_swap", "time.clock_swarm":"clock_swarm", "audio.lag":"audio_lag", "audio.skip":"audio_skip", "network.reorder":"reorder",
+  "display.flip":"flip", "input.reverse_typing":"reverse_typing", "display.window_trail":"window_trail"
 };
 
 // One duck, as the inner SVG of a 120 x 120 box. o.mood "sleep" closes the eyes and drops the props.
@@ -1732,10 +1784,31 @@ function setLine(cls, text) {                                 // cls null: hidde
   if (cls != null) { l.className = cls; l.textContent = text; }
 }
 
+// ================= phone: page effects and the joke (issue #110) =================
+// A few trolls reach the phones too: one class on <html> per running effect id here, from the snapshot's
+// active[] (ids, never names), off the moment the id leaves it (STOP ALL, panic, the end) or the link drops.
+// A troll paused while rm -rf / has the screen is off too. The board does Colours only; never the operator.
+const PAGE_FX = { "display.color_swap":"fx-colour", "display.flip":"fx-flip", "input.reverse_typing":"fx-backwards" };
+function pageFx(active) {
+  const on = new Set(active.filter(a => !a.paused).map(a => a.effect));
+  for (const id of Object.keys(PAGE_FX)) document.documentElement.classList.toggle(PAGE_FX[id], on.has(id));
+}
+// JK WE GOT YOU on every phone while the desktop says "jk we got you" (room.joke_ms, counted down from the
+// snapshot's arrival). Its words go in only while it shows, so nothing gives it away beforehand.
+function showJoke(on) {
+  const el = $("jk");
+  if (on === !el.hidden) return;                    // toggled, never rebuilt each tick: the entrance plays once
+  el.innerHTML = on ? `<div class="jk-card">${duckSvg("happy", "", 4)}<b class="jk1">JK</b><b class="jk2">WE GOT YOU</b></div>` : "";
+  el.hidden = !on;
+}
+
 // ================= phone: render(snapshot, ageMs) =================
 function render(snap, age) {
   state.snap = snap; state.age = age;
   const ctx = context(), room = ctx.room, now = performance.now();
+  const linked = state.link === "ok";
+  pageFx(linked ? snap.active : []);
+  showJoke(linked && numOr(room.joke_ms, 0) - age > 0);
   $("nick").textContent = ctx.you.nick;
 
   // the Bread meter: ten slices of ten credits, the last one part filled, and the exact number

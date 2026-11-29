@@ -813,6 +813,53 @@ async def round_full_flag():
         oos_server.ROUND_MAX_CONCURRENT = saved
 
 
+async def the_joke_reaches_the_pages():
+    """Issue #110: when the desktop says "jk we got you", the agent sends event "joke" (core.emit), and every
+    snapshot carries room.joke_ms (time left, 0 when none) so every phone and the board say it too. Capped at
+    10 s; STOP ALL, panic, a new round, the end of rm -rf /, and an agent that goes or comes back clear it."""
+    from oos_agent import core
+    room, rt, agent, t = make()
+    joke_ms = lambda: room.snapshot("player", None)["room"]["joke_ms"]        # noqa: E731
+    check("joke_ms is 0 when nothing is joking", joke_ms() == 0, str(joke_ms()))
+    saved = core.EMIT
+    core.EMIT = lambda ev: room.joke(ev) if ev.get("kind") == "joke" else None   # as ws_agent routes it
+    try:
+        await room.fire(NUKE, "Penalty")
+        t["nuke"].emit({"kind": "joke", "ms": 4000})                            # what FakeRm._joke sends
+        check("event joke sets joke_ms on every snapshot", 3500 < joke_ms() <= 4000
+              and 3500 < room.snapshot("board", None)["room"]["joke_ms"] <= 4000, str(joke_ms()))
+        check("  ... and wakes the broadcaster", room.dirty.is_set())
+        t["nuke"].done.set()
+        await settle()
+        check("the end of the rm -rf show clears it", joke_ms() == 0 and NUKE not in effects(room), str(joke_ms()))
+    finally:
+        core.EMIT = saved
+    room.joke({"kind": "joke", "ms": 60_000})
+    check("joke_ms is capped at 10 s", 9000 < joke_ms() <= 10_000, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": "soon"})
+    check("a bad ms falls back to 4 s, never raises", 3000 < joke_ms() <= 4000, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": -5})
+    check("a negative ms shows nothing", joke_ms() == 0, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": 4000})
+    await room.stop_all("Operator")
+    check("STOP ALL clears it", joke_ms() == 0, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": 4000})
+    check("  ... and no joke starts while everything is held", joke_ms() == 0, str(joke_ms()))
+    await oos_server.handle_operator({"t": "op.resume"})
+    room.joke({"kind": "joke", "ms": 4000})
+    await rt.stop_all("panic", hold=True)
+    await settle()
+    check("panic (both Shifts+Esc) clears it", room.held and joke_ms() == 0, str(joke_ms()))
+    await oos_server.handle_operator({"t": "op.resume"})
+    room.joke({"kind": "joke", "ms": 4000})
+    await oos_server.handle_operator({"t": "op.reset_round"})
+    check("a new round (reset) clears it", joke_ms() == 0, str(joke_ms()))
+    room.joke({"kind": "joke", "ms": 4000})
+    await room.set_round(True)
+    check("starting a round clears it", joke_ms() == 0, str(joke_ms()))
+    await room.stop_all("Operator")
+
+
 async def main():
     await resync_during_the_show()
     await resync_skips_paused_and_solo()
@@ -825,7 +872,7 @@ async def main():
                  activation_ids_survive_a_server_restart, a_failed_start_does_not_stall_the_round,
                  stop_all_ends_the_round, recharge_line_once, penalty_wording, a_frozen_screen_bought_in_a_round,
                  a_slow_start_is_answered, hello_while_held, a_penalty_after_a_concurrent_buy,
-                 resume_while_the_round_ticks, f9_skips_a_one_shot, round_full_flag):
+                 resume_while_the_round_ticks, f9_skips_a_one_shot, round_full_flag, the_joke_reaches_the_pages):
         try:
             await test()
         except Exception as exc:                          # one broken case must not hide the others' results

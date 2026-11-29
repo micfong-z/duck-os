@@ -93,5 +93,30 @@
   "name": "nuke_paused",
   "title": "rm -rf / playing, others paused",
   "notes": "The nuke has the screen: the other trolls are paused (timers still run) and every buy waits until it ends."
+ },
+ {
+  "name": "fx_colour",
+  "title": "Colour swap on the audience too",
+  "notes": "display.color_swap runs: the phone and the board swap their colours round (html.fx-colour) until it leaves active[]."
+ },
+ {
+  "name": "fx_flip",
+  "title": "Upside down on the phones",
+  "notes": "display.flip runs: the phone page turns upside down (html.fx-flip); the board does not."
+ },
+ {
+  "name": "fx_backwards",
+  "title": "Backwards typing on the phones",
+  "notes": "input.reverse_typing runs: the phone's text reads backwards (html.fx-backwards); the board does not."
+ },
+ {
+  "name": "fx_all",
+  "title": "Every page effect at once",
+  "notes": "Colour swap, upside down and backwards typing together, plus Laggy windows (no page effect)."
+ },
+ {
+  "name": "joke",
+  "title": "JK WE GOT YOU",
+  "notes": "The desktop says 'jk we got you' at the end of rm -rf /: every phone and the board show it for room.joke_ms (3.6 s left; gone from &t=3600). Colour swap is paused while the nuke has the screen, so its page effect is off."
  }
 ]

@@ -475,6 +475,7 @@ class FakeRm(Effect):
         await self._open_screens(user)
         for s in self.screens:
             s.write(b"\x1b[1;33mjk we got you\x1b[0m\r\n\r\n" + s.prompt + b"\x1b[?25h")
+        self.emit({"kind": "joke", "ms": int(self.JOKE_S * 1000)})       # every phone and the board say it too
         await asyncio.sleep(self.JOKE_S)
         self._close_terminals()
         await self._refocus()

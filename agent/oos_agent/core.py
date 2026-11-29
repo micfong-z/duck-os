@@ -20,6 +20,19 @@ GLOBAL_MAX_TTL_MS = 60_000
 ROUND_MAX_TTL_MS = 600_000          # during a round trolls stay on until resynced, but never past this
 TEST_MAX_TTL_MS = 3_600_000         # TEMPORARY (test mode): the limit while test mode is on
 
+# The one way an effect can tell the control server something happened (issue #110): __main__.py sets EMIT
+# to put an "event" frame in the agent's outbox. emit() never raises and never waits, so a missing or broken
+# link can never delay or break an effect's show.
+EMIT: Optional[Callable[[dict], None]] = None
+
+
+def emit(event: dict) -> None:
+    try:
+        if EMIT is not None:
+            EMIT(dict(event))
+    except Exception as exc:
+        log.warning("could not send the event %r: %s", event, exc)
+
 
 @dataclass
 class Param:
@@ -60,6 +73,11 @@ class Effect:
 
     async def stop(self) -> None:
         raise NotImplementedError
+
+    @staticmethod
+    def emit(event: dict) -> None:
+        """Tells the control server something happened (core.emit). Never raises."""
+        emit(event)
 
     async def played(self) -> None:
         """For a solo effect: return once its show is over; the effect then ends by itself.

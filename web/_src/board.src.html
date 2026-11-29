@@ -192,6 +192,22 @@ html, body { height:100%; overflow:hidden; }
 .jside .pills { display:flex; flex-wrap:wrap; align-items:center; gap:14px; margin-top:24px; }
 .jside .cast { display:flex; align-items:flex-end; gap:6px; margin-top:auto; padding-bottom:8px; border-bottom:4px dashed var(--stitch); }
 .jside .cast .dk { width:186px; height:186px; }
+
+/* ---- page effects (issue #110): while Colours gone wrong runs, the board's colours swap round too. pageFx()
+   puts the class on <html> and takes it off the moment the effect leaves active[]. Brightness stays. ---- */
+#stage { transition:filter 1.2s ease; }
+html.fx-colour #stage { filter:hue-rotate(180deg) saturate(1.25); }
+/* ---- JK WE GOT YOU: while the desktop says "jk we got you" at the end of rm -rf / (room.joke_ms) ---- */
+.jk { position:fixed; inset:0; z-index:100; display:grid; place-items:center; background:rgba(17, 26, 68, .6); pointer-events:none; }
+.jk[hidden] { display:none; }
+.jk-card { display:flex; align-items:center; gap:2vw; transform:rotate(-3deg); animation:jk-in .6s cubic-bezier(.3, 1.5, .6, 1) both, jk-wob 2.8s ease-in-out .6s infinite alternate; }
+.jk-card .dk { width:min(24vw, 42vh); height:min(24vw, 42vh); flex:none; }
+.jk-card span { display:grid; justify-items:center; text-align:center; }
+.jk-card b { display:block; font-weight:700; line-height:.88; color:var(--butter); paint-order:stroke; -webkit-text-stroke:min(.5vw, 9px) var(--denim-deep); text-shadow:.5vw .6vw 0 var(--coral); }
+.jk-card .jk1 { font-size:min(26vw, 46vh); }
+.jk-card .jk2 { font-size:min(9vw, 16vh); margin-top:1vh; white-space:nowrap; }
+@keyframes jk-in { from { transform:scale(.4) rotate(-12deg); opacity:0; } to { transform:scale(1) rotate(-3deg); opacity:1; } }
+@keyframes jk-wob { from { transform:rotate(-3deg); } to { transform:rotate(2deg) scale(1.03); } }
 </style>
 </head>
 <body>
@@ -240,6 +256,7 @@ html, body { height:100%; overflow:hidden; }
     </div>
   </div>
 </div>
+<div id="jk" class="jk" role="status" aria-live="assertive" hidden></div>
 <script>
 /*@shared.js*/
 /*@ducks.js*/
@@ -401,9 +418,29 @@ function paintBare() {
 }
 const CH_STATES = ["running", "passed", "failed", "lost"];
 
+// ================= board: page effects and the joke (issue #110) =================
+// Colours gone wrong swaps the board's colours too: a class on <html> while display.color_swap is in active[]
+// (by id), off the moment it leaves (STOP ALL, panic, the end) or the link drops. The phone does more.
+const PAGE_FX = { "display.color_swap":"fx-colour" };
+function pageFx(active) {
+  const on = new Set(active.filter(a => a.paused !== true).map(a => a.effect));
+  for (const id of Object.keys(PAGE_FX)) document.documentElement.classList.toggle(PAGE_FX[id], on.has(id));
+}
+// JK WE GOT YOU while the desktop says "jk we got you" (room.joke_ms, counted down from the snapshot's arrival).
+// Its words go in only while it shows, so nothing gives it away beforehand.
+function showJoke(on) {
+  const el = $("jk");
+  if (on === !el.hidden) return;                    // toggled, never rebuilt each tick: the entrance plays once
+  el.innerHTML = on ? `<div class="jk-card">${duckSvg("happy", "big", 4)}<span><b class="jk1">JK</b><b class="jk2">WE GOT YOU</b></span></div>` : "";
+  el.hidden = !on;
+}
+
 // ================= board: render(snapshot, ageMs) =================
 function render(snap, age) {
   state.snap = snap; state.age = age;
+  const linked = state.link === "ok";
+  pageFx(linked ? snap.active : []);
+  showJoke(linked && bNum(snap.room.joke_ms) - age > 0);
   const room = snap.room, rnd = room.round && typeof room.round === "object" ? room.round : {}, n = snap.active.length, effs = effectsOf(snap);
   const ch = room.challenge && CH_STATES.includes(room.challenge.state) ? room.challenge : null;      // cancelled (or a state this page does not know) shows nothing
 

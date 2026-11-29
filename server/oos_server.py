@@ -66,6 +66,7 @@ CHALLENGE = {"bpm": 100, "beats": 8, "tolerance_ms": 120, "need": 6}
 CHALLENGE_COOLDOWN_S = 20
 FAKE_RM, FAKE_RM_CHANCE = "terminal.fake_rm", 0.03
 SOLO_ROUND_COOLDOWN_S = 180    # in a round, phones get the rm -rf (a solo effect) once per demo
+JOKE_DEFAULT_MS, JOKE_MAX_MS = 4000, 10_000   # how long the pages say JK WE GOT YOU (event "joke"), and the cap
 
 ADJECTIVES = ("Wobbly Calm Laggy Sleepy Jumpy Dizzy Brave Quiet Fuzzy Rapid Mellow Sneaky "
               "Jolly Drifty Bouncy Patient Giddy Loopy Nimble Soggy").split()
@@ -115,12 +116,29 @@ class Room:
         self.resynced: dict = {}        # effect id -> monotonic time the round may bring it back after a won resync
         self.recharge_said = 0.0        # the challenge_ready_at that "Resync recharging" was said for
         self.trolls = 0                 # trolls that have run this round, from anyone (unlocks)
+        self.joke_until = 0.0           # monotonic: every phone and the board say JK WE GOT YOU until then
         self.dirty = asyncio.Event()
         self.lock = asyncio.Lock()
 
     # ---- helpers -----------------------------------------------------------
     def online(self) -> bool:
         return self.agent is not None and time.monotonic() - self.agent_seen < AGENT_TIMEOUT_S
+
+    def joke(self, event: dict) -> None:
+        """The desktop shows "jk we got you" (the end of rm -rf /) for event["ms"]: the pages show it too."""
+        try:
+            ms = max(0, min(JOKE_MAX_MS, int(event.get("ms", JOKE_DEFAULT_MS))))
+        except (TypeError, ValueError):
+            ms = JOKE_DEFAULT_MS
+        if self.held:
+            return                                            # a stop or panic already cleared the desktop
+        self.joke_until = time.monotonic() + ms / 1000
+        self.dirty.set()
+
+    def clear_joke(self) -> None:
+        if self.joke_until:
+            self.joke_until = 0.0
+            self.dirty.set()
 
     def say(self, text: str) -> None:
         self.feed_n += 1
@@ -174,6 +192,8 @@ class Room:
         if held and not self.held:
             self.say("PANIC: everything stopped and held")
             self.end_challenge("cancelled")                   # the agent dropped it with no result
+        if held:
+            self.clear_joke()                                 # panic (or a hold) cleared the desktop's joke too
         self.held = held
         self.dirty.set()
 
@@ -184,6 +204,8 @@ class Room:
             if self.round_on and self.one_show(effect["id"]):
                 wait = max(wait, SOLO_ROUND_COOLDOWN_S)       # it ends itself now, so it could come back mid-demo
             self.cooldown[effect["id"]] = time.monotonic() + wait
+        if event.get("effect") == FAKE_RM:
+            self.clear_joke()                                 # its show is over (or it was stopped): so is the joke
         self.by.pop(event.get("activation"), None)
         self.started.pop(event.get("activation"), None)
         if event.get("reason") == "deadman":
@@ -301,6 +323,7 @@ class Room:
         self.epoch += 1
         self.held = True
         self.end_challenge("cancelled")
+        self.clear_joke()
         was_round, self.round_on = self.round_on, False
         self.say(f"{who}: STOP ALL" + (". The round is over" if was_round else ""))
         await self.command({"t": "stop_all", "epoch": self.epoch, "hold": True})
@@ -396,6 +419,7 @@ class Room:
             self.challenge, self.challenge_ready_at = None, 0.0
             self.failed.clear()
             self.resynced.clear()
+            self.clear_joke()
             self.say(f"ROUND STARTED: a new troll every {self.round_step_s} s. Press F9 to fight back")
         else:
             self.end_challenge("cancelled")
@@ -577,7 +601,8 @@ class Room:
                                    "next_troll_ms": max(0, int((self.next_troll_at - now) * 1000)) if self.round_on else None,
                                    # At the cap, a due step adds nothing: pages say "waiting for a free slot".
                                    "full": self.round_on and len(self.active) >= self.concurrency_cap()},
-                         "challenge": self.challenge_view(now)},
+                         "challenge": self.challenge_view(now),
+                         "joke_ms": max(0, int((self.joke_until - now) * 1000))},
                 "menu": menu, "active": active, "feed": self.feed[-8:]}
         sess = self.sessions.get(sid) if sid else None
         if sess:
@@ -798,6 +823,7 @@ async def handle_operator(msg: dict) -> str:
         room.resynced.clear()
         room.challenge_ready_at = 0.0
         room.trolls = 0                                       # locked trolls lock again
+        room.clear_joke()
         now = time.monotonic()
         for sess in room.sessions.values():
             sess["credits"], sess["at"] = float(WALLET_START), now
@@ -853,6 +879,7 @@ async def ws_agent(request: web.Request) -> web.StreamResponse:
                     await ws.send_json({"v": 1, "t": "round", "id": f"c_round_{room.epoch}_{secrets.token_hex(2)}",
                                         "on": room.round_on})
                 room.end_challenge("lost")
+                room.clear_joke()
                 room.say(f"Agent connected with {len(room.manifest)} effects")
                 if room.older_agent():
                     print("the agent is older than this server (no solo flag): run vm/agent", flush=True)
@@ -868,12 +895,15 @@ async def ws_agent(request: web.Request) -> web.StreamResponse:
                 room.ended(msg)
             elif t == "event" and msg.get("kind") == "resync_request":
                 asyncio.create_task(room.request_challenge("The volunteer"))
+            elif t == "event" and msg.get("kind") == "joke":
+                room.joke(msg)
             elif t == "event" and msg.get("kind") == "challenge_result":
                 asyncio.create_task(room.challenge_result(msg))
     finally:
         if room.agent is ws:
             room.agent = None
             room.active = []
+            room.clear_joke()
             room.say("Agent disconnected")
     return ws
 
