@@ -38,6 +38,9 @@ vec4 window_shader() {
 
 XFWM_COMPOSITING = ["xfconf-query", "-c", "xfwm4", "-p", "/general/use_compositing"]
 RESTORE_NOTE = "/tmp/oos-compositor-restore"    # xfwm4's setting to put back, while we hold it
+# An overlay layer with this WM_CLASS instance holds a copy of the screen taken while picom recoloured
+# it (a frozen screen over the colour swap): picom draws it as it is, never recolouring it again.
+SHADED_COPY = "freeze-shaded"
 
 
 def _cm_owner() -> int:
@@ -49,6 +52,43 @@ def _cm_owner() -> int:
         return int(getattr(owner, "id", owner) or 0)
     finally:
         d.close()
+
+
+FIRST_FRAME_S = 1.0     # the longest start() waits for picom's first painted frame
+
+
+def _sample() -> Optional[list]:
+    """Some 5000 pixels spread over the screen, as (r, g, b), or None if the screen cannot be read.
+    24-bit screens only (Xvnc and the VM's Xorg both are)."""
+    try:
+        from Xlib import X, display as xdisplay
+        d = xdisplay.Display()
+        try:
+            root = d.screen().root
+            g = root.get_geometry()
+            out = []
+            for k in range(18):
+                data = root.get_image(0, g.height * (2 * k + 1) // 36, g.width, 1, X.ZPixmap, 0x00FFFFFF).data
+                out += [(data[i + 2], data[i + 1], data[i]) for i in range(0, len(data) - 3, 16)]
+            return out
+        finally:
+            d.close()
+    except Exception:
+        return None
+
+
+def _painted(before: Optional[list], now: Optional[list]) -> bool:
+    """Has picom drawn its first recoloured frame? Until then the screen still shows the old picture
+    (Xorg) or black (Xvnc, and Xorg a moment later). A channel swap moves every colourful pixel, so
+    most of them must have moved, and not to black. With too few colourful pixels to tell, the
+    screen only has to be lit. If the screen cannot be read, the answer is yes: never hold a start."""
+    if not before or not now or len(before) != len(now):
+        return True
+    colourful = [(b, n) for b, n in zip(before, now) if max(b) - min(b) >= 30]
+    if len(colourful) < 50:
+        return any(n != (0, 0, 0) for n in now) or all(b == (0, 0, 0) for b in before)
+    moved = sum(1 for b, n in colourful if n != (0, 0, 0) and max(abs(x - y) for x, y in zip(b, n)) >= 15)
+    return moved >= 0.9 * len(colourful)
 
 
 async def _until(predicate, timeout: float) -> bool:
@@ -125,16 +165,34 @@ class Compositor:
             fd, logpath = tempfile.mkstemp(prefix="oos-picom-", suffix=".log")
             os.close(fd)
             os.chmod(logpath, 0o666)
-            self.files = [path, logpath]
+            fd, plain = tempfile.mkstemp(prefix="oos-shader-plain-", suffix=".glsl")
+            with os.fdopen(fd, "w") as fh:
+                fh.write(SHADER % "rgb")            # every channel where it was (picom 12.5's "default"
+                                                    # keyword falls back to the swap shader instead)
+            os.chmod(plain, 0o644)
+            self.files = [path, logpath, plain]
+            before = await asyncio.to_thread(_sample)
             self.proc = spawn(self.user, ["picom", "--config", "/dev/null", "--backend", "glx",
-                                          "--window-shader-fg", path, "--no-fading-openclose",
+                                          "--window-shader-fg", path,
+                                          "--window-shader-fg-rule", f"{plain}:class_i = 'oos-{SHADED_COPY}'",
+                                          "--no-fading-openclose",
                                           "--log-file", logpath, "--log-level", "warn"])
             if not await _until(lambda: _cm_owner() != 0 or self.proc.poll() is not None, 5.0) \
                     or self.proc.poll() is not None:
                 raise RuntimeError("picom did not start: " + self._last_log())
+            # picom takes the screen before it has painted it. With no shader cache yet (the first
+            # start on a fresh machine) the old picture, then black, stays up for about 0.15 s, and a
+            # frozen screen copied then keeps it. Wait for the recoloured frame; nothing when warm.
+            if not await _until(lambda: self.proc.poll() is not None or _painted(before, _sample()),
+                                FIRST_FRAME_S):
+                log.warning("picom has not painted its first frame after %.1f s; going on", FIRST_FRAME_S)
         except Exception:
             await self.stop()
             raise
+
+    def running(self) -> bool:
+        """Is our picom recolouring the screen right now?"""
+        return self.proc is not None and self.proc.poll() is None
 
     def _last_log(self) -> str:
         try:
