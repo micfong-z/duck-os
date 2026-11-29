@@ -248,6 +248,22 @@ def shortcuts():
     key(st, CTRL_L, False)                              # Ctrl let go before the c
     check("a key pressed with Ctrl releases as it was pressed", key(st, "c", False) == down == ord("c"))
 
+    st = InputState(key_shift=1)
+
+    def through(sym, down=True):                        # the whole source path, intercept included
+        sym = sym if isinstance(sym, int) else ord(sym)
+        st.observe_raw_key(sym, down)
+        return None if st.intercept(sym, down) else st.map_key(sym, down)
+
+    st.input_blocked = True
+    dropped = through(CTRL_L)                           # Ctrl pressed on the fake reboot screens
+    st.input_blocked = False                            # ... and still held on the restored desktop
+    out = through("c")
+    through("c", False)
+    check("a Ctrl the desktop never got is no shortcut: c still gives d", dropped is None and out == ord("d"),
+          f"Ctrl {dropped}, c gave {chr(out) if out else out}")
+    through(CTRL_L, False)
+
     st = InputState(bksp_mode=1)
     key(st, "a")
     key(st, "a", False)

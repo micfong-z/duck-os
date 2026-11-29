@@ -150,9 +150,10 @@ class InputState:
             return self._mapped.pop(keysym, keysym)
         if keysym in self._mapped:
             return self._mapped[keysym]
-        if self._raw_down & SHORTCUT_MODIFIERS:
+        if (self._raw_down - self._swallowed) & SHORTCUT_MODIFIERS:
             # A shortcut, not typing: it keeps its key. Ctrl+C turned into Ctrl+D would end the
             # volunteer's shell and close their terminal; Ctrl+X into Ctrl+Q would quit the app.
+            # Only a modifier the desktop got counts: one pressed under input_blocked never reached it.
             self._mapped[keysym] = keysym
             return keysym
         out = self.key_remap.get(keysym, keysym)
