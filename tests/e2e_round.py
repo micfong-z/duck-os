@@ -11,7 +11,7 @@ import sys
 import time
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import SERVER, Rfb, keylog_window, log_lines, operator  # noqa: E402
+from e2e import SERVER, Client, Rfb, keylog_window, log_lines, operator  # noqa: E402
 
 XK_F9, XK_SPACE = 0xFFC6, 0x20
 results = []
@@ -36,6 +36,7 @@ async def run():
     if snap and snap["room"]["held"]:
         await op.call(t="op.resume")
     await op.call(t="op.round", on=False)
+    await op.call(t="op.test_mode", on=False)               # test mode would keep the Frozen screen on below
     await op.clear()
     await op.call(t="op.reset_round")
     await op.call(t="op.config", round_step_s=5)
@@ -54,6 +55,17 @@ async def run():
     snap = await op.until(lambda s: any(a["effect"] == "input.backspace_betrayal" for a in s["active"]))
     bksp = next((a for a in (snap or {}).get("active", []) if a["effect"] == "input.backspace_betrayal"), {})
     check("  ... with no time limit to speak of", bksp.get("remaining_ms", 0) > 300_000, f"{bksp.get('remaining_ms', 0) // 1000} s left")
+
+    # A one-shot is the exception: a phone's Frozen screen keeps its own 8 s in a round.
+    phone = await Client("player").open()
+    code = await phone.call(t="buy", effect="display.freeze")
+    snap = await op.until(lambda s: any(a["effect"] == "display.freeze" for a in s["active"]), 3)
+    frz = next((a for a in (snap or {}).get("active", []) if a["effect"] == "display.freeze"), {})
+    check("a phone's Frozen screen in a round keeps its own 8 s", code == "ok" and 0 < frz.get("remaining_ms", 0) <= 8_000,
+          f"{code}, {frz.get('remaining_ms', 0) // 1000} s left")
+    await phone.close()
+    snap = await op.until(lambda s: all(a["effect"] != "display.freeze" for a in s["active"]), 11)
+    check("  ... and it is gone after them, by itself", snap is not None)
 
     # --- a failed challenge: penalty ----------------------------------------
     before_keys = len(log_lines())
@@ -100,15 +112,29 @@ async def run():
           f"{ch.get('state')} {ch.get('score')}/{ch.get('beats')}, mean {ch.get('mean_abs_ms')} ms off")
     snap = await op.until(lambda s: all(a["name"] != target for a in s["active"]), 4)
     check("  ... and removes that troll", snap is not None, str(target))
+    left = ((snap or op.snap)["room"]["round"].get("next_troll_ms") or 0) // 1000
+    check("  ... and the round waits a full step before the next troll", left >= 110, f"next troll in {left} s (step 120 s)")
     check("Space never reached the desktop during it", "space" not in keys_since(before_keys), str(keys_since(before_keys)))
 
-    # --- the stop paths still win -------------------------------------------
+    # --- the stop paths still win, and STOP ALL ends the round ---------------
+    await op.call(t="op.config", round_step_s=5)             # a countdown left running would fire at once on Resume
     async with op.http.post(SERVER + "/api/op/stop_all") as r:
         check("STOP ALL during a round", r.status == 200)
     snap = await op.until(lambda s: s["room"]["held"] and not s["active"], 5)
     check("STOP ALL clears a round's permanent trolls", snap is not None)
+    check("  ... and ends the round, as every page shows", snap is not None and not snap["room"]["round"]["on"],
+          str((snap or {}).get("room", {}).get("round")))
+    seen = max((f["n"] for f in (snap or op.snap)["feed"]), default=0)
+    code = await op.call(t="op.round", on=False)             # what tools/demo reset sends next, still held
+    snap = await op.until(lambda s: True, 1.0) or op.snap
+    late = [f["text"] for f in snap["feed"] if f["n"] > seen and "Round over" in f["text"]]
+    check("  ... End round while held still answers ok, with no second 'Round over'", code == "ok" and not late,
+          f"{code} {late}")
+    await asyncio.sleep(6)                                   # held for longer than a round step
     await op.call(t="op.resume")
     await op.until(lambda s: not s["room"]["held"])
+    snap = await op.until(lambda s: bool(s["active"]), 3)
+    check("  ... so Resume brings no troll back", snap is None, str([a["name"] for a in (snap or {}).get("active", [])]))
 
     # --- ending the round ---------------------------------------------------
     await op.call(t="op.fire", effect="input.stale_click")

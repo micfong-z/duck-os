@@ -59,12 +59,39 @@ class Nuke(Tracked):
         await self.done.wait()
 
 
+class Broken(Tracked):
+    """A troll that cannot start, like window.drift with no window open ("no windows to move")."""
+    async def start(self, params):
+        raise RuntimeError("no windows to move")
+
+
+class Slow(Tracked):
+    """A troll that takes a while to answer, like the rm -rf pausing every troll and opening its terminal."""
+    def __init__(self, id, delay):
+        super().__init__(id)
+        self.delay = delay
+
+    async def start(self, params):
+        await asyncio.sleep(self.delay)
+        await super().start(params)
+
+
+class Freeze(Tracked):
+    """Stands in for display.freeze: a one-shot (8 s, at most 20 s) that rounds never escalate."""
+    default_duration_ms, max_duration_ms = 8_000, 20_000
+
+    def __init__(self):
+        super().__init__("display.freeze")
+
+
 class Agent:
     """Stands in for the agent's socket: every command goes to the real Runtime, and the
-    Runtime's state and events go back to the room, as __main__.Control sends them."""
+    Runtime's state and events go back to the room, as __main__.Control sends them.
+    With background set, the send returns at once and the ack comes later, as over a real socket."""
     def __init__(self, room, rt):
         self.room, self.rt, self.sent, self.events = room, rt, [], []
-        rt.on_change = lambda: room.adopt(rt.state())
+        self.background = False
+        rt.on_change = lambda: self.room.adopt(rt.state())
         rt.on_event = self._event
 
     def _event(self, ev):
@@ -77,6 +104,12 @@ class Agent:
     async def send_json(self, frame):
         self.sent.append(frame)
         self.room.agent_seen = time.monotonic()
+        if self.background:
+            asyncio.create_task(self._answer(frame))
+        else:
+            await self._answer(frame)
+
+    async def _answer(self, frame):
         t, rt = frame.get("t"), self.rt
         if t == "enable":
             ack = await rt.enable(frame.get("effect"), frame.get("params"), frame.get("ttl_ms"),
@@ -98,10 +131,11 @@ class Agent:
             future.set_result(ack)
 
 
-def make():
+def make(*extra):
     room = oos_server.Room()
     oos_server.room = room                       # handle_operator and handle_player use the global
     trolls = {"a": Tracked("x.a"), "b": Tracked("x.b"), "nuke": Nuke()}
+    trolls.update({e.id: e for e in extra})
     rt = Runtime(list(trolls.values()))
     agent = Agent(room, rt)
     room.agent, room.agent_seen = agent, time.monotonic()
@@ -345,6 +379,338 @@ async def challenge_after_stop_paths():
     check("  ... until op.reset_round", await room.request_challenge("The volunteer") == "ok")
 
 
+# ---- demo fixes from the overnight audit ----------------------------------------------------------
+
+def feed(room, word):
+    return [f["text"] for f in room.feed if word in f["text"]]
+
+
+def due(room):
+    """The round's next step is due now."""
+    room.next_troll_at = time.monotonic() - 0.1
+
+
+class Base:
+    """Puts stand-in effects at the head of the round's escalation order (BASE_TROLLS)."""
+    def __init__(self, *ids):
+        self.ids = ids
+
+    def __enter__(self):
+        self.old, oos_server.BASE_TROLLS = oos_server.BASE_TROLLS, self.ids
+
+    def __exit__(self, *exc):
+        oos_server.BASE_TROLLS = self.old
+
+
+async def a_won_resync_sticks():
+    """The challenge targets the newest troll, which is then also first in line again: a pass must not be
+    undone ~3 s later by the round turning the same troll back on."""
+    with Base("x.a", "x.b", "x.c"):
+        room, rt, agent, t = make(Tracked("x.c"))
+        await room.set_round(True)
+        await room.fire("x.a", "The OS")
+        await room.fire("x.b", "The OS")
+        room.next_troll_at = time.monotonic() + 2         # the next step comes due during the challenge
+        await room.request_challenge("The volunteer")
+        await room.challenge_result({"challenge": room.challenge["id"], "passed": True, "score": 8})
+        await settle()
+        check("a pass removes the newest troll", "x.b" not in effects(room), str(effects(room)))
+        left = room.next_troll_at - time.monotonic()
+        check("  ... and the round waits a full step after it (a breather)", left > room.round_step_s - 1, f"{left:.1f} s")
+        check("  ... and then picks another troll, not the one just resynced", room.next_troll() == "x.c",
+              str(room.next_troll()))
+        for _ in range(8):                                # the old code fired ~3 s after the pass: run past that
+            await room._round_tick()
+        check("  ... nothing comes back in the meantime", effects(room) == ["x.a"], str(effects(room)))
+        due(room)
+        await room._round_tick()
+        check("  ... at the next step the round turns on x.c", effects(room) == ["x.a", "x.c"], str(effects(room)))
+        due(room)
+        await room._round_tick()
+        check("with nothing else left, the resynced troll may come back (the round never stalls)",
+              "x.b" in effects(room), str(effects(room)))
+        await rt.stop_all("test")
+
+
+async def countdown_during_a_challenge():
+    """While a challenge runs no troll escalates. The countdown moves back by the challenge's length once,
+    instead of being pinned at 3 s (a frozen countdown on every page)."""
+    room, rt, agent, t = make()
+    await room.set_round(True)
+    await room.fire("x.a", "The OS")
+    room.next_troll_at = time.monotonic() + 5
+    await room.request_challenge("The volunteer")
+    left = room.next_troll_at - time.monotonic()
+    check("a challenge moves the next troll back by its length (8 s, +1 s for the result)", 13 < left <= 14.1, f"{left:.1f} s")
+    before = room.next_troll_at
+    room.next_troll_at = time.monotonic() + 1             # even when the step comes due mid-challenge...
+    await room._round_tick()
+    check("  ... no troll escalates while it runs", effects(room) == ["x.a"], str(effects(room)))
+    check("  ... and the countdown is not pinned to 3 s", room.next_troll_at - time.monotonic() < 1.1,
+          f"{room.next_troll_at - time.monotonic():.1f} s")
+    room.next_troll_at = before
+    await room.challenge_result({"challenge": room.challenge["id"], "passed": False, "score": 1})
+    await settle()
+    left = room.next_troll_at - time.monotonic()
+    check("after a failed challenge the countdown carries on where it was", 8 < left <= 14.1, f"{left:.1f} s")
+    await rt.stop_all("test")
+
+
+async def a_slow_page_cannot_freeze_the_rest():
+    """A phone that stops reading (out of the hotspot's range, no FIN) must never hold up the snapshots of
+    every other page: the board, the operator, the other phones."""
+    room, rt, agent, t = make()
+
+    class Page:
+        def __init__(self, stuck=False):
+            self.stuck, self.got = stuck, 0
+
+        async def send_json(self, data):
+            if self.stuck:
+                await asyncio.Event().wait()              # its buffers are full: the send never completes
+            self.got += 1
+
+    class Transport:
+        aborted = False
+
+        def abort(self):
+            self.aborted = True
+
+    timeout, oos_server.SEND_TIMEOUT_S = oos_server.SEND_TIMEOUT_S, 0.5
+    stuck, board, transport = Page(stuck=True), Page(), Transport()
+    pumps = [room.add_page(stuck, "player", None, transport), room.add_page(board, "board", None, None)]
+    loop = asyncio.create_task(room.broadcaster())
+    try:
+        for i in range(10):
+            room.say(f"line {i}")
+            await asyncio.sleep(0.3)
+        check("a page that stops reading never holds up the others", board.got >= 6, f"board got {board.got} snapshots in 3 s")
+        check("  ... it is dropped, its connection cut (abort, not a close that waits)",
+              stuck not in room.sockets and transport.aborted, f"aborted {transport.aborted}")
+        check("  ... and the board is still there", board in room.sockets)
+    finally:
+        oos_server.SEND_TIMEOUT_S = timeout
+        for task in pumps + [loop]:
+            task.cancel()
+
+
+async def activation_ids_survive_a_server_restart():
+    """The control server restarts and the agent reconnects within its dead-man, so its trolls run on. The
+    new server's activation ids must not repeat the old ones: the agent would overwrite a live troll, which
+    then answers to no stop path at all."""
+    room, rt, agent, t = make()
+    await room.fire("x.a", "The OS")
+    old = entry(room, "x.a").get("activation")
+    restarted = oos_server.Room()                         # what a restarted server starts with
+    oos_server.room, agent.room = restarted, restarted
+    restarted.agent, restarted.agent_seen, restarted.manifest = agent, time.monotonic(), room.manifest
+    restarted.adopt(rt.state())                           # the hello
+    await restarted.fire("x.b", "The OS")
+    new = entry(restarted, "x.b").get("activation")
+    check("activation ids do not repeat after a server restart", old and new and old != new, f"{old} then {new}")
+    check("  ... both trolls are on, and the agent tracks both", t["a"].running and t["b"].running
+          and len(rt.active) == 2, str(list(rt.active)))
+    await restarted.stop_all("Operator")
+    check("  ... and STOP ALL stops both", not t["a"].running and not t["b"].running)
+
+
+async def a_failed_start_does_not_stall_the_round():
+    """window.drift raises "no windows to move" when the volunteer closed every window. The round must try the
+    next troll, and skip the broken one for a while, instead of retrying it every step and never escalating."""
+    with Base("x.broken", "x.a", "x.b"):
+        room, rt, agent, t = make(Broken("x.broken"))
+        await room.set_round(True)
+        due(room)
+        await room._round_tick()
+        check("a troll that cannot start: the round turns on the next one in the same step",
+              effects(room) == ["x.a"], str(effects(room)))
+        left = room.next_troll_at - time.monotonic()
+        check("  ... and the countdown restarts as usual", left > room.round_step_s - 1, f"{left:.1f} s")
+        due(room)
+        await room._round_tick()
+        check("  ... the next step does not retry the broken one first", effects(room) == ["x.a", "x.b"],
+              str(effects(room)))
+        check("  ... which is not offered while it is resting", room.next_troll() is None, str(room.next_troll()))
+        await oos_server.handle_operator({"t": "op.reset_round"})
+        check("  ... until op.reset_round", room.next_troll() == "x.broken", str(room.next_troll()))
+        await rt.stop_all("test")
+
+
+async def stop_all_ends_the_round():
+    """STOP ALL is the emergency stop: it ends the round too, so Resume does not fire a troll within 0.5 s.
+    The operator starts a new round deliberately."""
+    room, rt, agent, t = make()
+    await room.set_round(True)
+    await room.fire("x.a", "The OS")
+    await room.stop_all("Operator")
+    await settle()                                        # the round off goes out after the stop, unawaited
+    snap = room.snapshot("operator", None)
+    check("STOP ALL ends the round", not room.round_on and snap["room"]["round"]["on"] is False, str(snap["room"]["round"]))
+    check("  ... on the agent too (normal time limits again)", not rt.round_mode)
+    check("  ... with the stop sent before the round off", [f["t"] for f in agent.sent][-2:] == ["stop_all", "round"],
+          str([f["t"] for f in agent.sent][-2:]))
+    code = await oos_server.handle_operator({"t": "op.round", "on": False})   # what tools/demo reset sends next
+    check("  ... End round after it still answers ok", code == "ok", code)
+    check("  ... and adds no second 'Round over' line", feed(room, "Round over") == [], str(feed(room, "Round over")))
+    await oos_server.handle_operator({"t": "op.resume"})
+    due(room)
+    await room._round_tick()
+    check("after Resume no troll fires", not room.active and not rt.active, str(effects(room)))
+
+    # The panic chord (the agent holds by itself) during a round, then Resume: the round goes on after a
+    # full step, not at once with whatever time had run out during the hold.
+    room, rt, agent, t = make()
+    await room.set_round(True)
+    await room.fire("x.a", "The OS")
+    await rt.stop_all("panic", hold=True)
+    due(room)
+    await room._round_tick()
+    check("panic chord in a round: nothing fires while held", not rt.active)
+    await oos_server.handle_operator({"t": "op.resume"})
+    left = room.next_troll_at - time.monotonic()
+    check("  ... Resume gives the volunteer a full step before the next troll", left > room.round_step_s - 1, f"{left:.1f} s")
+    await rt.stop_all("test")
+
+
+async def recharge_line_once():
+    """Mashing F9 during the 20 s recharge must not flood the board's feed."""
+    room, rt, agent, t = make()
+    await room.fire("x.a", "The OS")
+    await room.fire("x.b", "The OS")
+    await room.request_challenge("The volunteer")
+    await room.challenge_result({"challenge": room.challenge["id"], "passed": True, "score": 8})
+    codes = [await room.request_challenge("The volunteer") for _ in range(6)]
+    said = feed(room, "recharging")
+    check("F9 mashed during the recharge: one feed line", len(said) == 1 and set(codes) == {"cooldown"}, str(said))
+    await rt.stop_all("test")
+
+
+async def penalty_wording():
+    """A failed challenge says PENALTY! only when a penalty can start."""
+    room, rt, agent, t = make()
+    room.max_concurrent = 2
+    await room.fire("x.a", "The OS")
+    await room.fire("x.b", "The OS")                       # the room is full: no penalty can start
+    await room.request_challenge("The volunteer")
+    await room.challenge_result({"challenge": room.challenge["id"], "passed": False, "score": 1})
+    await settle()
+    check("a failed challenge in a full room does not announce a penalty", not feed(room, "PENALTY")
+          and room.challenge.get("penalty") is None, str(feed(room, "OUT OF SYNC")))
+    check("  ... it says why there is none", any("no room for a penalty" in s for s in feed(room, "OUT OF SYNC")),
+          str(feed(room, "OUT OF SYNC")))
+    await rt.stop_all("test")
+
+    room, rt, agent, t = make(Broken("x.broken"))
+    await room.fire("x.a", "The OS")
+    await room.request_challenge("The volunteer")
+    for e in ("x.b", NUKE):
+        room.failed[e] = time.monotonic() + 60             # only the broken one is left to try
+    await room.challenge_result({"challenge": room.challenge["id"], "passed": False, "score": 1})
+    await settle()
+    said = [f["text"] for f in room.feed]
+    check("a penalty that fails to start: the feed ends by saying none could start", room.challenge.get("penalty") is None
+          and "penalty could start" in said[-1], str(said[-3:]))
+    await rt.stop_all("test")
+
+    room, rt, agent, t = make()
+    await room.fire("x.a", "The OS")
+    await room.request_challenge("The volunteer")
+    await room.challenge_result({"challenge": room.challenge["id"], "passed": False, "score": 1})
+    await settle()
+    check("a penalty that lands is still announced", feed(room, "PENALTY!") and room.challenge.get("penalty"),
+          str(feed(room, "OUT OF SYNC")))
+    await rt.stop_all("test")
+
+
+async def a_frozen_screen_bought_in_a_round():
+    """The Frozen screen is a one-shot (NEVER_ESCALATE). Bought from a phone during a round it keeps its own
+    8 s, not the round's 10 min, which would leave a still picture on the projector for the whole demo."""
+    room, rt, agent, t = make(Freeze())
+    await room.set_round(True)
+    sess = phone()
+    code = await room.fire("display.freeze", sess["nick"], sess=sess)
+    left = entry(room, "display.freeze").get("remaining_ms", 0)
+    check("a phone's Frozen screen in a round: its own 8 s", code == "ok" and 0 < left <= 8_000, f"{code} {left // 1000} s")
+    line = (feed(room, "unleashed") or [""])[-1]
+    check("  ... and the feed says so", "FREEZE (8 s)" in line, line)
+    await rt.stop_all("test")
+    room, rt, agent, t = make(Freeze())
+    await room.set_round(True)
+    await room.fire("display.freeze", "Operator", ttl_ms=600_000)
+    left = entry(room, "display.freeze").get("remaining_ms", 0)
+    check("  ... an operator's in a round: at most its own 20 s", 0 < left <= 20_000, f"{left // 1000} s")
+    await room.fire("x.a", "Operator")
+    check("  ... while a normal troll still stays on", entry(room, "x.a").get("remaining_ms", 0) > 300_000)
+    await rt.stop_all("test")
+
+
+async def a_slow_start_is_answered():
+    """The rm -rf can take several seconds to answer (it pauses every troll and opens a terminal first),
+    longer than the 3 s the server used to wait: the buyer was told it failed and refunded while it played."""
+    room, rt, agent, t = make(Slow("x.slow", 3.4))
+    agent.background = True
+    sess = phone()
+    sess["credits"] = 60.0
+    t0 = time.monotonic()
+    code = await room.fire("x.slow", sess["nick"], sess=sess)
+    check("a start that takes 3.4 s is answered ok", code == "ok", f"{code} after {time.monotonic() - t0:.1f} s")
+    act = entry(room, "x.slow").get("activation")
+    check("  ... the buyer is charged once and credited", room.credits(sess) < 50       # 60 - 20, plus 1/s regen
+          and room.by.get(act) == sess["nick"] and room.trolls == 1, f"{room.credits(sess):.0f} credits, by {room.by.get(act)}")
+    check("  ... and the feed names the buyer", feed(room, f"{sess['nick']} unleashed"), str(feed(room, "unleashed")))
+    await rt.stop_all("test")
+
+    # Slower than the server waits: told it failed, refunded, and so it must not stay on either.
+    wait, oos_server.ENABLE_ACK_S = getattr(oos_server, "ENABLE_ACK_S", None), 0.3
+    try:
+        room, rt, agent, t = make(Slow("x.slow", 0.8))
+        agent.background = True
+        sess = phone()
+        code = await room.fire("x.slow", sess["nick"], sess=sess)
+        check("slower than the server waits: the buyer is told it failed", code == "agent_timeout", code)
+        check("  ... and refunded", room.credits(sess) >= 49, f"{room.credits(sess):.0f} credits")
+        await asyncio.sleep(1.0)
+        await settle()
+        check("  ... and it is not left playing (consistent with the refund)", not t["x.slow"].running
+              and not rt.active, str(list(rt.active)))
+        await rt.stop_all("test")
+    finally:
+        oos_server.ENABLE_ACK_S = wait
+
+
+async def hello_while_held():
+    """The control server restarts while the room is held (between demos): the agent's hello says held. That
+    is not a panic, so the feed (and the board, in front of the next judge) must not say PANIC."""
+    import aiohttp
+    from aiohttp import test_utils
+    token, oos_server.AGENT_TOKEN = oos_server.AGENT_TOKEN, "test-agent-token"
+    server = test_utils.TestServer(oos_server.make_app())
+    await server.start_server()
+    try:
+        async with aiohttp.ClientSession() as http:
+            ws = await http.ws_connect(server.make_url("/agent"), headers={"Authorization": "Bearer test-agent-token"})
+            rt = Runtime([Tracked("x.a")])
+            await rt.set_round(True)                      # still in a round from before the restart
+            await rt.stop_all("stop_all", epoch=3, hold=True)
+            await ws.send_json({"v": 1, "t": "hello", "id": "m_1", "min_epoch": rt.min_epoch,
+                                "manifest": rt.manifest(), "state": rt.state()})
+            frames = []
+            try:
+                while True:
+                    frames.append(await ws.receive_json(timeout=0.5))
+            except (asyncio.TimeoutError, TypeError):
+                pass
+            r = oos_server.room
+            check("hello while held: the restarted server is held", r.held)
+            check("  ... with no PANIC line in the feed", not feed(r, "PANIC"), str([f["text"] for f in r.feed]))
+            check("  ... and an agent left in round mode is told the round is off",
+                  any(f.get("t") == "round" and f.get("on") is False for f in frames), str([f.get("t") for f in frames]))
+            await ws.close()
+    finally:
+        oos_server.AGENT_TOKEN = token
+        await server.close()
+
+
 async def main():
     await resync_during_the_show()
     await resync_skips_paused_and_solo()
@@ -353,6 +719,14 @@ async def main():
     await penalty_in_a_round()
     await stop_paths_end_the_show()
     await challenge_after_stop_paths()
+    for test in (a_won_resync_sticks, countdown_during_a_challenge, a_slow_page_cannot_freeze_the_rest,
+                 activation_ids_survive_a_server_restart, a_failed_start_does_not_stall_the_round,
+                 stop_all_ends_the_round, recharge_line_once, penalty_wording, a_frozen_screen_bought_in_a_round,
+                 a_slow_start_is_answered, hello_while_held):
+        try:
+            await test()
+        except Exception as exc:                          # one broken case must not hide the others' results
+            check(f"{test.__name__} ran to the end", False, f"{type(exc).__name__}: {exc}")
 
 
 if __name__ == "__main__":
