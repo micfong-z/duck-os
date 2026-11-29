@@ -295,11 +295,14 @@ async def verify_game(sid, paused):
     if not snap:
         return
     room = snap["room"]
-    cooling = [m["effect"] for m in snap["menu"] if m["cooldown_ms"] > 0]
+    # The always-on shell trolls (ambient "always", #128) are DuckOS's own and on whenever the game is: the
+    # operator still sees them, but they are not "running" for a reset, as in tools/demo check.
+    always = {m["effect"] for m in snap["menu"] if m.get("ambient") == "always"}
+    running = [a["effect"] for a in snap["active"] if a["effect"] not in always]
+    cooling = [m["effect"] for m in snap["menu"] if m["cooldown_ms"] > 0 and m["effect"] not in always]
     check("not held, audience " + ("paused" if paused else "open") + ", no round, nothing running",
-          not room["held"] and room["paused"] == paused and not room["round"]["on"] and not snap["active"],
-          f"held {room['held']}, paused {room['paused']}, round {room['round']['on']}, "
-          f"running {[a['effect'] for a in snap['active']]}")
+          not room["held"] and room["paused"] == paused and not room["round"]["on"] and not running,
+          f"held {room['held']}, paused {room['paused']}, round {room['round']['on']}, running {running}")
     check("test mode off", not room["test_mode"] and not room.get("no_expiry"))
     check("fresh round: unlocks locked again, no cooldowns",
           room["trolls"] == 0 and not cooling and (room["challenge"] or {}).get("state") != "running",

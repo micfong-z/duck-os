@@ -110,6 +110,11 @@
   "notes": "input.reverse_typing runs: the phone's text reads backwards (html.fx-backwards); the board does not."
  },
  {
+  "name": "fx_clocks",
+  "title": "Clock swarm on the phones",
+  "notes": "time.clock_swarm runs: wrong clocks pile up under the phone's header, a mirrored pair every 2 s (1970 and its mirror first), until it leaves active[]."
+ },
+ {
   "name": "fx_all",
   "title": "Every page effect at once",
   "notes": "Colour swap, upside down and backwards typing together, plus Laggy windows (no page effect)."

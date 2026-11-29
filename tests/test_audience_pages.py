@@ -32,7 +32,8 @@ def page(name):
 
 
 phone, board, operator = page("index.html"), page("board.html"), page("operator.html")
-PHONE_FX = {"display.color_swap": "fx-colour", "display.flip": "fx-flip", "input.reverse_typing": "fx-backwards"}
+PHONE_FX = {"display.color_swap": "fx-colour", "display.flip": "fx-flip", "input.reverse_typing": "fx-backwards",
+            "time.clock_swarm": "fx-clocks"}
 
 # ---- the mechanism: one map of ids to <html> classes, read from active[] by id ----
 m = re.search(r"const PAGE_FX = (\{[^}]*\});", phone)
@@ -52,6 +53,9 @@ check("phone CSS: colour swap, upside down, backwards text",
       and "html.fx-backwards #app" in phone and "unicode-bidi:bidi-override" in phone)
 check("phone: while upside down, the NUKE jump chip scrolls #app (the scroller then), not the window",
       'if (document.documentElement.classList.contains("fx-flip"))' in phone and "app.scrollTo({ top:app.scrollTop" in phone)
+check("phone: Clock swarm piles wrong clocks under the header that never take a tap, and goes when it leaves active[]",
+      'clockSwarm(on.has("time.clock_swarm"))' in phone and re.search(r"\.clks \{[^}]*pointer-events:none", phone) is not None
+      and "clearInterval(clk.timer); clk.el.remove()" in phone and "Date.UTC(3000, 0, 1)" in phone)
 check("board CSS: colour swap only", "html.fx-colour #stage {" in board and "fx-flip" not in board and "fx-backwards" not in board)
 for name, html in (("phone", phone), ("board", board)):
     rules = re.findall(r"html\.fx-[a-z]+ [^{]*\{[^}]*\}", html)
@@ -92,7 +96,7 @@ def fixture(name):
 
 index = {f["name"] for f in json.loads((WEB / "fixtures" / "index.json").read_text())}
 for name, ids in (("fx_colour", {"display.color_swap"}), ("fx_flip", {"display.flip"}), ("fx_backwards", {"input.reverse_typing"}),
-                  ("fx_all", set(PHONE_FX))):
+                  ("fx_clocks", {"time.clock_swarm"}), ("fx_all", set(PHONE_FX) - {"time.clock_swarm"})):
     fx = fixture(name)
     running = {a["effect"] for a in fx["snapshot"]["active"]} if fx else set()
     check(f"fixture {name} runs {sorted(ids)}", fx and ids <= running and name in index, str(sorted(running)))

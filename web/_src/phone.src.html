@@ -201,6 +201,12 @@ html.fx-flip #app { position:fixed; inset:0; overflow-x:hidden; overflow-y:auto;
 @keyframes fx-flip-in { from { transform:rotate(0deg); } to { transform:rotate(180deg); } }
 html.fx-backwards #app, html.fx-backwards #app *:not(svg):not(svg *) { direction:rtl; unicode-bidi:bidi-override; }   /* every line reads backwards */
 
+/* Clock swarm (time.clock_swarm): wrong clocks pile up under the header, like the desktop's under its panel clock.
+   Outside #app, so they stay upright and readable over the other page effects; they never take a tap. */
+.clks { position:fixed; top:calc(var(--top-h, 38px) + 6px); right:8px; z-index:90; display:flex; flex-direction:column; align-items:flex-end; gap:4px; pointer-events:none; }
+.clk { font:600 13px/1.15 var(--mono); color:#fff; background:var(--denim-deep); border-radius:6px; padding:3px 8px; text-align:right; white-space:pre; font-variant-numeric:tabular-nums; animation:clk-in .35s cubic-bezier(.3, 1.6, .5, 1); }
+@keyframes clk-in { from { transform:scale(.3); } to { transform:scale(1); } }
+
 /* ---- JK WE GOT YOU: while the desktop says "jk we got you" at the end of rm -rf / (room.joke_ms) ---- */
 .jk { position:fixed; inset:0; z-index:100; display:grid; place-items:center; padding:16px; background:rgba(17, 26, 68, .62); pointer-events:none; }
 .jk[hidden] { display:none; }
@@ -416,10 +422,40 @@ function setLine(cls, text) {                                 // cls null: hidde
 // A few trolls reach the phones too: one class on <html> per running effect id here, from the snapshot's
 // active[] (ids, never names), off the moment the id leaves it (STOP ALL, panic, the end) or the link drops.
 // A troll paused while rm -rf / has the screen is off too. The board does Colours only; never the operator.
-const PAGE_FX = { "display.color_swap":"fx-colour", "display.flip":"fx-flip", "input.reverse_typing":"fx-backwards" };
+const PAGE_FX = { "display.color_swap":"fx-colour", "display.flip":"fx-flip", "input.reverse_typing":"fx-backwards", "time.clock_swarm":"fx-clocks" };
 function pageFx(active) {
   const on = new Set(active.filter(a => !a.paused).map(a => a.effect));
   for (const id of Object.keys(PAGE_FX)) document.documentElement.classList.toggle(PAGE_FX[id], on.has(id));
+  clockSwarm(on.has("time.clock_swarm"));
+}
+// Clock swarm on the phone: a mirrored pair of wrong clocks every 2 s, up to 8, each error a straight line
+// (e0 + rate * t), every pair summing to zero, so on average they are exactly right, as on the desktop. The first
+// pair: one stuck at the Unix epoch, its mirror as far ahead at double speed; then the year 3000 and its mirror.
+const DAY_MS = 864e5;
+const CLK_PAIRS = [now => [0 - now, -1], now => [Date.UTC(3000, 0, 1) - now, 2.5], () => [120 * 365.25 * DAY_MS, 6], () => [9 * DAY_MS, 40]];
+let clk = null;
+function clockSwarm(on) {
+  if (!on) { if (clk) { clearInterval(clk.timer); clk.el.remove(); clk = null; } return; }
+  if (clk) return;
+  const el = document.createElement("div");
+  el.className = "clks"; el.setAttribute("aria-hidden", "true");
+  document.body.appendChild(el);
+  clk = { el, t0: Date.now(), list: [], born: 0 };
+  const p2 = n => String(n).padStart(2, "0");
+  const fmt = ms => { const d = new Date(ms); return `${String(d.getUTCFullYear()).padStart(4, "0")}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}\n${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`; };
+  const tick = () => {
+    const now = Date.now();
+    while (clk.born < CLK_PAIRS.length && now - clk.t0 >= clk.born * 2000) {
+      const [e0, rate] = CLK_PAIRS[clk.born++](now);
+      for (const sgn of [1, -1]) {
+        const c = document.createElement("div"); c.className = "clk"; el.appendChild(c);
+        clk.list.push({ c, e0: sgn * e0, rate: sgn * rate, t0: now });
+      }
+    }
+    for (const k of clk.list) { const t = fmt(now + k.e0 + k.rate * (now - k.t0)); if (k.c.textContent !== t) k.c.textContent = t; }
+  };
+  clk.timer = setInterval(tick, 250);
+  tick();
 }
 // JK WE GOT YOU on every phone while the desktop says "jk we got you" (room.joke_ms, counted down from the
 // snapshot's arrival). Its words go in only while it shows, so nothing gives it away beforehand.
