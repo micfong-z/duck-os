@@ -87,13 +87,14 @@ urls() {
   local game="the browser desktop (the desktop address above)" warn=""
   if vm_holds_game; then
     if docker_vm_up; then
-      local port; port="$(docker port "$VM_CONTAINER" 6080/tcp 2>/dev/null | head -n 1)"; port="${port##*:}"
+      local port; port="$(docker port "$VM_CONTAINER" 6080/tcp 2>/dev/null | head -n 1 || true)"; port="${port##*:}"
       vnc="http://$host:${port:-6081}/oos.html?token=$OOS_DESKTOP_TOKEN"
       game="the VM (Docker backend, at the desktop address above)"
+      docker exec "$VM_CONTAINER" test -f /etc/oos/agent.enabled 2>/dev/null || warn=1
     elif [ -f "$VM_KEY" ]; then
       vnc="the QEMU window (the browser desktop on :6080 is off)"
       game="the VM (QEMU)"
-      qemu_guest true </dev/null 2>/dev/null || warn=1
+      qemu_guest 'systemctl is-enabled --quiet oos-agent' </dev/null 2>/dev/null || warn=1
     else
       vnc="the VM's address, which vm/up prints (the browser desktop on :6080 is off)"
       game="the VM (Docker backend)"
@@ -114,8 +115,9 @@ urls() {
   Out-of-band stop: tools/mvp panic      Panic chord in the desktop: both Shift keys + Esc
 EOF
   if [ -n "$warn" ]; then
-    echo "  WARNING: the VM holds the game but isn't running, so no desktop is playing. Start it with"
-    echo "  vm/up (its agent comes back by itself), or give the game to the browser desktop: vm/agent stop."
+    echo "  WARNING: the VM holds the game, but it isn't running or its agent is off (after vm/up --fresh,"
+    echo "  say), so no desktop is playing. vm/up, then vm/agent, gives the VM the game again;"
+    echo "  vm/agent stop gives it to the browser desktop."
   fi
   if grep -q '^OOS_BIND=0.0.0.0$' "$ENV_FILE"; then
     echo "  Reachable from this network (--lan). If another device can't connect, check the firewall"
