@@ -141,6 +141,57 @@ def sink_choice():
         beatview.run_as = real
 
 
+async def player():
+    """The tick player, with paplay itself replaced: when it starts, with what, and what it leaves."""
+    import pwd
+    saved = (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.real_sink,
+             beatview.spawn, beatview.write_ticks)
+    spawned = []
+
+    class Proc:
+        def poll(self):
+            return 0
+    try:
+        beatview.shutil.which = lambda name: "/usr/bin/paplay"
+        beatview.desktop_user = lambda: pwd.getpwuid(os.getuid())
+        beatview.sound_server = lambda user: True
+        beatview.real_sink = lambda user: "speakers"
+        beatview.spawn = lambda user, argv, **kw: (spawned.append((time.monotonic(), argv)), Proc())[1]
+        now = time.monotonic()
+        ticks = [(now + 0.3 + 0.6 * i, i >= 1) for i in range(3)]
+        t = beatview.Ticker()
+        await t.play(ticks)
+        at, argv = spawned[0] if spawned else (0, [])
+        early = ticks[0][0] - at
+        check("the player starts just ahead of the first tick", abs(early - beatview.LAUNCH_S - beatview.AUDIO_LEAD_S) < 0.01,
+              f"{early * 1000:.1f} ms ahead")
+        check("  ... pinned to the real sink", "--device=speakers" in argv and "--property=node.dont-reconnect=true" in argv
+              and "--property=node.dont-move=true" in argv, " ".join(argv[1:6]))
+        path = argv[-1] if argv else ""
+        t.proc = None                             # nothing real to kill: only the file is checked
+        t.stop()
+        await asyncio.sleep(0.2)
+        check("  ... and its file is gone after stop()", path and not os.path.exists(path))
+
+        written = []
+
+        def cancelled_meanwhile(offsets, beat):
+            written.append(saved[5](offsets, beat))
+            t2.stopped = True                     # STOP ALL lands while the file is being written
+            return written[-1]
+        beatview.write_ticks = cancelled_meanwhile
+        spawned.clear()
+        t2 = beatview.Ticker()
+        now = time.monotonic()
+        await t2.play([(now + 0.3, False), (now + 0.9, True)])
+        await asyncio.sleep(0.1)
+        check("a cancel while the tick file is written: no player, no file",
+              not spawned and written and not os.path.exists(written[0]))
+    finally:
+        (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.real_sink,
+         beatview.spawn, beatview.write_ticks) = saved
+
+
 async def without_x():
     """The agent's own wiring, with the view subscribed and no X server at all."""
     check("the view is subscribed to new challenges", beatview._on_start in challenge.ON_START)
@@ -169,6 +220,7 @@ if __name__ == "__main__":
     timeline()
     tick_file()
     sink_choice()
+    asyncio.run(player())
     asyncio.run(without_x())
     print(f"\n{sum(results)}/{len(results)} checks passed")
     sys.exit(0 if results and all(results) else 1)

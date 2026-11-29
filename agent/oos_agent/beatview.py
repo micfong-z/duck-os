@@ -389,8 +389,11 @@ class Ticker:
         ticks = [t for t in ticks if t[0] - lead > now + 0.03]     # those a player started now can make
         if not ticks or self.stopped:
             return
-        self.path = await asyncio.to_thread(write_ticks, [t - ticks[0][0] for t, _ in ticks],
-                                            [b for _, b in ticks])
+        path = await asyncio.to_thread(write_ticks, [t - ticks[0][0] for t, _ in ticks], [b for _, b in ticks])
+        if self.stopped:                                    # cancelled while it was being written
+            _reap(None, path, True)
+            return
+        self.path = path                                    # stop() removes it from here on
         await asyncio.sleep(max(0.0, ticks[0][0] - lead - time.monotonic()))
         if self.stopped:
             return
