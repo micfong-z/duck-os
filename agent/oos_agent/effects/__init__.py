@@ -11,6 +11,7 @@ from .audience import effects as audience_effects
 from .audio import effects as audio_effects
 from .clocks import ClockSwarm
 from .color import ColorSwap
+from .trail import WindowTrail
 from .display import CursorLag, CursorMirror, ScreenFreeze, WindowDrift
 from .input import (BackspaceBetrayal, DrunkCursor, KeyLag, KeyShift, LayoutDrift, MouseLag,
                     MouseMirror, StaleClick)
@@ -32,6 +33,7 @@ def build(state: InputState, screen) -> list:
         *network_effects(),                                                       # network.py (root VMs only)
         *[FakeRm(state)],                                                              # terminal.py
         *[ColorSwap()],                                                           # color.py
+        *[WindowTrail()],                                                         # trail.py
         *[ClockSwarm()],                                                          # clocks.py
         *audio_effects(),                                                         # audio.py (only where PipeWire is installed)
         *audience_effects(state),                                                 # audience.py (flip: only where X can rotate)
