@@ -174,6 +174,9 @@ class Runtime:
                 return {"ok": False, "code": "held"}
             if int(epoch or 0) < self.min_epoch:
                 return {"ok": False, "code": "stale_epoch"}
+            if activation is not None and str(activation) in self.active:
+                # Never replace a running activation: the old effect would run on outside every stop path.
+                return {"ok": False, "code": "duplicate_activation"}
             group = effect.group or effect.id
             if any((a.effect.group or a.effect.id) == group for a in self.active.values()):
                 return {"ok": False, "code": "exclusive_conflict"}
