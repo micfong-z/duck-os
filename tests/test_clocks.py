@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Unit checks for the clock swarm (agent/oos_agent/effects/clocks.py). Needs no desktop:
+
+    tools/mvp test test_clocks.py        or        PYTHONPATH=agent python3 tests/test_clocks.py
+
+  * the maths: at every instant the errors sum to zero (so the clocks' average is the true time),
+    the rates sum to zero, no error ever jumps, every clock only gets more wrong, and each new
+    clock is born on the true time with a rate faster than any clock before it;
+  * the layout: the readout's segments sit inside the readout and never touch; clocks planned on a
+    1280x720 screen never overlap each other, a panel or the screen edge;
+  * the panel clock, against a stand-in for xfconf-query: the old values are on disk before the
+    first change, stop puts every value back and deletes what was not there, and a later agent
+    repairs from the note when this one died.
+"""
+import json
+import os
+import random
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent"))
+sys.path.insert(0, "/opt/oos/agent")
+from oos_agent.effects import clocks  # noqa: E402
+
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(bool(ok))
+    print(f"{'PASS' if ok else 'FAIL'}  {name:<62} {detail}", flush=True)
+
+
+# --- the maths ---------------------------------------------------------------------------------
+
+def swarm_checks():
+    worst_sum = worst_rate_sum = worst_jump = 0.0
+    shrank = born_wrong = slow_birth = 0
+    fastest_seen = 0.0
+    for seed in range(300):
+        rng = random.Random(seed)
+        n = 2 + seed % 15
+        interval = rng.choice((3.0, 10.0, 60.0))
+        s = clocks.Swarm(n, random.Random(seed))
+        s.start(100.0)
+        last = [abs(e) for e in s.errors(100.0)]
+        t = 100.0
+        births = [100.0 + interval * (k + 1) for k in range(n - 2)]
+        end = 100.0 + interval * (n - 1) + 30
+        while t < end:
+            t += rng.uniform(0.05, 1.5)
+            while births and births[0] <= t:
+                b = births.pop(0)
+                before = s.errors(b)
+                fastest = s.fastest()
+                s.spawn(b)
+                after = s.errors(b)
+                worst_jump = max(worst_jump, max(abs(x - y) for x, y in zip(before, after)))
+                born_wrong += abs(after[-1]) > 1e-9
+                slow_birth += abs(s.rate[-1]) <= fastest
+                fastest_seen = max(fastest_seen, s.fastest())
+            errs = s.errors(t)
+            worst_sum = max(worst_sum, abs(sum(errs)) / max(1.0, max(abs(e) for e in errs)))
+            worst_rate_sum = max(worst_rate_sum, abs(sum(s.rate)))
+            now = [abs(e) for e in errs]
+            shrank += sum(1 for a, b in zip(last, now) if b < a - 1e-6)
+            last = now
+        if len(s) != n:
+            check(f"seed {seed}: {n} clocks in the end", False, f"{len(s)}")
+    check("errors sum to zero at every instant (average = true time)", worst_sum < 1e-9, f"worst relative {worst_sum:.2e}")
+    check("rates sum to zero", worst_rate_sum < 1e-6, f"worst {worst_rate_sum:.2e}")
+    check("no clock's error ever jumps when rates change", worst_jump < 1e-6, f"worst {worst_jump:.2e} s")
+    check("every new clock is born showing the true time", born_wrong == 0, f"{born_wrong} wrong")
+    check("every new clock is faster than any clock before it", slow_birth == 0, f"{slow_birth} too slow")
+    check("no clock ever heads back towards the true time", shrank == 0, f"{shrank} samples shrank")
+    check("rates stay within seconds to minutes per second", fastest_seen < 600, f"fastest {fastest_seen:.0f} s/s")
+
+    s = clocks.Swarm(2, random.Random(1))
+    s.start(0.0)
+    e = s.errors(0.0)
+    check("the pair starts at +offset and -offset, opposite rates",
+          e[0] == -e[1] and 150 <= abs(e[0]) <= 600 and s.rate[0] == -s.rate[1] and s.rate[0] * e[0] > 0,
+          f"errors {e[0]:.0f}/{e[1]:.0f} rates {s.rate[0]:.2f}/{s.rate[1]:.2f}")
+
+
+# --- the layout --------------------------------------------------------------------------------
+
+def overlaps(a, b, gap=0):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return ax < bx + bw + gap and bx < ax + aw + gap and ay < by + bh + gap and by < ay + ah + gap
+
+
+def layout_checks():
+    bad = []
+    for d in range(clocks.D_MIN, clocks.D_MAX + 1):
+        lay = clocks.layout(d)
+        px, py, pw, ph = lay["pill"]
+        rects = [r for digit in lay["segments"] for r in digit.values()] + lay["colons"]
+        inside = all(px <= x and x + w <= px + pw and py <= y and y + h <= py + ph and w >= 1 and h >= 1
+                     for x, y, w, h in rects)
+        apart = not any(overlaps(a, b) for i, a in enumerate(rects) for b in rects[i + 1:])
+        clear = py - d / 2 > 0.8 * d / 2 + 1          # the hands (0.8 r) never reach the readout
+        if not (inside and apart and clear and len(lay["segments"]) == 6 and (lay["w"], lay["h"]) == clocks.size(d)):
+            bad.append(d)
+    check("readout segments inside the readout, apart, clear of the hands", not bad, f"bad sizes {bad[:5]}")
+
+    worst = []
+    for n in range(2, 17):
+        for seed in range(20):
+            area = (6, 33, 1268, 632)                  # 1280x720 minus a 27 px panel and a 49 px dock
+            d, spots = clocks.plan(random.Random(seed), area, n)
+            w, h = clocks.size(d)
+            rects = [(x, y, w, h) for x, y in spots]
+            fits = all(area[0] <= x and x + w <= area[0] + area[2] and area[1] <= y and y + h <= area[1] + area[3]
+                       for x, y, w, h in rects)
+            apart = not any(overlaps(a, b, clocks.GAP - 1) for i, a in enumerate(rects) for b in rects[i + 1:])
+            if not (fits and apart and len(spots) == n):
+                worst.append((n, seed))
+        if n in (2, 10, 16):
+            check(f"{n} clocks on 1280x720: face diameter", clocks.D_MIN <= d <= clocks.D_MAX and (n > 10 or d >= 150),
+                  f"{d} px")
+    check("planned clocks never overlap, and stay off the panels and edges", not worst, f"bad {worst[:5]}")
+
+
+# --- the panel clock ---------------------------------------------------------------------------
+
+class FakeXfconf:
+    """Just enough of xfconf-query for PanelClock, over a dict {property: value}."""
+
+    def __init__(self, props, note):
+        self.props, self.note, self.down, self.calls = dict(props), note, False, []
+        self.note_before_first_set = None
+
+    def __call__(self, user, argv, timeout):
+        self.calls.append(argv)
+        assert argv[:3] == ["xfconf-query", "-c", "xfce4-panel"], argv
+        args = argv[3:]
+        if self.down:
+            return subprocess.CompletedProcess(argv, 1, "", "Failed to connect to the session bus")
+        if args == ["-l", "-v"]:
+            width = max(len(k) for k in self.props) + 2
+            out = "".join(f"{k:<{width}}{v}\n" for k, v in sorted(self.props.items()))
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        prop = args[1]
+        missing = subprocess.CompletedProcess(argv, 1, "", f'Property "{prop}" does not exist on channel "xfce4-panel".\n')
+        if len(args) == 2:
+            return subprocess.CompletedProcess(argv, 0, self.props[prop] + "\n", "") if prop in self.props else missing
+        if args[2] == "-r":
+            self.props.pop(prop, None)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        value = args[-1][len("--set="):]
+        if self.note_before_first_set is None:
+            self.note_before_first_set = os.path.exists(self.note)
+        if "--create" in args or prop in self.props:
+            self.props[prop] = value
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return missing
+
+
+BASE = {"/panels/panel-1/plugin-ids": "[1,8]", "/plugins/plugin-1": "applicationsmenu",
+        "/plugins/plugin-8": "clock"}
+
+
+def panel_checks():
+    tmp = tempfile.mkdtemp(prefix="oos-test-clocks-")
+    note = os.path.join(tmp, "restore.json")
+    clocks.desktop_user = lambda: "demo"            # recover() asks who the desktop user is
+
+    # Defaults: none of the clock's properties exist, so stop must delete what start created.
+    fake = FakeXfconf(BASE, note)
+    panel = clocks.PanelClock(fake, note)
+    hidden = panel.hide("demo")
+    blank = {p: fake.props.get(p) for p in ("/plugins/plugin-8/mode", "/plugins/plugin-8/digital-time-format",
+                                            "/plugins/plugin-8/digital-date-format")}
+    check("defaults: the clock goes blank (digital, both formats a space)",
+          hidden and blank == {"/plugins/plugin-8/mode": "2", "/plugins/plugin-8/digital-time-format": " ",
+                               "/plugins/plugin-8/digital-date-format": " "}, str(blank))
+    check("defaults: the restore note is on disk before the first change", fake.note_before_first_set is True)
+    with open(note) as fh:
+        saved = json.load(fh)["props"]
+    check("defaults: the note says none of them existed", all(v[0] is False for v in saved.values()), str(saved))
+    check("defaults: stop puts back exactly what was there", panel.restore() and fake.props == BASE,
+          str(sorted(set(fake.props) ^ set(BASE))))
+    check("defaults: the note is gone after stop", not os.path.exists(note))
+    check("defaults: stop is safe twice", panel.restore() and fake.props == BASE)
+
+    # A customised clock: analogue mode and a time format with spaces round it.
+    custom = dict(BASE, **{"/plugins/plugin-8/mode": "0", "/plugins/plugin-8/digital-time-format": " %H:%M:%S  ",
+                           "/plugins/plugin-8/tooltip-format": "%A"})
+    fake = FakeXfconf(custom, note)
+    panel = clocks.PanelClock(fake, note)
+    panel.hide("demo")
+    check("custom: analogue mode is forced to digital while blank", fake.props["/plugins/plugin-8/mode"] == "2")
+    panel.restore()
+    check("custom: every value back byte for byte, spaces included", fake.props == custom,
+          repr(fake.props.get("/plugins/plugin-8/digital-time-format")))
+
+    # The agent dies with the clock blank: a new agent's PanelClock repairs from the note.
+    fake = FakeXfconf(custom, note)
+    clocks.PanelClock(fake, note).hide("demo")
+    clocks.PanelClock(fake, note).recover()
+    check("agent died: the next agent puts the clock back from the note", fake.props == custom and not os.path.exists(note))
+
+    # xfconf is gone when stopping: the note stays, a new start leaves the panel alone (it must not
+    # save the blank as the "original"), and recovery later restores the real originals.
+    fake = FakeXfconf(custom, note)
+    panel = clocks.PanelClock(fake, note)
+    panel.hide("demo")
+    fake.down = True
+    check("xfconf down at stop: restore reports failure, note kept", not panel.restore() and os.path.exists(note))
+    fake.down = False
+    calls = len(fake.calls)
+    again = panel.hide("demo")
+    check("note still waiting: a new start does not touch the panel", not again and len(fake.calls) == calls)
+    panel.recover()
+    check("later recovery restores the real originals", fake.props == custom and not os.path.exists(note))
+
+    # No clock in the panel, or xfconf unreachable at start: nothing is written, nothing changes.
+    fake = FakeXfconf({"/plugins/plugin-1": "applicationsmenu"}, note)
+    check("no clock plugin: nothing to blank, no note", not clocks.PanelClock(fake, note).hide("demo")
+          and not os.path.exists(note) and fake.props == {"/plugins/plugin-1": "applicationsmenu"})
+    fake = FakeXfconf(BASE, note)
+    fake.down = True
+    check("xfconf unreachable at start: no note, no change", not clocks.PanelClock(fake, note).hide("demo")
+          and not os.path.exists(note))
+
+    # Two clocks in two panels: both blank, both back.
+    two = dict(BASE, **{"/plugins/plugin-20": "clock", "/plugins/plugin-20/digital-date-format": "%d"})
+    fake = FakeXfconf(two, note)
+    panel = clocks.PanelClock(fake, note)
+    panel.hide("demo")
+    both = fake.props["/plugins/plugin-8/digital-time-format"] == " " == fake.props["/plugins/plugin-20/digital-time-format"]
+    panel.restore()
+    check("two clock plugins: both blank, both back", both and fake.props == two)
+
+
+def manifest_checks():
+    m = clocks.ClockSwarm.manifest(clocks.ClockSwarm.__new__(clocks.ClockSwarm))
+    check("manifest: id, category, tier, params", m["id"] == "time.clock_swarm" and m["category"] == "time"
+          and m["tier"] == 2 and m["params"]["interval_s"] == {"min": 3, "max": 60, "default": 10, "unit": "s"}
+          and m["params"]["max_clocks"]["min"] == 2 and m["params"]["max_clocks"]["max"] == 16, str(m["params"]))
+
+
+if __name__ == "__main__":
+    swarm_checks()
+    layout_checks()
+    panel_checks()
+    manifest_checks()
+    print(f"\n{sum(results)}/{len(results)} checks passed")
+    sys.exit(0 if results and all(results) else 1)

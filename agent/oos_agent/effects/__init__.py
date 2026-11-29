@@ -7,6 +7,7 @@ price all follow from the class attributes."""
 from __future__ import annotations
 
 from ..inputpipe import InputState
+from .clocks import ClockSwarm
 from .color import ColorSwap
 from .display import CursorLag, CursorMirror, ScreenFreeze, WindowDrift
 from .input import (BackspaceBetrayal, DrunkCursor, KeyLag, KeyShift, LayoutDrift, MouseLag,
@@ -25,4 +26,5 @@ def build(state: InputState, screen) -> list:
         *[AppStutter()],                                                          # system.py
         *[FakeRm(state)],                                                              # terminal.py
         *[ColorSwap()],                                                           # color.py
+        *[ClockSwarm()],                                                          # clocks.py
     ]
