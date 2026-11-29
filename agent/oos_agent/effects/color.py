@@ -38,8 +38,8 @@ vec4 window_shader() {
 
 XFWM_COMPOSITING = ["xfconf-query", "-c", "xfwm4", "-p", "/general/use_compositing"]
 RESTORE_NOTE = "/tmp/oos-compositor-restore"    # xfwm4's setting to put back, while we hold it
-# An overlay layer by this name holds a copy of the screen taken while picom recoloured it (a frozen
-# screen over the colour swap): picom draws it as it is, never recolouring it a second time.
+# An overlay layer with this WM_CLASS instance holds a copy of the screen taken while picom recoloured
+# it (a frozen screen over the colour swap): picom draws it as it is, never recolouring it again.
 SHADED_COPY = "freeze-shaded"
 
 
@@ -136,7 +136,7 @@ class Compositor:
             self.files = [path, logpath, plain]
             self.proc = spawn(self.user, ["picom", "--config", "/dev/null", "--backend", "glx",
                                           "--window-shader-fg", path,
-                                          "--window-shader-fg-rule", f"{plain}:name = 'oos-{SHADED_COPY}'",
+                                          "--window-shader-fg-rule", f"{plain}:class_i = 'oos-{SHADED_COPY}'",
                                           "--no-fading-openclose",
                                           "--log-file", logpath, "--log-level", "warn"])
             if not await _until(lambda: _cm_owner() != 0 or self.proc.poll() is not None, 5.0) \

@@ -149,7 +149,7 @@ class Overlay:
             await asyncio.sleep(RAISE_S)
 
     def freeze(self, x: int = 0, y: int = 0, w: int = 0, h: int = 0, z: int = 10,
-               name: str = "freeze") -> Layer:
+               instance: str = "freeze") -> Layer:
         """Copy what is on screen now into a layer over the same spot. The copy happens on the
         server before the layer is mapped (one connection, so requests run in order): there is no
         transfer of pixels to us and no chance of capturing the layer itself. The X server paints
@@ -162,7 +162,9 @@ class Overlay:
         gc = pix.create_gc(subwindow_mode=X.IncludeInferiors, graphics_exposures=False)
         pix.copy_area(gc, self.root, x, y, w, h, 0, 0)
         gc.free()
-        layer = self._window(x, y, w, h, name, z, background_pixmap=pix)
+        layer = self._window(x, y, w, h, "freeze", z, background_pixmap=pix)
+        if instance != "freeze":                        # its WM_CLASS instance, for picom's rules
+            layer.win.set_wm_class(PREFIX + instance, "oos-overlay")
         pix.free()                                      # the window keeps its own reference
         return self._show(layer)
 

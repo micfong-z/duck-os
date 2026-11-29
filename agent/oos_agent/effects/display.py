@@ -137,9 +137,9 @@ class ScreenFreeze(Effect):
 
     async def start(self, params):
         await self.stop()
-        # Under the colour swap the screen is copied already recoloured: say so in the layer's name,
-        # or picom recolours the copy a second time and the colours jump at the freeze.
-        self.layer = self.overlay.freeze(name=SHADED_COPY if COMPOSITOR.running() else "freeze")
+        # Under the colour swap the screen is copied already recoloured: mark the layer so (its
+        # WM_CLASS), or picom recolours the copy a second time and the colours jump at the freeze.
+        self.layer = self.overlay.freeze(instance=SHADED_COPY if COMPOSITOR.running() else "freeze")
 
     async def stop(self):
         if self.layer:
