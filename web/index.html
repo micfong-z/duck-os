@@ -1569,28 +1569,17 @@ const WHY_MORE = { agent_error:"The desktop could not do that", plugin_error:"Th
   stale_epoch:"Everything was just stopped. Try again", unknown_effect:WHY.not_available, unknown_type:"That did not work" };
 const NUKE_BUSY = "The nuke has the screen: wait for it to finish";
 // Whether rm -rf / has the screen right now (the desktop answers every buy "busy" until its joke is over).
-// The nuke's activation can outlive the joke (in a round it stays on until stopped), so its presence is not
-// enough. While other trolls run, the agent marks them paused exactly while the nuke has the screen; with
-// none running, assume the joke's length (it ends about 41 s in) from when this phone first saw the activation;
-// a buy that still meets the joke comes back busy, and nukeListed words that answer as the nuke.
-const NUKE_SCREEN_MS = 42000, nukeSeen = new Map();
+// That is exactly while a solo troll is in active[]: the agent ends a solo effect's activation the moment its
+// show is over (reason "played"), rounds included, and STOP ALL, panic and the time limit remove it at once.
+// rm -rf / is the only solo effect today; a menu entry marked solo counts too, if the server passes it on.
+// (An agent older than that keeps the activation after the show; the server warns about it in the feed.)
 function nukeHasScreen(snap) {
-  const nk = snap && snap.active ? snap.active.find(a => a.effect === NUKE) : null;
-  if (!nk) { nukeSeen.clear(); return false; }
-  const key = String(nk.activation || "nuke");
-  if (!nukeSeen.has(key)) { nukeSeen.clear(); nukeSeen.set(key, performance.now()); }
-  const others = snap.active.filter(a => a.effect !== NUKE);
-  return others.length ? others.some(a => a.paused === true) : performance.now() - nukeSeen.get(key) < NUKE_SCREEN_MS;
+  if (!snap || !Array.isArray(snap.active)) return false;
+  const solo = new Set([NUKE]);
+  if (Array.isArray(snap.menu)) for (const m of snap.menu) if (m && m.solo === true) solo.add(m.effect);
+  return snap.active.some(a => a && solo.has(a.effect));
 }
-// A busy answer means the nuke while it has the screen, or while its joke could still be playing (the first
-// 60 s after this phone first saw it); after that, in a round where the nuke stays on, busy means the cap.
-const nukeListed = () => {
-  if (nukeHasScreen(state.snap)) return true;
-  const others = state.snap && state.snap.active ? state.snap.active.filter(a => a.effect !== NUKE) : [];
-  if (others.length) return false;                     // their paused flags already said: the joke is over
-  const t = nukeSeen.size ? [...nukeSeen.values()][0] : null;
-  return t != null && performance.now() - t < 60000;
-};
+const nukeListed = () => nukeHasScreen(state.snap);
 const why = code => code === "busy" && nukeListed() ? NUKE_BUSY : ownKey(WHY, code) ? WHY[code] : ownKey(WHY_MORE, code) ? WHY_MORE[code] : "That did not work. Try again";
 const FIX_OK = "Back in sync: the oldest effect is gone.";
 // "nocookie": joins that work but whose socket is refused before it opens, again and again. The usual cause
