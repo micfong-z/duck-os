@@ -9,7 +9,7 @@ Every frame carries `"v": 1` and a type `"t"`. Frames that expect an answer carr
 | `t` | Fields | Meaning |
 |---|---|---|
 | `hello` | `agent {name, version}`, `min_epoch`, `manifest {effects[]}`, `state` | First frame after connecting |
-| `state` | `seq`, `min_epoch`, `held`, `active[] {activation, effect, params, remaining_ms}` | Sent on every change and every 3 s as the heartbeat. The agent's state always wins |
+| `state` | `seq`, `min_epoch`, `held`, `active[] {activation, effect, params, remaining_ms, paused}` | Sent on every change and every 3 s as the heartbeat. The agent's state always wins. `paused` is true while a solo effect (`terminal.fake_rm`) has the screen to itself: the effect is stopped but still active, its time limit still running, and it starts again when the solo show is over. While a solo show plays, every `enable` is refused with `busy` |
 | `ack` | `re` (the command `id`), `ok`, then `activation`, `applied`, `remaining_ms` or `code`, `msg` | Answer to every command |
 | `event` | `kind: "ended"`, `activation`, `effect`, `reason` | `reason` is `ttl`, `disabled`, `stop_all`, `deadman`, `panic` or `shutdown` |
 | `event` | `kind: "resync_request"` | The volunteer pressed F9 in the desktop. The server decides whether a challenge starts |
@@ -26,7 +26,7 @@ A manifest entry:
 
 An entry may also carry `unlock_after` (optional, default 0): phones only get that effect once this many trolls have run in the room (see Phones). `terminal.fake_rm` has 5.
 
-`ack` error codes: `unknown_effect`, `held`, `stale_epoch`, `exclusive_conflict`, `plugin_error`, `unknown_type`, `challenge_running`.
+`ack` error codes: `unknown_effect`, `busy` (a solo effect, `terminal.fake_rm`, is playing: nothing new starts until it is over), `held`, `stale_epoch`, `exclusive_conflict`, `plugin_error`, `unknown_type`, `challenge_running`.
 
 ## Server to agent
 
