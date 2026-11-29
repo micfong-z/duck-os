@@ -1,5 +1,3 @@
-[micfong.space](https://micfong.space)
-
 ## D<sub><sup>uck</sup></sub>OS
 
 Say DuckOS; with the "uck" set tiny, it reads "DOS" at a glance. Our CamHack 2026 build. A volunteer uses a Linux desktop on the projector while the audience scans a QR code and spends fake credits to knock it out of sync: the keyboard lags, the pointer mirrors, windows drift.
