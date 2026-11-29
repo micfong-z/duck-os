@@ -9,7 +9,7 @@ The reference build is three self-contained pages (`phone.html`, `board.html`, `
 **Ducks, bread and denim.** Every effect is a duck. You pay in bread. The room is a piece of indigo denim with amber topstitching, and everything you read sits on a cream linen patch sewn onto it.
 
 - The warmth is hand-made: stitched edges, patches, a thread that is unpicked as time runs out, a pond sewn into the denim round the QR code. The look is inspired by camhack.org's craft feel and deliberately not a copy of it: the ground is indigo denim (not knitted green), the action colour is bread gold (not lime), and the motifs are our own (bread slices, duck footprints, amber topstitch and copper jeans rivets, a pond patch, a launch console). There is no embroidery hoop, no wood and no clasp anywhere.
-- The theme is "out of sync", so decoration may be off its register: the SYNC wordmark has slipped off its stitched outline, the ducks never bob in step. Information is never off register. Text is crisp, aligned, and always on a solid plate.
+- The theme is "out of sync", so decoration may be off its register: the DuckOS wordmark has slipped off its stitched outline, the ducks never bob in step. Information is never off register. Text is crisp, aligned, and always on a solid plate.
 - One thing breaks the cosy world on purpose: `rm -rf /` is a cartoon Cold War launch console in olive drab and steel, guarded by a duck general.
 
 ## The cast
@@ -58,7 +58,7 @@ Supporting cast: a duckling (the player's avatar, the challenge's current beat),
 | `--sky` | `#b7dbff` | Cooling down, audience paused |
 | `--lilac` | `#d2c5ff` | Cap reached (full), held |
 | `--butter` | `#ffe690` | Rehearsal (test mode), operator HELD bar |
-| `--coral`, `--coral-soft` | `#ff6b5e`, `#ffc9c0` | Offset shadow of SYNC, the "just now" tag; refusals, offline, OUT OF SYNC |
+| `--coral`, `--coral-soft` | `#ff6b5e`, `#ffc9c0` | Offset shadow of the wordmark, the "just now" tag; refusals, offline, OUT OF SYNC |
 | `--red`, `--red-deep` | `#c8281e`, `#8a1812` | STOP ALL on the operator panel, and nothing else |
 | `--olive`, `--olive-deep` | `#59633a`, `#3b4324` | The launch console |
 | `--steel`, `--steel-deep` | `#9aa4a9`, `#30363b` | Console panel and rivets |
@@ -115,7 +115,7 @@ One family: **Fredoka** (variable, weight 300 to 700, width 75% to 125%), with t
 | Phone | Card copy, button second word, feed, tips | 13.5 to 14.5 |
 | Phone | Smallest text (duration chip, "You are", "credits") | 12.5 to 13 / 600 |
 | Phone | Console hint "flip to open" (repeated at 14 px on the plate below it) | 12 / 700 (11 under 370 px) |
-| Board | Wordmark | 88 to 100 (Live), 200 to 262 (Join) |
+| Board | Wordmark (DuckOS, "uck" at 0.28 of it) | 100 (Live), 300 (Join) |
 | Board | Effect name in a row | 35% of the row height, 38 to 76 / 700 |
 | Board | Seconds in a row | 60% of the row height, 60 to 128 / 700 |
 | Board | "by" line in a row | 17% of the row height, never under 30. In the worst case it sits beside the name at 32 |
