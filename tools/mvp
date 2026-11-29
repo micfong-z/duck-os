@@ -84,7 +84,9 @@ EOF
 # test, fire, shot and uinput-check run in the browser desktop's container. While the VM holds the
 # game vm/agent has stopped it, and compose would only say "service desktop is not running".
 need_desktop() {
-  [ -z "$(dc ps -q desktop 2>/dev/null)" ] || return 0
+  # Running, as Docker says: not every compose version leaves a stopped container out of ps.
+  local id; id="$(dc ps -q desktop 2>/dev/null | head -n 1 || true)"
+  [ -z "$id" ] || [ "$(docker inspect -f '{{.State.Running}}' "$id" 2>/dev/null || true)" != true ] || return 0
   if vm_holds_game; then
     local check="tools/demo check"
     if docker_vm_up; then check="vm/up --check / tools/demo check"; fi
