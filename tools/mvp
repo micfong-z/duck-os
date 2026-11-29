@@ -10,6 +10,8 @@ ensure_env() {
   [ -f "$ENV_FILE" ] || ( umask 077; printf 'OOS_AGENT_TOKEN=%s\nOOS_OPERATOR_TOKEN=%s\n' "$(rand)" "$(rand)" > "$ENV_FILE" )
   # Older clones predate the desktop token: add one.
   grep -q '^OOS_DESKTOP_TOKEN=' "$ENV_FILE" || printf 'OOS_DESKTOP_TOKEN=%s\n' "$(rand)" >> "$ENV_FILE"
+  # And the cookie secret, so restarting the server keeps the operator logged in (STOP ALL over HTTP needs it).
+  grep -q '^OOS_COOKIE_SECRET=' "$ENV_FILE" || printf 'OOS_COOKIE_SECRET=%s\n' "$(rand)" >> "$ENV_FILE"
 }
 load_env() { ensure_env; set -a; . "./$ENV_FILE"; set +a; }
 dc() {
@@ -34,16 +36,15 @@ urls() {
   local base="${OOS_PUBLIC_URL:-http://localhost:8080}"
   local host="${base#http://}"; host="${host%%:*}"
   local vnc="http://$host:6080/oos.html?token=$OOS_DESKTOP_TOKEN"
-  local vnc_q; vnc_q="$(printf '%s' "$vnc" | sed 's/?/%3F/; s/=/%3D/')"
   cat <<EOF
 
-  Stage (desktop + board)  $base/board?desktop=$vnc_q
-  Desktop only             $vnc
+  Desktop (projector)      $vnc
+  Board (its own screen)   $base/board
   Phone page               $base/
   Operator panel           $base/operator     token: $OOS_OPERATOR_TOKEN
 
-  The stage and desktop addresses carry the desktop's token: whoever has them can use the
-  desktop. Give phones the phone page (it is in the QR code), never these two.
+  The desktop address carries the desktop's token: whoever has it can use the desktop.
+  Give phones the phone page (it is in the QR code), never the desktop address.
   Out-of-band stop: tools/mvp panic      Panic chord in the desktop: both Shift keys + Esc
 EOF
   if grep -q '^OOS_BIND=0.0.0.0$' "$ENV_FILE"; then

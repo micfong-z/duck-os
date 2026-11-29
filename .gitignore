@@ -12,3 +12,4 @@
 .mvp.env
 mvp-desktop.png
 __pycache__/
+web/_src/dev/

@@ -30,8 +30,8 @@ tools/mvp down      # stop it
 
 | Page | Address | Who looks at it |
 |---|---|---|
-| Stage | http://localhost:8080/board?desktop=http://localhost:6080/oos.html | The projector: the desktop on the left, the QR code and live feed on the right |
-| Desktop only | http://localhost:6080/oos.html | The volunteer. Click into it so the keyboard goes to the desktop |
+| Desktop | http://localhost:6080/oos.html?token=… | The projector and the volunteer. Click into it so the keyboard goes to the desktop. `tools/mvp urls` prints it with its token |
+| Board | http://localhost:8080/board | Its own screen (a second display, or another laptop) in full screen: the QR code, what is running, the round and the challenge |
 | Phone page | http://localhost:8080/ | The audience. They spend fake credits on trolls |
 | Operator panel | http://localhost:8080/operator | You. Log in with the token from `.mvp.env`, and never show it on the projector |
 

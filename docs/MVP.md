@@ -14,11 +14,12 @@ tools/mvp up          # builds the image, starts two containers, prints the addr
 
 | Open | Address |
 |---|---|
-| Stage: the desktop with the board beside it | `http://localhost:8080/board?desktop=http://localhost:6080/oos.html` |
+| Desktop (the projector) | `http://localhost:6080/oos.html?token=…` (`tools/mvp urls` prints it with its token) |
+| Board (its own screen, full screen) | `http://localhost:8080/board` |
 | Phone page | `http://localhost:8080/` |
 | Operator panel | `http://localhost:8080/operator`, with the token `tools/mvp up` prints |
 
-Click into the desktop on the stage page and type the sentence in the text editor. In another window, buy "Keyboard lag" on the phone page. The board announces the purchase with a countdown, and your typing arrives 600 ms late until it runs out.
+Click into the desktop and type the sentence in the text editor. In another window, buy "Keyboard lag" on the phone page. The board announces the purchase with a countdown, and your typing arrives 600 ms late until it runs out.
 
 To use real phones, run `tools/mvp up --lan`. That publishes the phone page and the operator login on this machine's local network address and puts that address in the QR code. The phones must be on the same network and that network must allow devices to reach each other, which venue Wi-Fi often does not; a phone hotspot does. The desktop itself is never published beyond `127.0.0.1`, because it has no password. Nothing here is reachable from the internet.
 

@@ -11,6 +11,9 @@ services:
     environment:
       OOS_AGENT_TOKEN: ${OOS_AGENT_TOKEN:?run tools/mvp up}
       OOS_OPERATOR_TOKEN: ${OOS_OPERATOR_TOKEN:?run tools/mvp up}
+      # Signs the phone and operator cookies. Kept in .mvp.env so a restart keeps the operator logged in
+      # (phones still start a new session after a restart: sessions live in memory).
+      OOS_COOKIE_SECRET: ${OOS_COOKIE_SECRET:-}
       OOS_PUBLIC_URL: ${OOS_PUBLIC_URL:-}
     ports:
       # 127.0.0.1 unless tools/mvp up --lan asks for the local network. Never a public address.

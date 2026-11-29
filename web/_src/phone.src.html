@@ -1,0 +1,817 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a2452">
+<title>Out of Sync</title>
+<style>
+/*@shared.css*/
+
+/* ================= phone ================= */
+html { background:var(--denim-deep); }
+#app { width:var(--page-w, 100%); min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; container:app / inline-size; overflow-x:clip; }
+
+/* ---- pinned top: who I am, the room in one short line, and the toast ---- */
+.top { position:sticky; top:0; z-index:30; background:var(--denim-deep); padding:calc(8px + env(safe-area-inset-top)) 12px 8px; }
+.top::after, .dock::before { content:""; position:absolute; left:0; right:0; height:5px; border-top:2px dashed var(--stitch); border-bottom:2px dashed var(--stitch); opacity:.85; pointer-events:none; }
+.top::after { bottom:-9px; } .dock::before { top:-9px; }
+.bar { display:flex; align-items:center; gap:9px; min-height:38px; }
+.me { display:flex; align-items:center; gap:9px; min-width:0; flex:1; } .me > span:last-child { min-width:0; }
+.av { width:38px; height:38px; flex:none; border-radius:50%; background:var(--butter); box-shadow:0 0 0 2px var(--stitch); overflow:hidden; }
+.av .dk { width:52px; height:52px; margin:-5px 0 0 -9px; }
+.me small { display:block; font-size:12.5px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--peri); line-height:1.15; }
+.me b { display:block; font-size:18px; font-weight:700; line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.status { flex:none; display:flex; align-items:center; gap:7px; padding:7px 11px; border-radius:999px; background:var(--denim); box-shadow:inset 0 0 0 1.5px var(--denim-hi); font-size:14.5px; font-weight:600; white-space:nowrap; }
+.status .slots { display:flex; gap:3px; }
+.status .slots i { width:11px; height:11px; border-radius:50%; box-shadow:inset 0 0 0 2px var(--peri); }
+.status .slots i.on { background:var(--coral); box-shadow:none; }
+.status.full { background:var(--lilac); color:var(--ink); box-shadow:none; } .status.full .slots i.on { background:var(--ink); }
+.status.blocked { background:var(--linen-shade); color:var(--ink); box-shadow:none; }
+.jump { position:relative; flex:none; width:38px; height:38px; padding:0; border:0; border-radius:11px; background:none; }
+.jump::before { content:""; position:absolute; inset:-3px; }                          /* a 44 px target round the 38 px chip (50 px round the 32 px one in landscape) */
+.jump .nki { width:38px; height:38px; display:block; }                             /* the trefoil chip is never dimmed, whatever the console can do */
+.status .n { display:none; }
+@container app (max-width: 429px) { .status .w { display:none; } .status .n { display:inline; } }      /* narrow: "0 of 3 on", never a bare "0 of 3" */
+/* The longest nickname ("Patient Wombat") is never cut: under 390 px the avatar goes, under 370 px the slot dots go too. The words stay. */
+@container app (max-width: 389px) { .av { display:none; } }
+@container app (max-width: 369px) { .status .slots { display:none; } .me b { font-size:17px; } }
+.roomline { margin-top:8px; padding:8px 12px; border-radius:12px; font-size:15.5px; font-weight:600; line-height:1.25; color:var(--ink); background:var(--lilac); }
+.roomline.offline { background:var(--coral-soft); } .roomline.paused { background:var(--sky); } .roomline.link { background:var(--linen-shade); }
+.toast { position:absolute; left:6px; right:6px; top:calc(5px + env(safe-area-inset-top)); z-index:5; min-height:44px; display:flex; align-items:center; gap:8px; padding:3px 12px 3px 4px;
+  border-radius:14px; background:var(--coral-soft); color:var(--ink); font-size:15.5px; font-weight:600; line-height:1.2; box-shadow:0 3px 0 rgba(0,0,0,.25), 0 8px 18px rgba(0,0,0,.4);
+  transform:translateY(-150%); visibility:hidden; transition:transform .3s cubic-bezier(.3, 1.4, .5, 1), visibility 0s .3s; }
+.toast.show { transform:none; visibility:visible; transition:transform .3s cubic-bezier(.3, 1.4, .5, 1); }
+.toast.good { background:var(--mint); }
+.toast.still { transition:none; }
+.toast .dk { width:38px; height:38px; }
+
+/* ---- the scrolling middle ---- */
+main { flex:1; padding:10px 10px 18px; }
+.rehearsal { margin:0 0 8px; padding:8px 12px; border-radius:12px; border:2.5px dashed var(--ink); background:var(--butter); color:var(--ink); font-size:15px; font-weight:700; text-align:center; }
+.news { display:grid; gap:6px; margin:0 0 8px; } .news > div:empty { display:none; }
+.news .n { display:flex; align-items:center; gap:8px; padding:6px 10px 6px 6px; border-radius:12px; background:var(--linen); color:var(--ink); font-size:14.5px; line-height:1.25; }
+.news .n .dk { width:40px; height:40px; } .news .n .ic { width:26px; height:26px; margin:0 7px; color:var(--ink); }
+.news .n b { font-weight:700; } .news .n .big { display:block; font-size:19px; font-weight:700; line-height:1.1; }
+.news .n.pass { background:var(--mint); } .news .n.fail { background:var(--coral-soft); }
+
+/* ---- the menu: a grid of duck cards, cheapest first ---- */
+.menu { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+@container app (min-width: 540px) { .menu { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
+@container app (min-width: 1100px) { .menu { grid-template-columns:repeat(4, minmax(0, 1fr)); } }      /* a phone on its side and a 1024 px tablet stay at 3 */
+.grp { grid-column:1 / -1; display:flex; align-items:center; gap:8px; min-height:22px; margin:3px 0 -3px; font-size:15px; font-weight:600; white-space:nowrap; }
+.grp:first-child { margin-top:0; }
+.grp .sl { display:flex; gap:2px; }
+.grp .sl i { width:9px; height:14px; border-radius:4px 4px 2px 2px; background:var(--crumb); box-shadow:inset 0 0 0 1.6px var(--crust); }
+.grp b { font-size:16.5px; font-weight:700; color:var(--bread); }
+.grp .rule { flex:1; min-width:8px; border-top:2px dashed var(--stitch); opacity:.5; }
+.grp .tier { display:flex; align-items:center; gap:6px; font-size:13.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--peri); }
+.pips { display:inline-flex; gap:3px; }
+.pips i { width:8px; height:8px; border-radius:50%; box-shadow:inset 0 0 0 1.5px currentColor; opacity:.55; }
+.pips.t1 i:nth-child(-n+1) { background:#2fb893; box-shadow:none; opacity:1; }
+.pips.t2 i:nth-child(-n+2) { background:#f09a1a; box-shadow:none; opacity:1; }
+.pips.t3 i:nth-child(-n+3) { background:#ef4a3c; box-shadow:none; opacity:1; }
+
+.card { display:flex; flex-direction:column; min-width:0; padding:6px 6px 7px; transform-origin:50% 100%; transition:transform .3s cubic-bezier(.3, 1.8, .5, 1); }
+.card.press { transform:scale(1.03, .94); transition-duration:.07s; }                /* squash under the finger */
+@media (prefers-reduced-motion: reduce) { .card.press, .nuke.press { transform:none; } }
+.card.on { box-shadow:0 0 0 3px var(--mint), 0 3px 0 3px var(--mint-deep), 0 9px 18px rgba(8,12,40,.38); }
+.art { position:relative; height:76px; padding-left:16px; border-radius:11px; background:var(--tint, #e6e2d6); display:flex; align-items:flex-end; justify-content:center; }
+.art .dk { width:74px; height:74px; }
+.art .dur { white-space:nowrap; position:absolute; left:5px; bottom:9px; padding:0 6px; border-radius:8px; background:var(--linen); color:var(--ink); font-size:13px; font-weight:600; line-height:1.4; }
+.art .pips { position:absolute; left:7px; top:7px; color:var(--ink); }
+.art .thread { position:absolute; left:0; right:0; bottom:0; height:6px; color:transparent; --ya:#2fb893; --yb:var(--mint-deep); }
+.art .away { position:absolute; inset:0; display:grid; place-items:center; font-size:13.5px; font-weight:600; color:var(--ink-soft); opacity:0; pointer-events:none; }
+.card.gone .away { opacity:1; transition:opacity .3s .4s; }
+.card.gone .dk { animation:fly-off .85s cubic-bezier(.5, 0, .8, .4) forwards; }
+.card.back .dk { animation:waddle-in .8s cubic-bezier(.2, .8, .3, 1); }
+@keyframes fly-off { 0% { transform:translate(0, 0) rotate(0deg) scale(1); } 22% { transform:translate(-5px, 5px) rotate(-10deg) scale(1.04, .9); } 100% { transform:translate(150px, -170px) rotate(26deg) scale(.5); opacity:.9; } }
+@keyframes waddle-in { 0% { transform:translateX(-150px) rotate(-8deg); } 25% { transform:translateX(-100px) rotate(8deg); } 50% { transform:translateX(-55px) rotate(-8deg); } 75% { transform:translateX(-20px) rotate(6deg); } 100% { transform:none; } }
+.say { position:absolute; right:3px; top:3px; z-index:2; padding:1px 8px 2px; border-radius:11px 11px 11px 3px; background:#fff; color:var(--ink); font-size:14px; font-weight:700; box-shadow:0 0 0 2px var(--ink); transform-origin:0 100%; animation:say .75s ease-out forwards; pointer-events:none; }
+@keyframes say { 0% { transform:scale(.2) rotate(-14deg); opacity:0; } 22% { transform:scale(1.12) rotate(4deg); opacity:1; } 70% { transform:scale(1) rotate(0deg); opacity:1; } 100% { transform:scale(1) translateY(-6px); opacity:0; } }
+.txt { flex:1; padding:6px 2px 6px; }
+.card h3 { font-size:15.5px; font-weight:600; font-stretch:90%; line-height:1.15; color:var(--ink); }
+.card p { margin-top:1px; font-size:13.5px; font-stretch:86%; line-height:1.2; color:var(--ink-soft); }
+@container app (min-width: 370px) { .art { height:80px; padding-left:10px; } .art .dk { width:78px; height:78px; } .card h3 { font-stretch:100%; } .card p { font-stretch:96%; } }
+@container app (max-width: 369px) { .card .buy { column-gap:5px; padding:3px 4px; } .card .buy small { font-stretch:84%; } }      /* "4 ready in 28 s" stays on one line at 320 px */
+
+/* one button per card: the bread price or the state, never less than 44 px tall */
+.buy { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; column-gap:7px; width:100%; min-height:44px; margin-bottom:3px; padding:3px 6px; border:2px solid transparent; border-radius:12px;
+  background:var(--bread); color:var(--ink); font-weight:700; box-shadow:0 3px 0 var(--crust); }
+.buy b { display:inline-flex; align-items:center; gap:5px; font-size:21px; line-height:1; }
+.buy .bread { width:21px; height:21px; }
+.buy small { font-size:14px; font-weight:600; line-height:1.1; }
+.buy.go:active { transform:translateY(2px); box-shadow:0 1px 0 var(--crust); }
+.buy.poor, .buy.room, .buy.cool, .buy.full { background:var(--linen-shade); border:2px dashed var(--thread); box-shadow:none; cursor:default; }
+.buy.poor .bread { opacity:.6; }
+.buy.cool { background:var(--sky); border-color:#7fa9d8; }
+.buy.full { background:var(--lilac); border-color:#9c8be0; }
+.buy.on { background:var(--mint); box-shadow:0 3px 0 var(--mint-deep); cursor:default; }
+.tip { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:10px; border:2px dashed var(--stitch); border-radius:16px; color:var(--linen);
+  font-size:14px; line-height:1.3; text-align:center; }
+.tip .bread, .tip .ic { width:26px; height:26px; color:var(--bread); }
+.tip b { color:var(--bread); font-weight:600; }
+
+/* ---- the launch console: one full-width card. A padlocked cap over the button; two taps once it is unlocked ---- */
+.nuke { grid-column:1 / -1; position:relative; overflow:hidden; padding:0 8px 8px; border:2px solid var(--olive-deep); border-radius:16px; color:var(--stencil);
+  background:radial-gradient(circle at 9px 24px, #c9d0d4 0 2.4px, #2b3118 2.5px 3.6px, transparent 3.7px), radial-gradient(circle at calc(100% - 9px) 24px, #c9d0d4 0 2.4px, #2b3118 2.5px 3.6px, transparent 3.7px), linear-gradient(#5e693d, var(--olive));
+  box-shadow:0 3px 0 #23280f, 0 9px 18px rgba(8,12,40,.38); transform-origin:50% 100%; transition:transform .3s cubic-bezier(.3, 1.8, .5, 1); }
+.nuke.press { transform:scale(1.015, .97); transition-duration:.07s; }
+.nk-hz { height:11px; margin:0 -8px 9px; background:repeating-linear-gradient(-45deg, var(--hazard) 0 9px, var(--soot) 9px 18px); border-bottom:2px solid var(--soot); }
+.nk-main { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 60%); gap:8px; align-items:center; padding:0 4px 0 8px; }
+.nk-txt h3 { font:700 22px/1.1 var(--mono); white-space:nowrap; }
+.nk-txt p { margin-top:3px; font-size:13.5px; font-stretch:92%; line-height:1.2; }
+.nk-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 7px; margin-top:6px; font-size:13px; font-weight:600; }
+.nk-meta .dur { white-space:nowrap; padding:0 6px; border-radius:8px; background:var(--stencil); color:var(--soot); line-height:1.4; }
+.nk-txt .plate { display:block; width:108px; max-width:100%; margin-top:5px; }
+@container app (max-width: 369px) { .nk-main { grid-template-columns:minmax(0, 1fr) minmax(0, 55%); padding:0 2px 0 6px; } .nk-txt h3 { font-size:20px; } }
+.nk-con { position:relative; cursor:pointer; -webkit-tap-highlight-color:transparent; }
+.nuke.locked .nk-con { cursor:default; }
+/* the hint sits in the strip above the cap, only while the padlock hangs open and the cap is still down */
+.nk-hint { position:absolute; left:75.2%; top:13.3%; transform:translate(-50%, -50%); padding:1px 7px 2px; border:1.5px solid var(--soot); border-radius:9px; background:var(--hazard); color:var(--soot);
+  font-size:12px; font-weight:700; font-stretch:82%; line-height:1.2; white-space:nowrap; pointer-events:none; visibility:hidden; }
+.nuke.unlocked:not(.open):not(.on) .nk-hint { visibility:visible; animation:hint-bob 1.8s ease-in-out var(--clk) infinite; }
+@keyframes hint-bob { 0%, 100% { transform:translate(-50%, -50%); } 50% { transform:translate(-50%, calc(-50% - 2.5px)); } }
+@container app (max-width: 369px) { .nk-hint { left:76.5%; padding:0 5px 1px; font-size:11px; font-stretch:78%; } }
+.nuke .buy { margin-top:8px; }
+.nuke .buy.go { background:var(--hazard); box-shadow:0 3px 0 #8a6a00; color:var(--soot); }
+.nuke .buy.armed { background:#d3261c; box-shadow:0 3px 0 #6d0f0a; color:#fff; position:relative; overflow:hidden; }
+.nuke .buy.armed::after { content:""; position:absolute; left:0; bottom:0; height:5px; width:100%; background:rgba(255,255,255,.75); transform-origin:0 50%; animation:fuse 4s linear forwards; }
+.nuke.hold .buy.armed::after { animation:none; }                                     /* &nuke=open holds the cap up for a still: no fuse */
+@keyframes fuse { to { transform:scaleX(0); } }
+.nuke .buy.poor, .nuke .buy.room, .nuke .buy.cool, .nuke .buy.full { border-color:#8a8f6a; }
+/* a tap on a locked cap rattles the padlock (.rattle .con-lock in the shared console styles); the card itself stays put */
+/* NUKE UNLOCKED: the console was missing from the menu and has just appeared (not on first load). For about
+   2 s the card slides up into place and a hazard stamp lands on it, holds, and fades. One movement each, no
+   flash. Reduced motion: no slide, the stamp simply shows for the 2 s (its visibility is the class, not the animation). */
+.nuke.fresh { animation:nk-in .7s cubic-bezier(.2, .9, .3, 1.12); }
+@keyframes nk-in { from { transform:translateY(36px) scale(.97); opacity:0; } to { transform:none; opacity:1; } }
+.nk-stamp { position:absolute; left:50%; top:50%; z-index:3; padding:5px 14px 6px; border:3px solid var(--soot); border-radius:10px; background:var(--hazard); color:var(--soot);
+  font:700 21px/1.1 var(--mono); letter-spacing:.05em; white-space:nowrap; box-shadow:0 3px 0 rgba(0,0,0,.35), 0 8px 18px rgba(0,0,0,.35);
+  transform:translate(-50%, -50%) rotate(-6deg); pointer-events:none; visibility:hidden; }
+.nuke.fresh .nk-stamp { visibility:visible; animation:nk-stamp 2.1s ease-out forwards; }
+@keyframes nk-stamp { 0% { transform:translate(-50%, -50%) rotate(-6deg) scale(1.7); opacity:0; } 14% { transform:translate(-50%, -50%) rotate(-6deg) scale(.95); opacity:1; }
+  22%, 80% { transform:translate(-50%, -50%) rotate(-6deg) scale(1); opacity:1; } 100% { transform:translate(-50%, -50%) rotate(-6deg) scale(1); opacity:0; } }
+.nuke.hold.fresh, .nuke.hold .nk-stamp { animation:none; }                             /* &nuke=unlock holds the stamp for a still */
+.jump.fresh .nki { animation:jump-pop .7s cubic-bezier(.3, 1.6, .5, 1); }             /* the header chip pops in with it */
+@keyframes jump-pop { 0% { transform:scale(.2) rotate(-30deg); } 60% { transform:scale(1.15) rotate(8deg); } 100% { transform:none; } }
+@container app (max-width: 369px) { .nk-stamp { font-size:18px; padding:4px 10px 5px; } }
+
+.feedh { margin-top:16px; font-size:13.5px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--peri); }
+.feed li { display:flex; gap:8px; align-items:baseline; padding:6px 0; border-bottom:2px dashed rgba(188,198,240,.25); font-size:14.5px; line-height:1.3; color:var(--linen); }
+.feed li .ic { width:12px; height:12px; flex:none; color:var(--stitch); transform:translateY(1px); }
+.feed li.none { color:var(--peri); }
+
+/* ---- pinned dock: the Bread meter, the exact credits, and Re-sync ---- */
+.dock { position:sticky; bottom:0; z-index:30; display:grid; gap:7px; background:var(--denim-deep); padding:9px 10px calc(8px + env(safe-area-inset-bottom)); }
+.wallet { position:relative; display:flex; align-items:center; gap:10px; height:48px; }
+.count { flex:none; display:grid; justify-items:center; min-width:46px; }
+.count b { font-size:38px; font-weight:700; line-height:.92; color:var(--bread); }          /* the biggest number on the screen */
+.count small { font-size:12.5px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; color:var(--peri); line-height:1.1; }
+.loaf { flex:1; display:flex; gap:2px; height:40px; transform-origin:50% 100%; }
+.slice { position:relative; flex:1; overflow:hidden; border-radius:42% 42% 5px 5px / 34% 34% 5px 5px; background:#111a44; box-shadow:inset 0 0 0 2px #40509a; }
+.slice:first-child { border-radius:60% 42% 5px 9px / 44% 34% 5px 9px; } .slice:last-child { border-radius:42% 60% 9px 5px / 34% 44% 9px 5px; }
+.slice u { position:absolute; left:0; top:0; bottom:0; width:calc(var(--f, 0) * 100%); background:var(--crumb); }
+.loaf.anim .slice u { transition:width 1s linear; }                                              /* smooth fill, switched on after the first paint */
+.slice.full { background:var(--crumb); box-shadow:inset 0 0 0 2.6px var(--crust), inset 0 -7px 0 -2px rgba(180,102,29,.22); }
+.slice.part { box-shadow:inset 0 0 0 2px #8c6a3a; }
+.slice.need { outline:2.5px dashed var(--coral); outline-offset:-1px; }
+.wallet.no .loaf { animation:loaf-no .7s ease-in-out; }                                          /* a wobble, never a flash */
+@keyframes loaf-no { 0%, 100% { transform:none; } 20% { transform:translateX(-5px) rotate(-2deg); } 45% { transform:translateX(5px) rotate(2deg); } 70% { transform:translateX(-3px) rotate(-1deg); } }
+.crumb { position:absolute; top:-10px; width:6px; height:6px; border-radius:40% 60% 50% 50%; background:var(--bread-hi); box-shadow:inset 0 0 0 1.4px var(--crust); animation:crumb .8s cubic-bezier(.5, 0, .9, .6) forwards; pointer-events:none; }
+@keyframes crumb { 0% { transform:translateY(-22px) rotate(0deg); opacity:0; } 20% { opacity:1; } 85% { transform:translateY(22px) rotate(160deg); opacity:1; } 100% { transform:translateY(27px) rotate(200deg); opacity:0; } }
+.fix { display:flex; align-items:center; gap:10px; width:100%; min-height:50px; padding:5px 8px 5px 12px; border:2px solid transparent; border-radius:14px; background:var(--mint); color:var(--ink); text-align:left; box-shadow:0 3px 0 var(--mint-deep); margin-bottom:3px; }
+.fix .ic { width:26px; height:26px; }
+.fix .t { flex:1; min-width:0; font-size:18.5px; font-weight:700; line-height:1.1; }
+.fix .t small { display:block; font-size:14px; font-weight:500; line-height:1.15; }
+.fix .cost { flex:none; display:flex; align-items:center; gap:5px; padding:6px 11px; border-radius:10px; background:rgba(255,255,255,.6); font-size:21px; font-weight:700; }
+.fix .cost .bread { width:21px; height:21px; }
+.fix.off { background:var(--denim); border:2px dashed #5a6bb5; color:var(--linen); box-shadow:none; cursor:default; }
+.fix.off .cost { background:var(--denim-deep); }
+.fix:not(.off):active { transform:translateY(2px); box-shadow:0 1px 0 var(--mint-deep); }
+@container app (min-width: 540px) { .dock { grid-template-columns:minmax(0, 1.2fr) minmax(0, 1fr); align-items:center; gap:12px; } main { padding-left:14px; padding-right:14px; } }
+/* A phone on its side has about 390 px of height. The pinned header and dock each shrink to one thin row
+   (38 and 56 px), so a whole row of cards shows between them. The nickname, the room chip, the credits and
+   Re-sync all stay pinned: the structure spec wants them always visible. */
+@media (max-height: 480px) {
+  .top { padding:calc(3px + env(safe-area-inset-top)) 12px 3px; }
+  .bar { min-height:32px; }
+  .av { width:30px; height:30px; } .av .dk { width:42px; height:42px; margin:-4px 0 0 -7px; }
+  .me small { display:none; } .me b { font-size:17px; }
+  .status { padding:5px 11px; } .jump, .jump .nki { width:32px; height:32px; } .jump::before { inset:-6px; }
+  .roomline { margin-top:4px; padding:4px 12px; font-size:14.5px; }
+  main { padding-top:8px; }
+  .dock { grid-template-columns:minmax(0, 1.2fr) minmax(0, 1fr); align-items:center; gap:12px; padding:5px 10px calc(4px + env(safe-area-inset-bottom)); }
+  .wallet { height:44px; } .count b { font-size:30px; } .loaf { height:34px; }
+  .fix { min-height:44px; padding:3px 8px 3px 12px; } .fix .t { font-size:17px; } .fix .cost { padding:4px 10px; }
+}
+</style>
+</head>
+<body>
+<div id="defs"></div>
+<div id="app">
+  <header class="top">
+    <div class="bar">
+      <div class="me"><span class="av" id="av"></span><span><small>You are</small><b id="nick">...</b></span></div>
+      <div id="status" class="status" aria-live="polite"></div>
+      <button id="jump" class="jump" type="button" aria-label="Jump to the launch console" hidden></button>
+    </div>
+    <div id="roomline" class="roomline" hidden></div>
+    <div id="toast" class="toast" role="status" aria-live="assertive"></div>
+  </header>
+  <main>
+    <div id="rehearsal" class="rehearsal" hidden></div>
+    <div id="news" class="news" hidden><div id="nround"></div><div id="nchal"></div></div>
+    <div id="menu" class="menu"></div>
+    <h2 class="feedh">Recent</h2>
+    <ul id="feed" class="feed"></ul>
+  </main>
+  <footer class="dock">
+    <div class="wallet" id="wallet">
+      <div class="count"><b id="credits" class="num">0</b><small>credits</small></div>
+      <div class="loaf" id="loaf" role="img" aria-label="Bread meter"></div>
+    </div>
+    <button id="fix" class="fix off" type="button"></button>
+  </footer>
+</div>
+<script>
+/*@shared.js*/
+/*@ducks.js*/
+
+// ================= phone: data =================
+const $ = id => document.getElementById(id);
+$("defs").innerHTML = DUCK_DEFS;
+$("av").innerHTML = duckSvg("duckling", "", 2);
+$("loaf").innerHTML = "<i class=\"slice\"><u></u></i>".repeat(10);
+
+// Result codes in plain words. The server speaks credits; the page shows them as bread and stays truthful.
+const WHY = {
+  ok:"Quack! It is on. Watch the board.",
+  insufficient_credits:"Not enough bread yet", cooldown:"That one is still cooling down", busy:"Too much chaos already: wait for a slot",
+  already_active:"That one is already running", exclusive_conflict:"Something similar is already running", paused:"The operator has paused the audience",
+  held:"Everything is stopped for a moment", agent_offline:"The desktop is offline", agent_timeout:"The desktop did not answer",
+  rate_limited:"Slow down a little", nothing_to_fix:"Nothing to re-sync yet", not_available:"That one is not available right now"
+};
+// Codes outside the documented list that the server can pass on from the desktop's answer.
+const WHY_MORE = { agent_error:"The desktop could not do that", plugin_error:"The desktop could not start that one",
+  stale_epoch:"Everything was just stopped. Try again", unknown_effect:WHY.not_available, unknown_type:"That did not work" };
+const NUKE_BUSY = "The nuke has the screen: wait for it to finish";
+// Whether rm -rf / has the screen right now (the desktop answers every buy "busy" until its joke is over).
+// The nuke's activation can outlive the joke (in a round it stays on until stopped), so its presence is not
+// enough. While other trolls run, the agent marks them paused exactly while the nuke has the screen; with
+// none running, assume the joke's length (about 50 s) from when this phone first saw the activation.
+const NUKE_SCREEN_MS = 55000, nukeSeen = new Map();
+function nukeHasScreen(snap) {
+  const nk = snap && snap.active ? snap.active.find(a => a.effect === NUKE) : null;
+  if (!nk) { nukeSeen.clear(); return false; }
+  const key = String(nk.activation || "nuke");
+  if (!nukeSeen.has(key)) { nukeSeen.clear(); nukeSeen.set(key, performance.now()); }
+  const others = snap.active.filter(a => a.effect !== NUKE);
+  return others.length ? others.some(a => a.paused === true) : performance.now() - nukeSeen.get(key) < NUKE_SCREEN_MS;
+}
+const nukeRunning = () => nukeHasScreen(state.snap);
+const why = code => code === "busy" && nukeRunning() ? NUKE_BUSY : ownKey(WHY, code) ? WHY[code] : ownKey(WHY_MORE, code) ? WHY_MORE[code] : "That did not work. Try again";
+const FIX_OK = "Back in sync: the oldest effect is gone.";
+// "nocookie": joins that work but whose socket is refused before it opens, again and again. The usual cause
+// is a browser that blocks cookies (the socket is let in by the session cookie the join sets).
+const ROOM_WORD = { held:"held", paused:"paused", offline:"offline", connecting:"wait", reconnecting:"wait", roomfull:"wait", nocookie:"wait" };
+const LINK_TEXT = { connecting:"Connecting to the room...", reconnecting:"Reconnecting...", roomfull:"The room is full right now. Trying again...",
+  nocookie:"Cannot join the room. If this browser blocks cookies, allow them for this page. Trying again every minute." };
+const ROOM_LINE = { held:"Everything is stopped for a moment.", paused:"The operator has paused the audience.", offline:"The desktop is offline. Hold on." };
+const CHIP = { held:"Stopped", paused:"Paused", offline:"Offline", connecting:"Connecting", reconnecting:"Reconnecting", roomfull:"Room full", nocookie:"Can't join" };
+const REFUSAL = { poor:"insufficient_credits", cool:"cooldown", full:"busy", on:"already_active" };
+const ROOM_CODE = { held:"held", paused:"paused", offline:"agent_offline" };
+const RESULT_WAIT_MS = 6000;      // a buy with no answer after this long no longer holds the card (the server waits up to 3 s for the desktop)
+const UNLOCK_MS = 2100;           // how long the NUKE UNLOCKED entrance lasts
+const NUKE_ARM_MS = 600;          // the cap's first tap opens it; a tap sooner than this after it (a reflex double tap) never launches
+const FIX_GUARD_MS = 1200;        // after a Re-sync is sent, more taps are ignored this long, even once it is answered: a double tap pays once
+
+// link: "connecting" (no snapshot yet), "reconnecting" (had one, lost the socket), "roomfull" (the join was refused) or "ok".
+// gotAt: when the current snapshot arrived (performance.now()); its times count down from then.
+let state = { snap:null, age:0, link:"connecting", gotAt:0 };
+// Interaction state lives here, not in class names, because render() repaints every tick.
+//   pending: cid -> { kind:"buy"|"fix", effect, price, at }, one per message the server has not answered yet
+//   nukeWait: until when the console waits, cap up and button in, for the answer to its buy
+//   hadNuke: whether the last non-empty menu had the console (null before the first one); fresh: NUKE UNLOCKED until then
+//   openedAt: when the cap was last flipped up; fixAt: when the last Re-sync was sent
+const ui = { openUntil:0, openedAt:-Infinity, pushedAt:-Infinity, firedAt:-Infinity, rattle:0, away:new Map(), pending:new Map(), bought:new Map(),
+  nukeWait:0, hadNuke:null, freshUntil:0, joined:null, credits:null, cols:2, fixAt:-Infinity };
+
+// The one place a message leaves the page. Fixture mode sends nothing: it records the message in
+// window.__sent so the interactions can be checked. Live: one frame { v:1, t, cid, ... } on the socket,
+// also recorded. Returns the cid, or null when the socket is not open (then nothing was sent).
+// A counter, not crypto.randomUUID: the page is served over plain http on the LAN, where that is missing.
+const SENT = window.__sent = [];
+const CID_TAG = Math.random().toString(36).slice(2, 8);
+let ws = null, cidN = 0;
+function send(msg) {
+  const cid = "p" + CID_TAG + "-" + (++cidN);
+  if (IS_FIXTURE) { SENT.push(msg); return cid; }
+  if (!ws || ws.readyState !== 1) return null;
+  const frame = Object.assign({ v:1, t:msg.t, cid }, msg);
+  try { ws.send(JSON.stringify(frame)); } catch (e) { return null; }
+  SENT.push(frame);
+  return cid;
+}
+
+// Older and newer servers: every field the page reads gets a safe default, and anything optional
+// (room.round, room.challenge, room.trolls, you) may be missing. Numbers are made numbers, so nothing
+// from the snapshot reaches the HTML unescaped as markup.
+const TIER_PRICE = { 1:20, 2:40, 3:80 };
+const numOr = (v, d) => typeof v === "number" && isFinite(v) ? v : d;
+function normalise(s) {
+  const r = s.room && typeof s.room === "object" ? s.room : {};
+  const room = Object.assign({}, r, {
+    agent_online:r.agent_online !== false, paused:!!r.paused, held:!!r.held, test_mode:!!r.test_mode, no_expiry:!!r.no_expiry,
+    max_concurrent:Math.max(1, Math.min(12, Math.round(numOr(r.max_concurrent, 3)))), fix_price:Math.max(0, numOr(r.fix_price, 30)),
+    cap:typeof r.cap === "number" && isFinite(r.cap) ? Math.max(1, Math.min(12, Math.round(r.cap))) : null,      // the cap in force, if a newer server says it
+    round:r.round && typeof r.round === "object" ? r.round : null, challenge:r.challenge && typeof r.challenge === "object" ? r.challenge : null
+  });
+  const seen = new Set(), menu = [];
+  for (const m of Array.isArray(s.menu) ? s.menu : []) {
+    if (!m || typeof m.effect !== "string" || !m.effect || seen.has(m.effect)) continue;
+    seen.add(m.effect);
+    const tier = Math.max(1, Math.min(3, Math.round(numOr(m.tier, 1))));
+    menu.push(Object.assign({}, m, { name:String(m.name || m.effect), description:String(m.description || ""), tier,
+      price:Math.max(0, numOr(m.price, TIER_PRICE[tier])), duration_ms:Math.max(0, numOr(m.duration_ms, 0)), cooldown_ms:Math.max(0, numOr(m.cooldown_ms, 0)) }));
+  }
+  const active = (Array.isArray(s.active) ? s.active : []).filter(a => a && typeof a.effect === "string")
+    .map(a => Object.assign({}, a, { name:String(a.name || a.effect), by:String(a.by || ""), remaining_ms:numOr(a.remaining_ms, 0), paused:a.paused === true }));
+  const feed = (Array.isArray(s.feed) ? s.feed : []).filter(f => f && f.text != null);
+  const you = s.you && typeof s.you === "object" ? { nick:String(s.you.nick || ""), credits:Math.max(0, numOr(s.you.credits, 0)) } : null;
+  return { room, menu, active, feed, you };
+}
+
+// One button state per effect: the structure spec's table, in priority order. Ducks and the console share it.
+function buyState(m, ctx) {
+  const run = ctx.snap.active.find(a => a.effect === m.effect);
+  if (run) return { cls:"on", main:"ON", sub:run.paused ? "paused" : isEndless(run) ? "until stopped" : secs(run.remaining_ms - ctx.age) + " s left", run };
+  if (ctx.block) return { cls:"room", main:ROOM_WORD[ctx.block], sub:"hold on" };
+  // While rm -rf / plays, the desktop refuses everything new (busy): say so on every card instead of letting taps fail.
+  if (ctx.nukeOn) return { cls:"room", main:"wait", sub:"after the nuke", nuke:true };
+  const cool = m.cooldown_ms - ctx.age;
+  if (cool > 0) return { cls:"cool", main:secs(cool) + " s", sub:"cooling" };
+  if (ctx.full) return { cls:"full", main:"full", sub:ctx.n + " of " + ctx.max };
+  if (ctx.free) return { cls:"go", main:"free", sub:"", tap:true };
+  if (ctx.credits < m.price) return { cls:"poor", main:bread(m.price), loaf:true, sub:m.price <= 100 ? "ready in " + (m.price - ctx.credits) + " s" : "too dear" };   // "8 in 30 s" read as a rate
+  return { cls:"go", main:bread(m.price), loaf:true, sub:"", tap:true };
+}
+const btnInner = st => `<b class="num">${st.loaf ? breadIcon() : ""}${esc(st.main)}</b>${st.sub ? `<small class="num">${esc(st.sub)}</small>` : ""}`;
+const btnLabel = (m, st) => m.name + ": " + (st.cls === "on" ? "on" + (st.sub ? ", " + st.sub : "")
+  : st.cls === "armed" ? (st.cost ? st.cost + ", " : "") + (st.tap ? "the cap is open, tap again to launch" : "launching, waiting for the answer")
+  : st.loaf ? st.main + " bread" + (st.sub ? ", " + st.sub : "") : st.main + (st.sub ? ", " + st.sub : ""));
+const pips = tier => { const t = Math.max(1, Math.min(3, tier | 0)); return `<span class="pips t${t}" role="img" aria-label="intensity ${t} of 3"><i></i><i></i><i></i></span>`; };
+// Credits rise 1 a second between snapshots, capped at 100, counted from the snapshot's you.credits. A server
+// that sends no `you` falls back on what /api/join said, counted from the join.
+function context() {
+  const snap = state.snap, room = snap.room, j = ui.joined;
+  const credits = snap.you ? Math.min(100, snap.you.credits + Math.floor(state.age / 1000))
+    : j ? Math.min(100, j.credits + Math.floor((performance.now() - j.at) / 1000)) : 0;
+  const you = { nick:(snap.you && snap.you.nick) || (j && j.nick) || "...", credits };
+  // The cap in force: room.cap when the server sends it, else max_concurrent. A round lifts the cap by an amount
+  // this snapshot does not say (max 0: unknown), so then nothing is refused as "full" here: the server's "busy" answers.
+  const n = snap.active.length, max = room.cap != null ? room.cap : room.round && room.round.on ? 0 : room.max_concurrent;
+  const block = state.link !== "ok" ? state.link : !room.agent_online ? "offline" : room.held ? "held" : room.paused ? "paused" : "";
+  const nukeOn = nukeHasScreen(snap);
+  return { snap, age:state.age, room, you, credits, free:!!room.test_mode, n, max, full:max > 0 && n >= max, block, nukeOn };
+}
+
+const cards = new Map();          // effect id -> element: cards are built once, so a repaint never restarts a duck
+// What a card is built from. If the agent comes back with a different manifest (a new name or duration),
+// the card is built again; otherwise it is kept.
+const cardSig = m => [m.name, m.description, m.tier, m.duration_ms].join("\u0001");
+function cardFor(m, i) {
+  let el = cards.get(m.effect);
+  if (el && el.dataset.sig === cardSig(m)) return el;
+  el = document.createElement("article");
+  el.className = "card patch"; el.dataset.effect = m.effect; el.dataset.sig = cardSig(m);
+  el.style.setProperty("--tint", tintFor(m.effect));
+  el.innerHTML = `<div class="art">${duckFor(m.effect, "", i)}<span class="dur num">${Math.round(m.duration_ms / 1000)} s</span>${pips(m.tier)}<span class="away">On its way!</span></div>` +
+    `<div class="txt"><h3>${esc(m.name)}</h3><p>${esc(shortCopy(m))}</p></div><button class="buy" type="button"></button>`;
+  cards.set(m.effect, el);
+  return el;
+}
+const TIPS = [
+  c => breadIcon() + `<span><b>1 bread = 10 credits.</b><br>You earn 1 credit a second.</span>`,
+  c => icon("sync") + `<span><b>Re-sync</b> ends the oldest effect for ${c.free ? "free" : bread(c.room.fix_price) + " bread"}.</span>`,
+  c => c.max ? icon("foot") + `<span>Only <b>${c.max}</b> effects can run at once.</span>` : icon("loop") + `<span>A round lets <b>more effects</b> run at once.</span>`
+];
+// The room chip and the room line are written only when they change: the chip is a live region, and a
+// screen reader may read out every replacement of its nodes.
+function setStatus(cls, html) { const s = $("status"), k = cls + "|" + html; if (s.dataset.k !== k) { s.className = cls; s.innerHTML = html; s.dataset.k = k; } }
+function setLine(cls, text) {                                 // cls null: hidden
+  const l = $("roomline"), k = cls == null ? "" : cls + "|" + text;
+  if (l.dataset.k === k) return;
+  l.dataset.k = k; l.hidden = cls == null;
+  if (cls != null) { l.className = cls; l.textContent = text; }
+}
+
+// ================= phone: render(snapshot, ageMs) =================
+function render(snap, age) {
+  state.snap = snap; state.age = age;
+  const ctx = context(), room = ctx.room, now = performance.now();
+  $("nick").textContent = ctx.you.nick;
+
+  // the Bread meter: ten slices of ten credits, the last one part filled, and the exact number
+  $("credits").textContent = ctx.credits;
+  const slices = $("loaf").children;
+  for (let i = 0; i < 10; i++) {
+    const f = clamp01((ctx.credits - i * 10) / 10);
+    slices[i].classList.toggle("full", f >= 1); slices[i].classList.toggle("part", f > 0 && f < 1);
+    slices[i].firstChild.style.setProperty("--f", f >= 1 ? 0 : f);
+  }
+  $("loaf").setAttribute("aria-label", `Bread meter: ${bread(ctx.credits)} of 10 bread, ${ctx.credits} credits`);
+  if (ui.credits == null) setTimeout(() => $("loaf").classList.add("anim"), 60);
+  if (ui.credits != null && ctx.credits > ui.credits) dropCrumb(ctx.credits);
+  ui.credits = ctx.credits;
+
+  // test mode banner
+  $("rehearsal").hidden = !ctx.free;
+  if (ctx.free) $("rehearsal").textContent = "REHEARSAL: everything is free" + (room.no_expiry ? " and stays on until stopped" : "");
+
+  // the room state, in one short line
+  const b = ctx.block;
+  if (b) {
+    setStatus("status blocked", esc(CHIP[b]));
+    setLine("roomline " + (LINK_TEXT[b] ? "link" : b), LINK_TEXT[b] || ROOM_LINE[b]);
+  } else {
+    setLine(null);
+    // A round with no known cap: the count alone, no slots (the board does the same).
+    setStatus("status" + (ctx.full ? " full" : ""), !ctx.max ? `<span class="num">${ctx.n}<span class="w"> running</span><span class="n"> on</span></span>`
+      : `<span class="slots">${Array.from({ length:ctx.max }, (_, i) => `<i class="${i < ctx.n ? "on" : ""}"></i>`).join("")}</span>` +
+      `<span class="num">${ctx.n} of ${ctx.max}${ctx.full ? '<span class="w">: full</span><span class="n"> full</span>' : '<span class="w"> running</span><span class="n"> on</span>'}</span>`);
+  }
+
+  // round and challenge. While everything is held or the desktop is offline, no troll comes: the countdown says paused.
+  const news = [], rnd = room.round || {}, ch = room.challenge;
+  const rline = !rnd.on ? "" : `<div class="n">${icon("loop")}<span><b>Round on:</b> a new troll every <span class="num">${esc(numOr(rnd.step_s, 30))} s</span>` +
+    (room.held || !room.agent_online ? ", paused for now" : typeof rnd.next_troll_ms === "number" ? `, next in <b class="num">${secs(rnd.next_troll_ms - age)} s</b>` : "") + "</span></div>";
+  if (ch) {
+    const sc = ch.score != null ? `score <b class="num">${esc(ch.score)}</b>, needed <span class="num">${esc(ch.need)}</span>` : "";
+    const tduck = duckFor((snap.menu.find(m => m.name === ch.target) || {}).effect || "", "", 3);
+    if (ch.state === "running") news.push(`<div class="n">${tduck}<span>The volunteer is fighting back against <b>${esc(ch.target)}</b>.</span></div>`);
+    else if (ch.state === "passed") news.push(`<div class="n pass">${duckSvg("happy", "", 1)}<span><span class="big">RESYNCED</span>${esc(ch.target)} is gone: ${sc}.</span></div>`);
+    else if (ch.state === "failed") news.push(`<div class="n fail">${tduck}<span><span class="big">OUT OF SYNC</span>${sc}.` + (ch.penalty ? ` Penalty: <b>${esc(ch.penalty)}</b>` : "") + "</span></div>");
+    else if (ch.state === "lost") news.push(`<div class="n">${duckSvg("generic", "", 1)}<span>The resync challenge got lost. The volunteer can try again.</span></div>`);
+  }
+  $("news").hidden = !news.length && !rline;
+  if ($("nround").dataset.k !== rline) { $("nround").innerHTML = rline; $("nround").dataset.k = rline; }
+  const ck = ch ? ch.id + "/" + ch.state + "/" + ch.score + "/" + ch.penalty : "";   // the challenge line is rebuilt only when it changes
+  if ($("nchal").dataset.k !== ck) { $("nchal").innerHTML = news.join(""); $("nchal").dataset.k = ck; }
+
+  // the menu: groups by price, cheapest first; the console closes its price group
+  const menu = $("menu"), want = [], groups = new Map();
+  snap.menu.forEach((m, i) => { if (!groups.has(m.price)) groups.set(m.price, []); groups.get(m.price).push({ m, i }); });
+  let tip = 0;
+  for (const price of [...groups.keys()].sort((a, b) => a - b)) {
+    const all = groups.get(price), ducks = all.filter(x => x.m.effect !== NUKE), nuke = all.find(x => x.m.effect === NUKE);
+    const n = Number(bread(price)), tier = all[0].m.tier;
+    const h = document.createElement("h2"); h.className = "grp"; h.dataset.k = "g" + price + ctx.free;
+    // Rehearsal has no prices, so a group is named by its intensity (Mild, Tricky, Chaos); "free" stays on the buttons.
+    const word = esc(TIER_WORD[tier] || "Tier " + tier);
+    h.innerHTML = (ctx.free ? `<b>${word}</b>` : `<span class="sl" aria-hidden="true">${"<i></i>".repeat(Math.max(1, Math.min(10, Math.round(n))))}</span><b class="num">${bread(price)} bread</b>`) +
+      `<span class="rule"></span><span class="tier">${pips(tier)}${ctx.free ? "" : word}</span>`;
+    want.push(h);
+    for (const { m, i } of ducks) {
+      const el = cardFor(m, i), st = buyState(m, ctx), btn = el.querySelector(".buy");
+      const gone = (ui.away.get(m.effect) || 0) > now, back = !gone && ui.away.has(m.effect) && now - ui.away.get(m.effect) < 900;
+      el.className = "card patch" + (st.cls === "on" ? " on" : "") + (ui.pressed === m.effect ? " press" : "") + (gone ? " gone" : back ? " back" : "");
+      btn.className = "buy " + st.cls; btn.setAttribute("aria-disabled", st.tap ? "false" : "true"); btn.setAttribute("aria-label", btnLabel(m, st));
+      const inner = btnInner(st); if (btn.dataset.k !== inner) { btn.innerHTML = inner; btn.dataset.k = inner; }
+      const art = el.firstChild; let th = art.querySelector(".thread");
+      if (st.run) {
+        if (!th) { th = document.createElement("div"); th.className = "thread"; th.innerHTML = "<i></i>"; art.appendChild(th); }
+        th.style.setProperty("--frac", isEndless(st.run) ? 1 : clamp01((st.run.remaining_ms - age) / (m.duration_ms || 1)));
+      } else if (th) th.remove();
+      want.push(el);
+    }
+    const hole = ducks.length % ui.cols;                      // an odd card out leaves a hole: a quiet tip takes one cell of it, never more
+    if (hole) { const t = document.createElement("div"); t.className = "tip"; t.innerHTML = TIPS[tip % TIPS.length](ctx); t.dataset.k = "t" + tip + t.innerHTML; tip++; want.push(t); }
+    if (nuke) want.push(nukeCard(nuke.m, ctx, now));
+  }
+  const key = want.map(e => e.dataset.effect ? e.dataset.effect + "#" + e.dataset.sig : e.dataset.k).join("|") + "|" + ui.cols;
+  if (menu.dataset.k !== key) { menu.replaceChildren(...want); menu.dataset.k = key; }
+  // the trefoil chip in the header only while the console is on the menu (it may be left out until enough trolls have run)
+  const hasNuke = snap.menu.some(m => m.effect === NUKE), jump = $("jump");
+  jump.hidden = !hasNuke; jump.classList.toggle("fresh", hasNuke && ui.freshUntil > now);
+
+  // re-sync: pinned, pays fix_price to end the oldest effect
+  const fix = $("fix"), poor = !ctx.free && ctx.credits < room.fix_price, fixing = fixPending(now), off = !!b || !ctx.n || poor || fixing;
+  const why = LINK_TEXT[b] ? "not connected" : b ? ROOM_WORD[b] + ", hold on" : fixing ? "re-syncing..." : !ctx.n ? "nothing is running" : poor ? `ready in ${room.fix_price - ctx.credits} s` : "end the oldest effect";
+  const cost = ctx.free ? "free" : bread(room.fix_price) + " bread";
+  fix.className = "fix" + (off ? " off" : ""); fix.setAttribute("aria-disabled", off ? "true" : "false");
+  const fl = `Re-sync: ${cost}, ${why}`; if (fix.getAttribute("aria-label") !== fl) fix.setAttribute("aria-label", fl);    // the price with its unit (the bread icon is hidden)
+  const fi = icon("sync") + `<span class="t">Re-sync<small class="num">${esc(why)}</small></span><span class="cost num">${ctx.free ? "free" : breadIcon() + bread(room.fix_price)}</span>`;
+  if (fix.dataset.k !== fi) { fix.innerHTML = fi; fix.dataset.k = fi; }
+
+  // recent feed, newest first
+  const lines = snap.feed.slice().reverse(), fk = lines.map(f => f.n).join(",") || "none";
+  if ($("feed").dataset.k !== fk) {
+    $("feed").innerHTML = lines.length ? lines.map(f => `<li>${icon("foot")}<span>${esc(feedText(f.text, snap.menu))}</span></li>`).join("") : '<li class="none">Nothing yet. Be the first.</li>';
+    $("feed").dataset.k = fk;
+  }
+}
+
+// The launch console card. Same buyState as every duck: the padlock, the cap and the key only repeat it.
+//   cannot be bought (too dear, cooling, full, held, paused, offline, running)  ->  .locked    padlock shut, cap down
+//   can be bought (or free in rehearsal)                                        ->  .unlocked  padlock hanging open, "flip to open"
+//   first tap                                                                   ->  .open      the cap stands up for about 4 s
+//   second tap                                                                  ->  .on        the button goes in; then the cap shuts and locks
+const FIRE_OPEN_MS = 750, FIRE_SHOW_MS = 1700;      // after the server's ok: the cap stays up this long over the pressed button; the mock "running" look lasts this long
+let nukeEl = null;
+//   NUKE UNLOCKED                                                             ->  .fresh     for about 2 s after it first appears (not on first load)
+function nukeCard(m, ctx, now) {
+  if (!nukeEl || nukeEl.dataset.sig !== cardSig(m)) {
+    nukeEl = document.createElement("article"); nukeEl.dataset.effect = m.effect; nukeEl.dataset.sig = cardSig(m);
+    nukeEl.innerHTML = `<div class="nk-hz"></div><div class="nk-main"><div class="nk-txt"><h3>${esc(m.name)}</h3><p>${esc(shortCopy(m))}</p>` +
+      `<div class="nk-meta"><span class="dur num">${Math.round(m.duration_ms / 1000)} s</span>${pips(m.tier)}<span>${esc(TIER_WORD[m.tier] || "")}</span></div>` +
+      plateSvg("ПЕРИМЕТР") + plateSvg("ОПАСНО", "hazard") + `</div><div class="nk-con">${consoleSvg("")}<span class="nk-hint" aria-hidden="true">flip to open</span></div></div><button class="buy" type="button"></button>` +
+      `<span class="nk-stamp" aria-hidden="true">NUKE UNLOCKED</span>`;
+    cards.set(m.effect, nukeEl);
+  }
+  let st = buyState(m, ctx);
+  const run = st.cls === "on", sinceFire = now - ui.firedAt, firing = sinceFire < FIRE_SHOW_MS;
+  const waiting = !firing && ui.nukeWait > now;                                       // the buy is sent and the server has not answered yet
+  const open = firing ? sinceFire < FIRE_OPEN_MS : waiting || (st.tap && ui.openUntil > now);   // the cap is up
+  const unlocked = firing ? sinceFire < FIRE_OPEN_MS : waiting || !!st.tap;          // the padlock hangs open
+  const down = run || firing || waiting || now - ui.pushedAt < 450;                  // the button is in (at once under the finger, until the server answers)
+  const cost = ctx.free ? "free" : bread(m.price) + " bread";                        // the screen reader hears the price as the user commits to it
+  if (waiting && !run) st = { cls:"armed", main:"LAUNCH", sub:"launching", cost };    // sent; nothing more goes until the answer
+  else if (open && !firing && !run) st = { cls:"armed", main:"LAUNCH", sub:"press the button", tap:true, cost };
+  else if (firing && !run) st = { cls:"on", main:"LAUNCHED", sub:"" };                // the server said ok; the next snapshot turns this into ON and the seconds
+  const fresh = ui.freshUntil > now;
+  nukeEl.className = "nuke " + (unlocked ? "unlocked" : "locked") + (open ? " open" : "") + (down ? " on" : "") +
+    (ui.openUntil === Infinity || ui.freshUntil === Infinity ? " hold" : "") + (fresh ? " fresh" : "") +
+    (ui.pressed === m.effect ? " press" : "") + (ui.rattle > now ? " rattle" : "");
+  const btn = nukeEl.querySelector(".buy");
+  btn.className = "buy " + st.cls; btn.setAttribute("aria-disabled", st.tap ? "false" : "true");
+  btn.setAttribute("aria-label", btnLabel(m, st.cls === "go" ? Object.assign({}, st, { sub:"padlock open, tap to flip the cap" }) : st));
+  const inner = btnInner(st.cls === "go" ? Object.assign({}, st, { sub:"flip to open" }) : st);
+  if (btn.dataset.k !== inner) { btn.innerHTML = inner; btn.dataset.k = inner; }
+  return nukeEl;
+}
+
+// ================= phone: interactions =================
+// Repaint now. Live, the age is measured afresh from the snapshot's arrival; a fixture keeps its clock.
+const paint = () => { if (state.snap) render(state.snap, IS_FIXTURE ? state.age : performance.now() - state.gotAt); };
+function setLink(link) {                                      // before the first snapshot, and whenever the socket drops
+  state.link = link;
+  if (state.snap) return paint();
+  if (link !== "ok") {
+    setStatus("status blocked", esc(CHIP[link])); setLine("roomline link", LINK_TEXT[link]);
+    const fix = $("fix"); fix.className = "fix off"; fix.setAttribute("aria-disabled", "true");          // Re-sync is there from the start, off
+    if (!fix.dataset.k) fix.innerHTML = icon("sync") + `<span class="t">Re-sync<small>not connected</small></span>`;
+  }
+}
+
+function toast(text, good, sticky) {
+  const t = $("toast");
+  t.className = "toast show" + (good ? " good" : "") + (sticky ? " still" : "");
+  t.innerHTML = duckSvg(good ? "happy" : "generic", "", 2) + `<span>${esc(text)}</span>`;
+  clearTimeout(toast.h);
+  if (!sticky) toast.h = setTimeout(() => t.classList.remove("show"), 2400);
+}
+// Squash the card, flap the duck, pop a quack. Local and instant, whatever the server says later.
+function quack(el) {
+  if (!el) return;
+  const dk = el.querySelector(".art .dk, .con"), art = el.querySelector(".art");
+  if (dk && dk.classList.contains("dk")) { dk.classList.remove("flap"); void dk.getBoundingClientRect(); dk.classList.add("flap", "quack"); setTimeout(() => dk.classList.remove("flap", "quack"), 900); }
+  if (art && !REDUCED) { const old = art.querySelector(".say"); if (old) old.remove(); const q = document.createElement("span"); q.className = "say"; q.textContent = "Quack!"; art.appendChild(q); setTimeout(() => q.remove(), 800); }
+}
+function wobble(price) {
+  const w = $("wallet"); w.classList.remove("no"); void w.offsetWidth; w.classList.add("no");
+  const slices = $("loaf").children, need = Math.ceil((price || 0) / 10);
+  for (let i = 0; i < 10; i++) slices[i].classList.toggle("need", i < need && !slices[i].classList.contains("full"));
+  clearTimeout(wobble.h); wobble.h = setTimeout(() => { w.classList.remove("no"); for (const s of slices) s.classList.remove("need"); }, 1500);
+}
+function dropCrumb(credits) {
+  if (REDUCED || credits >= 100) return;
+  const slice = $("loaf").children[Math.min(9, Math.floor(credits / 10))], w = $("wallet");
+  const c = document.createElement("i"); c.className = "crumb";
+  c.style.left = (slice.offsetLeft + $("loaf").offsetLeft + slice.offsetWidth / 2 - 3 + (credits % 3 - 1) * 3) + "px";
+  w.appendChild(c); setTimeout(() => c.remove(), 850);
+}
+// The duck leaves its card to go and do the job, then waddles back.
+function flyOff(effect) {
+  if (REDUCED) return;
+  ui.away.set(effect, performance.now() + 1500); paint();
+  setTimeout(paint, 1520); setTimeout(() => { ui.away.delete(effect); paint(); }, 2500);
+}
+
+// Every answer from the server lands here: { t:"result", cid, ok, code }, one per buy or fix, matched by
+// cid so two quick taps can never swap their answers. Fixture mode mocks it.
+function onResult(msg) {
+  const p = ui.pending.get(msg.cid); ui.pending.delete(msg.cid);
+  const ok = msg.ok === true, code = ok ? "ok" : String(msg.code || "error");
+  if (p && p.effect === NUKE) ui.nukeWait = 0;                 // the console stops waiting: on a refusal its button comes back up
+  if (!p && ok) return;                                        // an answer to nothing this page remembers: say nothing
+  toast(ok ? (p.kind === "fix" ? FIX_OK : WHY.ok) : why(code), ok);
+  if (ok && p.kind === "buy") {
+    ui.bought.set(p.effect, performance.now());
+    if (p.effect === NUKE) { ui.firedAt = performance.now(); ui.openUntil = 0; setTimeout(paint, FIRE_OPEN_MS + 10); setTimeout(paint, FIRE_SHOW_MS + 10); }   // pressed in, then the cap shuts and locks
+    else flyOff(p.effect);
+  }
+  if (code === "insufficient_credits") wobble(p && p.price);
+  paint();
+}
+// A buy of this effect is on its way, or was just answered ok and the next snapshot has not shown it yet.
+const inFlight = effect => [...ui.pending.values()].some(p => p.kind === "buy" && p.effect === effect && performance.now() - p.at < RESULT_WAIT_MS);
+const fixPending = now => [...ui.pending.values()].some(p => p.kind === "fix" && now - p.at < RESULT_WAIT_MS);
+const justBought = effect => performance.now() - (ui.bought.get(effect) || -Infinity) < 1500;
+function refuse(m, st, ctx) {                                  // a tap on something that cannot be bought: explain, never send
+  if (st.nuke) { toast(NUKE_BUSY); return; }
+  const code = ctx.block ? ROOM_CODE[ctx.block] : REFUSAL[st.cls];
+  toast(LINK_TEXT[ctx.block] || why(code));
+  if (st.cls === "poor") wobble(m.price);
+  if (m.effect === NUKE) rattle();
+}
+function rattle() {                                            // the padlock shakes on its staple; a second tap restarts it
+  if (!nukeEl) return;
+  nukeEl.classList.remove("rattle"); void nukeEl.offsetWidth;
+  ui.rattle = performance.now() + 500; paint();
+  clearTimeout(rattle.h); rattle.h = setTimeout(paint, 520);
+}
+function buy(m) {
+  const ctx = context(), st = buyState(m, ctx), el = cards.get(m.effect), now = performance.now();
+  if (!st.tap) { quack(el); refuse(m, st, ctx); return; }
+  if (inFlight(m.effect)) { quack(el); return; }                            // tapped again before the server answered: nothing more is sent
+  if (justBought(m.effect)) { quack(el); toast(WHY.already_active); return; }
+  if (m.effect === NUKE && !(ui.openUntil > now)) {                         // first tap, padlock open: flip the cap up, turn the key. Nothing is sent
+    ui.openUntil = now + 4000; ui.openedAt = now; paint();
+    clearTimeout(buy.h); buy.h = setTimeout(paint, 4050);                   // about 4 s of hesitation and the cap swings shut again
+    return;
+  }
+  if (m.effect === NUKE && now - ui.openedAt < NUKE_ARM_MS) {               // a reflex double tap: the cap is still swinging up, nothing is sent
+    toast("The cap is still opening. Tap LAUNCH again to launch.");
+    return;
+  }
+  const cid = send({ t:"buy", effect:m.effect });                           // the message goes first; the show comes after
+  if (!cid) { toast(LINK_TEXT.reconnecting); return; }                      // the socket is not open: nothing was sent
+  ui.pending.set(cid, { kind:"buy", effect:m.effect, price:m.price, at:now });
+  if (m.effect === NUKE) {                                                  // second tap: the exposed button goes in under the finger
+    ui.pushedAt = now; ui.nukeWait = now + RESULT_WAIT_MS;                  // cap up, button in, until the server answers
+    paint(); setTimeout(paint, 460); setTimeout(paint, RESULT_WAIT_MS + 20);
+  }
+  quack(el);
+  if (IS_FIXTURE) setTimeout(() => onResult({ t:"result", cid, ok:true, code:"ok" }), 160);
+}
+function fixIt() {
+  if (!state.snap) return toast(LINK_TEXT[state.link] || LINK_TEXT.connecting);      // nothing to go on before the first snapshot
+  const ctx = context(), poor = !ctx.free && ctx.credits < ctx.room.fix_price;
+  if (ctx.block) return toast(LINK_TEXT[ctx.block] || why(ROOM_CODE[ctx.block]));
+  if (!ctx.n) return toast(WHY.nothing_to_fix);
+  const now = performance.now();
+  // One Re-sync per tap, never two from a double tap: nothing more is sent while one waits for its answer,
+  // nor for a moment after it (on the LAN the answer can be back before the second tap of a double tap).
+  if (fixPending(now) || now - ui.fixAt < FIX_GUARD_MS) return toast("Re-sync already sent. Tap again once it has answered.");
+  if (poor) { toast(WHY.insufficient_credits); return wobble(ctx.room.fix_price); }
+  const cid = send({ t:"fix" });
+  if (!cid) { toast(LINK_TEXT.reconnecting); return; }
+  ui.fixAt = now;
+  ui.pending.set(cid, { kind:"fix", price:ctx.room.fix_price, at:now });
+  paint(); setTimeout(paint, FIX_GUARD_MS + 20);
+  if (IS_FIXTURE) setTimeout(() => onResult({ t:"result", cid, ok:true, code:"ok" }), 160);
+}
+
+// Buying is a click, so a scroll never buys. The press squash is pointerdown and purely visual.
+$("menu").addEventListener("click", ev => {
+  const el = ev.target.closest("[data-effect]"); if (!el || !state.snap) return;
+  const m = state.snap.menu.find(x => x.effect === el.dataset.effect); if (!m) return;
+  if (ev.target.closest(".buy") || (m.effect === NUKE && ev.target.closest(".nk-con"))) buy(m);
+  else if (ev.target.closest(".art")) quack(el);                           // poking a duck just makes it quack
+});
+$("menu").addEventListener("pointerdown", ev => { const el = ev.target.closest("[data-effect]"); if (el) { ui.pressed = el.dataset.effect; el.classList.add("press"); } }, { passive:true });
+for (const t of ["pointerup", "pointercancel", "pointerleave"]) addEventListener(t, () => { if (ui.pressed) { const el = cards.get(ui.pressed); ui.pressed = null; if (el) el.classList.remove("press"); } }, { passive:true });
+$("fix").addEventListener("click", fixIt);
+$("jump").innerHTML = nukeIcon();
+$("jump").addEventListener("click", () => { if (nukeEl) nukeEl.scrollIntoView({ block:"center", behavior:REDUCED ? "auto" : "smooth" }); });
+watchPointer(document);
+
+// columns follow the width of the page: 2, then 3 in landscape or on a tablet, then 4
+function measure() { const c = getComputedStyle($("menu")).gridTemplateColumns.split(" ").filter(Boolean).length || 2; if (c !== ui.cols) { ui.cols = c; paint(); } }
+new ResizeObserver(measure).observe($("menu"));
+
+// ================= phone: driver =================
+// A snapshot noted for the NUKE UNLOCKED entrance: the console was missing from the last non-empty menu
+// and is there now. The first menu only sets the baseline, and an empty one (no desktop yet) says nothing.
+function noteNuke(snap) {
+  if (!snap.menu.length) return;
+  const has = snap.menu.some(m => m.effect === NUKE);
+  if (ui.hadNuke === false && has) { ui.freshUntil = performance.now() + UNLOCK_MS; setTimeout(paint, UNLOCK_MS + 20); }
+  ui.hadNuke = has;
+}
+
+if (IS_FIXTURE) {
+  // Stills of the console: &nuke=view scrolls it into view, &nuke=open also holds its cap open (only if it can
+  // be bought), &nuke=unlock holds the NUKE UNLOCKED stamp on it.
+  const NUKE_STILL = QS.get("nuke");
+  if (NUKE_STILL === "open") ui.openUntil = Infinity;
+  if (NUKE_STILL === "unlock") ui.freshUntil = Infinity;
+  pinPageWidth(h => h < 640 ? 320 : 390);          // screenshot aid, see shared.js (fixture mode only)
+  setLink("connecting");
+  loadFixture(FIXTURE).then(fx => {
+    const snap = normalise(fx.snapshot);
+    state.snap = snap;
+    state.link = ["reconnecting", "connecting", "roomfull", "nocookie"].includes(QS.get("link")) ? QS.get("link") : "ok";   // &link=reconnecting previews that state
+    measure();
+    fixtureClock(age => render(snap, age));
+    if (NUKE_STILL && nukeEl) { const show = () => { const r = nukeEl.getBoundingClientRect(); scrollTo(0, scrollY + r.top + r.height / 2 - innerHeight / 2); }; show(); if (document.fonts && document.fonts.ready) document.fonts.ready.then(show); }
+    if (fx.toast) toast(why(fx.toast), fx.toast === "ok", true);
+  }).catch(() => setLine("roomline offline", "Fixture not found: " + FIXTURE));
+}
+
+// ---- live: POST /api/join (sets the session cookie, says the nickname), then the socket /ws?role=player ----
+// Every attempt joins first: a server restart forgets sessions, and the socket refuses a cookie it does not know.
+// Reconnects forever, backing off from 0.5 s to 5 s with a little jitter (so 300 phones do not all knock at
+// once), and at once when the tab becomes visible again, the network comes back, or the page is restored.
+const RETRY_MIN_MS = 500, RETRY_MAX_MS = 5000;
+const SILENT_MS = 10000;          // no frame for this long: the socket is dead (the server sends a snapshot at least every 2.25 s)
+const JOIN_TIMEOUT_MS = 8000;     // a join with no answer after this long is abandoned and retried
+// A join whose socket is then refused before it opens, again and again, is almost always a browser that blocks
+// cookies: every join makes a new session on the server that is never freed. After a few in a row (one, if the
+// browser already says cookies are off) the page says so and tries only once a minute, so one such phone left
+// open cannot fill the room. A socket that opens resets the count.
+const NOCOOKIE_AFTER = navigator.cookieEnabled === false ? 1 : 3, NOCOOKIE_RETRY_MS = 60000;
+let joining = false, retryMs = RETRY_MIN_MS, retryTimer = 0, heardAt = 0, noOpen = 0;
+
+function later() {
+  clearTimeout(retryTimer);
+  if (noOpen >= NOCOOKIE_AFTER) { retryTimer = setTimeout(connect, NOCOOKIE_RETRY_MS * (0.9 + Math.random() * 0.2)); return; }
+  retryTimer = setTimeout(connect, retryMs * (0.8 + Math.random() * 0.4));
+  retryMs = Math.min(RETRY_MAX_MS, retryMs * 2);
+}
+async function connect() {
+  clearTimeout(retryTimer); retryTimer = 0;
+  if (joining || (ws && ws.readyState <= 1)) return;            // one attempt at a time, one socket at a time
+  joining = true;
+  let res = null, body = null;
+  const abort = typeof AbortController === "function" ? new AbortController() : null;
+  const giveUp = setTimeout(() => { if (abort) abort.abort(); }, JOIN_TIMEOUT_MS);   // a join that hangs (a Wi-Fi handover) must not stall every later attempt
+  try {
+    res = await fetch("/api/join", { method:"POST", credentials:"same-origin", cache:"no-store", signal:abort ? abort.signal : undefined });
+    body = await res.json().catch(() => null);
+  } catch (e) { res = null; }
+  clearTimeout(giveUp);
+  if (!res || !res.ok) {
+    joining = false;
+    if (res && res.status === 429) setLink("roomfull");          // {"error":"room_full"}: keep trying
+    else if (state.link === "roomfull") setLink(noOpen >= NOCOOKIE_AFTER ? "nocookie" : state.snap ? "reconnecting" : "connecting");
+    return later();
+  }
+  if (body && body.you && typeof body.you === "object") {
+    ui.joined = { nick:String(body.you.nick || ""), credits:Math.max(0, numOr(body.you.credits, 0)), at:performance.now() };
+    if (!state.snap && ui.joined.nick) $("nick").textContent = ui.joined.nick;     // the nickname shows before the first snapshot
+  }
+  let sock;
+  try { sock = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?role=player"); }
+  catch (e) { joining = false; return later(); }
+  ws = sock; joining = false; heardAt = performance.now();
+  sock.onopen = () => { sock.opened = true; noOpen = 0; };          // the server knew the session cookie
+  sock.onmessage = ev => { if (ws === sock) onMessage(ev.data); };   // a socket that has been replaced is ignored
+  sock.onclose = () => { if (ws === sock) dropped(); };
+  sock.onerror = () => {};                                          // onclose follows
+}
+function dropped() {                                                 // the socket closed, failed to open, or went silent
+  const old = ws; ws = null;
+  if (old) { old.onopen = old.onmessage = old.onclose = null; try { old.close(); } catch (e) {} if (!old.opened) noOpen++; }
+  ui.pending.clear(); ui.nukeWait = 0;                               // answers to those will never come
+  setLink(noOpen >= NOCOOKIE_AFTER ? "nocookie" : state.snap ? "reconnecting" : state.link === "roomfull" ? "roomfull" : "connecting");
+  later();
+}
+function onMessage(data) {
+  let msg;
+  try { msg = JSON.parse(data); } catch (e) { return; }
+  if (!msg || typeof msg !== "object") return;
+  heardAt = performance.now();
+  if (msg.t === "snapshot") {
+    const snap = normalise(msg), first = !state.snap;
+    noteNuke(snap);
+    state.snap = snap; state.gotAt = performance.now();
+    retryMs = RETRY_MIN_MS;                                          // a working link resets the backoff
+    if (first) measure();
+    state.link = "ok"; paint();
+  } else if (msg.t === "result") onResult(msg);
+}
+function wake() {                                                    // visible again, back online, or restored from the back-forward cache
+  if (document.hidden) return;
+  if (ws && ws.readyState === 1 && performance.now() - heardAt > SILENT_MS) dropped();
+  if (!ws || ws.readyState > 1) { retryMs = RETRY_MIN_MS; connect(); }
+  paint();
+}
+
+if (!IS_FIXTURE) {
+  setLink("connecting");
+  connect();
+  document.addEventListener("visibilitychange", wake);
+  addEventListener("online", wake);
+  addEventListener("pageshow", ev => { if (ev.persisted) wake(); });
+  setInterval(() => {                                                // four times a second: count down, count credits up, watch the link
+    const now = performance.now();
+    if (ws && now - heardAt > SILENT_MS) dropped();                  // also catches a handshake that never finishes
+    for (const [cid, p] of ui.pending) if (now - p.at > RESULT_WAIT_MS * 2) ui.pending.delete(cid);
+    if (!document.hidden) paint();
+  }, 250);
+}
+</script>
+</body>
+</html>
