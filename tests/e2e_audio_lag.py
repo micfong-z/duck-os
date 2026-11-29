@@ -81,8 +81,8 @@ async def no_sound(op):
               f"{audio.leftovers()} {our_files()}")
     finally:
         await phone.close()
-    print(f"SKIP  {USER.pw_name} has no PipeWire session here (the browser desktop has no sound): "
-          "nothing to listen to", flush=True)
+    print(f"SKIP  PipeWire is installed but {USER.pw_name} has no session at {RUNTIME} (the Docker VM "
+          "before #68): nothing to listen to", flush=True)
 
 
 async def with_sound(op):

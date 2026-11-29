@@ -23,6 +23,10 @@ built, so it cannot race a sound server that is still starting. Where PipeWire i
 session is running for the desktop user (the Docker VM before #68), start() fails at once, before
 starting anything, with the reason in the error. The whole of start(), failure included, stays
 inside START_BUDGET_S, so the agent always answers before the server stops waiting (3 s).
+
+The effect is only noticed while something plays a sound. The offline prop for the demo is
+agent/oos_agent/media/lipsync.html (on every desktop at file:///opt/oos/agent/oos_agent/media/
+lipsync.html): a ball that bonks as it lands, every 2 s. It needs one click for sound.
 """
 from __future__ import annotations
 

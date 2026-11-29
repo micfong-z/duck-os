@@ -15,14 +15,20 @@ run_as, demoted to the desktop user), and measures sound, not exit codes:
          removed by the next agent.
   av     Firefox ESR plays a video with a beep and a white flash every 2 s, once without the effect
          and once with it, as a plain <video> and through MediaSource (YouTube's path). With the
-         effect the picture must lead the sound by delay_ms more (within 50 ms). Needs firefox-esr,
-         and ffmpeg to make the clip (or --clip FILE).
+         effect the picture must lead the sound by delay_ms more (within 50 ms). Then the demo's
+         order: the effect is fired while the video plays (at 7 s) and cleared while it still plays
+         (at 17 s); the beeps before must be on time, those while it is on delay_ms late, those after
+         on time again (each within 50 ms), with the video playing through. Needs firefox-esr. The
+         clip is the demo's own prop, agent/oos_agent/media/lipsync.webm (a ball that bonks at 2,
+         4, ... 22 s), so it runs on the VM as it is; --clip FILE plays another clip with that beat,
+         and --make-clip makes the old flash-and-beep one with ffmpeg.
 
 Where: as root on the QEMU guest, on the Docker VM once it has sound (#68), or in a throwaway
 container with PipeWire, where --start-session gives the user a headless session (pipewire,
 wireplumber, pipewire-pulse) with a null sink "speakers" as the only output.
 
 usage: python3 tests/audio_lag_check.py [click|av|all] [--delay MS] [--user demo] [--start-session]
+                                       [--clip FILE | --make-clip]
 """
 import argparse
 import array
@@ -406,6 +412,7 @@ user_pref("datareporting.policy.dataSubmissionEnabled", false);
 user_pref("browser.sessionstore.resume_from_crash", false);
 """
 BEEPS = range(2, 24, 2)                     # the clip beeps and flashes at 2, 4, ..., 22 s
+PROP = os.path.join(os.path.dirname(session.__file__), "media", "lipsync.webm")   # the same beat
 
 
 def make_clip(path):
@@ -421,8 +428,11 @@ def make_clip(path):
                     "-c:a", "libopus", "-b:a", "96k", path], check=True)
 
 
-def firefox_case(url, sink):
-    """Play the clip once; return the median of (beep heard at the monitor - picture at T), ms."""
+def firefox_case(url, sink, switch=None):
+    """Play the clip once; return [(T, beep heard at the monitor - picture at T, in ms)] per beep.
+    switch: {"on": s, "off": s, "start": f, "stop": f} calls start() once the video reaches "on" s
+    and stop() at "off" s, from this (the main) thread, as the agent would, and records the video
+    times it really happened at in switch["at"]."""
     prof = tempfile.mkdtemp(prefix="oos-check-ff-", dir=WORK)
     with open(f"{prof}/user.js", "w") as fh:
         fh.write(PREFS)
@@ -442,8 +452,18 @@ def firefox_case(url, sink):
     th = threading.Thread(target=read, daemon=True)
     th.start()
     end = time.monotonic() + 45
+    state = 0
     while time.monotonic() < end and not any(l[1] == "END" for l in lines):
-        time.sleep(0.2)
+        if switch and state < 2:
+            ct = next((float(l[3]) for l in reversed(lines[-50:]) if l[1] == "RAF"), 0.0)
+            if state == 0 and ct >= switch["on"]:
+                switch["start"]()
+                switch["at"], state = [ct], 1
+            elif state == 1 and ct >= switch["off"]:
+                switch["stop"]()
+                switch["at"].append(ct)
+                state = 2
+        time.sleep(0.05 if switch else 0.2)
     session.kill_group(ff)
     s = rec.stop()
     shutil.rmtree(prof, ignore_errors=True)
@@ -462,8 +482,16 @@ def firefox_case(url, sink):
                 break
         cand = [h for h in heard if seen is not None and -0.5 < h - seen < 1.8]
         if cand:
-            offsets.append((cand[0] - seen) * 1000)
-    return (statistics.median(offsets) if offsets else None), offsets
+            offsets.append((T, (cand[0] - seen) * 1000))
+    return offsets
+
+
+def median(pairs):
+    return statistics.median(o for _, o in pairs) if pairs else None
+
+
+def rnd(v):
+    return None if v is None else round(v)
 
 
 def check_av(delay, clip):
@@ -473,13 +501,15 @@ def check_av(delay, clip):
         return
     www = tempfile.mkdtemp(prefix="oos-check-www-", dir=WORK)
     os.chmod(www, 0o755)
-    if clip:
-        shutil.copy(clip, f"{www}/clip.webm")
-    elif shutil.which("ffmpeg"):
+    if clip == "make":
+        if not shutil.which("ffmpeg"):
+            print("SKIP  av: no ffmpeg to make the clip")
+            return
         make_clip(f"{www}/clip.webm")
     else:
-        print("SKIP  av: no ffmpeg to make the clip (give one with --clip)")
-        return
+        clip = clip or PROP
+        print(f"av: playing {clip}", flush=True)
+        shutil.copy(clip, f"{www}/clip.webm")
     with open(f"{www}/page.html", "w") as fh:
         fh.write(PAGE)
     for f in os.listdir(www):
@@ -499,15 +529,37 @@ def check_av(delay, clip):
     effect = audio.AudioLag()
     try:
         for label, url in (("plain <video>", base), ("MediaSource", base + "?mse=1")):
-            off, beeps = firefox_case(url, sink)
+            beeps = firefox_case(url, sink)
             loop.run_until_complete(effect.start({"delay_ms": delay}))
-            on, beeps_on = firefox_case(url, sink)
+            beeps_on = firefox_case(url, sink)
             loop.run_until_complete(effect.stop())
+            off, on = median(beeps), median(beeps_on)
             lead = None if off is None or on is None else on - off
             check(f"Firefox, {label}: picture leads the sound by {delay} ms (+-50)",
                   lead is not None and abs(lead - delay) <= 50 and len(beeps_on) >= 8,
-                  f"off {off and round(off)} ms ({len(beeps)} beeps), on {on and round(on)} ms "
-                  f"({len(beeps_on)} beeps): lead {lead and round(lead)} ms")
+                  f"off {rnd(off)} ms ({len(beeps)} beeps), on {rnd(on)} ms "
+                  f"({len(beeps_on)} beeps): lead {rnd(lead)} ms")
+
+        # The demo's order: the troll fires while the video is already playing and is cleared
+        # while it still plays. Beeps next to a switch are left out: one just before "off" would
+        # still be inside the delay line when it is dropped.
+        d = delay / 1000
+        for label, url in (("plain <video>", base), ("MediaSource", base + "?mse=1")):
+            sw = {"on": 7.0, "off": 17.0, "at": [],
+                  "start": lambda: loop.run_until_complete(effect.start({"delay_ms": delay})),
+                  "stop": lambda: loop.run_until_complete(effect.stop())}
+            got = firefox_case(url, sink, sw)
+            on_at, off_at = (sw["at"] + [99.0, 99.0])[:2]
+            before = [(T, o) for T, o in got if T < on_at - 0.5]
+            during = [(T, o) for T, o in got if T > on_at + 0.5 and T + d + 0.3 < off_at]
+            after = [(T, o) for T, o in got if T > off_at + 0.5]
+            b, m, a = median(before), median(during), median(after)
+            ok = (len(sw["at"]) == 2 and len(before) >= 2 and len(during) >= 3 and len(after) >= 2
+                  and abs(m - b - delay) <= 50 and abs(a - b) <= 50)
+            check(f"Firefox, {label}, fired mid-video: on time, {delay} ms late, on time again",
+                  ok, f"switched at {[round(t, 1) for t in sw['at']]} s; before {rnd(b)} ms "
+                  f"({len(before)}), during {rnd(m)} ms ({len(during)}), after {rnd(a)} ms ({len(after)}); "
+                  f"{len(got)}/{len(BEEPS)} beeps")
     finally:
         loop.run_until_complete(effect.stop())
         loop.close()
@@ -556,7 +608,8 @@ def main():
     ap.add_argument("--delay", type=int, default=800)
     ap.add_argument("--user", default="demo")
     ap.add_argument("--start-session", action="store_true")
-    ap.add_argument("--clip", default="")
+    ap.add_argument("--clip", default="", help="a clip with sounds at 2, 4, ... 22 s (default: the prop)")
+    ap.add_argument("--make-clip", action="store_true", help="make the flash-and-beep clip with ffmpeg")
     args = ap.parse_args()
     if os.getuid() != 0:
         sys.exit("run as root, as the VM's agent runs")
@@ -580,7 +633,7 @@ def main():
         if args.what in ("click", "all"):
             check_click(args.delay)
         if args.what in ("av", "all"):
-            check_av(args.delay, args.clip)
+            check_av(args.delay, "make" if args.make_clip else args.clip)
     finally:
         shutil.rmtree(WORK, ignore_errors=True)
         if made_xauth:
