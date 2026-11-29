@@ -317,6 +317,184 @@ async def penalty_in_a_round():
         await rt.stop_all("test")
 
 
+def config(**fields):
+    return oos_server.handle_operator({"t": "op.config", **fields})
+
+
+def player_ids(room):
+    return [m["effect"] for m in room.snapshot("player", None)["menu"]]
+
+
+async def settings_defaults_and_unlock():
+    """Issue #115: the console's settings. The rm -rf (manifest unlock_after 5) reaches the phones from the start by
+    default; the room's unlock_after stands in for any manifest value from 1 to 998, never for 0 or 999."""
+    room, rt, agent, t = make()
+    room.manifest[NUKE]["unlock_after"] = 5                 # as the real FakeRm's manifest says
+    room.manifest["x.b"]["unlock_after"] = 999              # operator-only, like Packets out of order
+    r = room.snapshot("operator", None)["room"]
+    check("settings: defaults reported in room (0, 20 s, x1, 180 s)",
+          (r["unlock_after"], r["challenge_cooldown_s"], r["cooldown_scale"], r["solo_rebuy_s"]) == (0, 20, 1.0, 180), str(r))
+    check("  ... and to phones too", room.snapshot("player", None)["room"]["unlock_after"] == 0)
+    check("default: phones see the rm -rf from the start", NUKE in player_ids(room) and room.trolls == 0, str(player_ids(room)))
+    check("  ... and may buy it", await room.fire(NUKE, "Test Otter", sess=phone()) == "ok")
+    await rt.stop_all("test")
+    await settle()
+    check("an entry at 999 stays operator-only", "x.b" not in player_ids(room)
+          and "x.b" in [m["effect"] for m in room.snapshot("operator", None)["menu"]], str(player_ids(room)))
+    room.trolls = 998
+    check("  ... even after 998 trolls", "x.b" not in player_ids(room))
+    check("  ... and a phone cannot buy it", await room.fire("x.b", "Test Otter", sess=phone()) == "not_available")
+    room.trolls = 0
+    check("op.config unlock_after 5 is accepted", await config(unlock_after=5) == "ok" and room.unlock_after == 5)
+    check("  ... phones lose the rm -rf until 5 trolls have run", NUKE not in player_ids(room), str(player_ids(room)))
+    room.cooldown.clear()
+    check("  ... a phone cannot buy it (not_available)", await room.fire(NUKE, "Test Otter", sess=phone()) == "not_available")
+    room.trolls = 4
+    check("  ... still locked after 4", NUKE not in player_ids(room))
+    room.trolls = 5
+    check("  ... unlocked after 5", NUKE in player_ids(room))
+    await config(unlock_after=3)
+    room.trolls = 3
+    check("unlock_after 3: unlocked after 3", NUKE in player_ids(room))
+    await config(unlock_after=8)
+    room.trolls = 0
+    check("unlock_after 8: an entry at 0 is still on the phones", "x.a" in player_ids(room) and NUKE not in player_ids(room))
+    await config(unlock_after=5, challenge_cooldown_s=10, cooldown_scale=0.5, solo_rebuy_s=60)
+    room.trolls = 7
+    await oos_server.handle_operator({"t": "op.reset_round"})
+    check("op.reset_round keeps every setting", (room.unlock_after, room.challenge_cooldown_s, room.cooldown_scale,
+                                                 room.solo_rebuy_s) == (5, 10, 0.5, 60), str(room.snapshot("operator", None)["room"]))
+    check("  ... while the count goes back to 0 and the rm -rf locks again", room.trolls == 0 and NUKE not in player_ids(room))
+    await room.set_round(True)
+    check("  ... and so does a new round", room.unlock_after == 5 and room.solo_rebuy_s == 60)
+    r = room.snapshot("player", None)["room"]
+    check("the snapshot reports the values set", (r["unlock_after"], r["challenge_cooldown_s"], r["cooldown_scale"],
+                                                  r["solo_rebuy_s"]) == (5, 10, 0.5, 60), str(r))
+    await room.stop_all("Operator")
+
+
+async def settings_recharge():
+    """Resync recharge: how long F9 waits after a passed or failed challenge."""
+    room, rt, agent, t = make()
+    await room.fire("x.a", "The OS")
+    await room.fire("x.b", "The OS")
+
+    async def pass_one():                    # a fail: both trolls stay on and no penalty fits (nor the rm -rf, below)
+        code = await room.request_challenge("The volunteer")
+        await room.challenge_result({"challenge": room.challenge["id"], "passed": False, "score": 1})
+        return room.challenge_ready_at - time.monotonic() if code == "ok" else 999
+
+    chance, oos_server.FAKE_RM_CHANCE = oos_server.FAKE_RM_CHANCE, 0.0
+    try:
+        await recharges(room, pass_one)
+    finally:
+        oos_server.FAKE_RM_CHANCE = chance
+        await rt.stop_all("test")
+
+
+async def recharges(room, pass_one):
+    left = await pass_one()
+    check("recharge: 20 s by default", 19 < left <= 20, f"{left:.1f} s")
+    room.challenge_ready_at = 0.0
+    await config(challenge_cooldown_s=60)
+    left = await pass_one()
+    check("recharge 60: F9 waits 60 s", 59 < left <= 60, f"{left:.1f} s")
+    check("  ... F9 now gets cooldown", await room.request_challenge("The volunteer") == "cooldown")
+    room.challenge_ready_at = 0.0
+    await config(challenge_cooldown_s=0)
+    left = await pass_one()
+    check("recharge 0: F9 is ready at once", left <= 0, f"{left:.1f} s")
+    check("  ... a second challenge starts straight away", await room.request_challenge("The volunteer") == "ok")
+
+
+async def settings_buy_cooldowns():
+    """Buy cooldowns: each troll's own cooldown_ms times the room's cooldown_scale, in the check and in the menu."""
+    room, rt, agent, t = make()
+
+    async def buy_and_end(effect="x.a"):
+        code = await room.fire(effect, "Test Otter", sess=phone())
+        await oos_server.handle_operator({"t": "op.disable", "activation": entry(room, effect).get("activation")})
+        await settle()
+        menu = next(m for m in room.snapshot("player", None)["menu"] if m["effect"] == effect)
+        return code, menu["cooldown_ms"]
+
+    code, cool = await buy_and_end()
+    check("buy cooldowns x1: its own 20 s, in the menu", code == "ok" and 19_000 < cool <= 20_000, f"{code} {cool} ms")
+    check("  ... a phone that buys again gets cooldown", await room.fire("x.a", "Test Otter", sess=phone()) == "cooldown")
+    room.cooldown.clear()
+    await config(cooldown_scale=2)
+    code, cool = await buy_and_end()
+    check("buy cooldowns x2: 40 s, in the menu", code == "ok" and 39_000 < cool <= 40_000, f"{code} {cool} ms")
+    room.cooldown.clear()
+    await config(cooldown_scale=0.5)
+    code, cool = await buy_and_end()
+    check("buy cooldowns x0.5: 10 s, in the menu", code == "ok" and 9_000 < cool <= 10_000, f"{code} {cool} ms")
+    room.cooldown.clear()
+    await config(cooldown_scale=0)
+    code, cool = await buy_and_end()
+    check("buy cooldowns off: 0 in the menu", code == "ok" and cool == 0, f"{code} {cool} ms")
+    check("  ... and a phone may buy it again at once", await room.fire("x.a", "Test Otter", sess=phone()) == "ok")
+    await rt.stop_all("test")
+
+
+async def settings_solo_rebuy():
+    """Nuke rebuy wait: in a round, phones wait at least solo_rebuy_s to rebuy the rm -rf after it played."""
+    room, rt, agent, t = make()
+    await room.set_round(True)
+
+    async def play():
+        code = await room.fire(NUKE, "Test Otter", sess=phone())
+        t["nuke"].done.set()
+        await settle()
+        return code, room.cooldown.get(NUKE, 0) - time.monotonic()
+
+    await config(solo_rebuy_s=120)
+    code, left = await play()
+    check("nuke rebuy 120: phones wait 120 s in a round", code == "ok" and 119 < left <= 120, f"{code} {left:.0f} s")
+    check("  ... a phone that tries gets cooldown", await room.fire(NUKE, "Test Otter", sess=phone()) == "cooldown")
+    room.cooldown.clear()
+    await config(solo_rebuy_s=0)
+    code, left = await play()
+    check("nuke rebuy off: only its own cooldown (60 s) is left", code == "ok" and 59 < left <= 60, f"{code} {left:.0f} s")
+    room.cooldown.clear()
+    await config(solo_rebuy_s=0, cooldown_scale=0)
+    code, left = await play()
+    check("nuke rebuy off, buy cooldowns off: no wait at all", code == "ok" and left <= 0, f"{code} {left:.0f} s")
+    check("  ... a phone may buy it again at once", await room.fire(NUKE, "Test Otter", sess=phone()) == "ok")
+    await room.stop_all("Operator")
+
+
+async def settings_bad_values():
+    """op.config answers bad_params for anything but a number, changes nothing then, and clamps numbers."""
+    room, rt, agent, t = make()
+    before = (room.max_concurrent, room.round_step_s, room.unlock_after, room.challenge_cooldown_s,
+              room.cooldown_scale, room.solo_rebuy_s)
+    bad = [{"unlock_after": "5"}, {"unlock_after": True}, {"unlock_after": None}, {"challenge_cooldown_s": [20]},
+           {"cooldown_scale": float("nan")}, {"cooldown_scale": float("inf")}, {"solo_rebuy_s": float("-inf")},
+           {"max_concurrent": float("inf")}, {"max_concurrent": 2, "unlock_after": "x"}]
+    codes = [await config(**b) for b in bad]
+    check("op.config: bad values answer bad_params", set(codes) == {"bad_params"}, str(codes))
+    after = (room.max_concurrent, room.round_step_s, room.unlock_after, room.challenge_cooldown_s,
+             room.cooldown_scale, room.solo_rebuy_s)
+    check("  ... and change nothing, not even a good field beside a bad one", after == before, f"{before} -> {after}")
+    code = await config(unlock_after=-3, challenge_cooldown_s=9999, cooldown_scale=9, solo_rebuy_s=-1)
+    check("op.config clamps numbers out of range", code == "ok" and (room.unlock_after, room.challenge_cooldown_s,
+          room.cooldown_scale, room.solo_rebuy_s) == (0, 300, 4.0, 0), str(room.snapshot("operator", None)["room"]))
+    await config(unlock_after=5000)
+    check("  ... unlock_after never reaches 999 (operator-only stays apart)", room.unlock_after == 998, str(room.unlock_after))
+    check("  ... the old fields still work", await config(max_concurrent=2, round_step_s=45) == "ok"
+          and room.max_concurrent == 2 and room.round_step_s == 45)
+
+
+async def console_settings():
+    for test in (settings_defaults_and_unlock, settings_recharge, settings_buy_cooldowns, settings_solo_rebuy,
+                 settings_bad_values):
+        try:
+            await test()
+        except Exception as exc:                          # one broken case must not hide the others' results
+            check(f"{test.__name__} ran to the end", False, f"{type(exc).__name__}: {exc}")
+
+
 async def stop_paths_end_the_show():
     room, rt, agent, t = make()
     await room.fire("x.a", "The OS")
@@ -819,6 +997,7 @@ async def main():
     await older_agent()
     await f9_during_the_show()
     await penalty_in_a_round()
+    await console_settings()
     await stop_paths_end_the_show()
     await challenge_after_stop_paths()
     for test in (a_won_resync_sticks, countdown_during_a_challenge, a_slow_page_cannot_freeze_the_rest,

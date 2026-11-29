@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import io
 import json
+import math
 import os
 import random
 import secrets
@@ -41,6 +42,12 @@ ENABLE_ACK_S = 9.0             # an enable may take longer: the rm -rf pauses ev
 SEND_TIMEOUT_S = 5.0           # a page that cannot take one snapshot in this long is cut off (it reconnects)
 MAX_SESSIONS = 600
 MAX_CONCURRENT_DEFAULT = 3
+# Console settings (op.config, issue #115): they last until changed, through op.reset_round and new rounds.
+# unlock_after stands in for the manifest's unlock_after of 1..998 (the rm -rf has 5); 0 and 999 or more
+# (OPERATOR_ONLY: phones never see it) keep their own. The ranges op.config clamps each setting to:
+UNLOCK_AFTER_DEFAULT, OPERATOR_ONLY = 0, 999
+SETTING_RANGES = {"unlock_after": (0, 998), "challenge_cooldown_s": (0, 300), "cooldown_scale": (0.0, 4.0),
+                  "solo_rebuy_s": (0, 900)}
 TEST_TTL_MS = 3_600_000        # TEMPORARY (test mode): what the server asks for; the agent caps it
 NO_EXPIRY_MS = 300_000         # anything with more than this left is shown as "until stopped"
 
@@ -102,6 +109,10 @@ class Room:
         self.paused = False
         self.held = False
         self.max_concurrent = MAX_CONCURRENT_DEFAULT
+        self.unlock_after = UNLOCK_AFTER_DEFAULT        # trolls run before a locked troll reaches the phones
+        self.challenge_cooldown_s = CHALLENGE_COOLDOWN_S   # F9's recharge after a passed or failed challenge
+        self.cooldown_scale = 1.0                       # times each troll's own cooldown_ms after it ends
+        self.solo_rebuy_s = SOLO_ROUND_COOLDOWN_S       # in a round, phones wait at least this to rebuy a solo effect
         self.test_mode = False          # TEMPORARY (test mode): free purchases
         self.agent_test_mode = False    # TEMPORARY (test mode): the agent has lifted its time limits
         self.round_on = False
@@ -180,9 +191,9 @@ class Room:
     def ended(self, event: dict) -> None:
         effect = self.manifest.get(event.get("effect"), {})
         if effect:
-            wait = effect.get("cooldown_ms", 20000) / 1000
+            wait = effect.get("cooldown_ms", 20000) / 1000 * self.cooldown_scale
             if self.round_on and self.one_show(effect["id"]):
-                wait = max(wait, SOLO_ROUND_COOLDOWN_S)       # it ends itself now, so it could come back mid-demo
+                wait = max(wait, self.solo_rebuy_s)           # it ends itself now, so it could come back mid-demo
             self.cooldown[effect["id"]] = time.monotonic() + wait
         self.by.pop(event.get("activation"), None)
         self.started.pop(event.get("activation"), None)
@@ -496,7 +507,7 @@ class Room:
             self.challenge["state"] = state
             self.challenge["ended"] = time.monotonic()
             if state in ("passed", "failed"):                 # cancelled or lost was nobody's fault: F9 is ready at once
-                self.challenge_ready_at = time.monotonic() + CHALLENGE_COOLDOWN_S
+                self.challenge_ready_at = time.monotonic() + self.challenge_cooldown_s
             self.next_troll_at = max(self.next_troll_at, time.monotonic() + 3)   # never a troll the instant it ends
             self.dirty.set()
 
@@ -542,11 +553,15 @@ class Room:
         self.say("No penalty could start this time")
 
     def unlocked(self, effect: dict) -> bool:
-        """Some trolls only reach the phones once enough trolls have run (manifest unlock_after)."""
+        """Some trolls only reach the phones once enough trolls have run (manifest unlock_after). The room's
+        unlock_after (op.config) stands in for any value from 1 to 998; 999 or more stays operator-only."""
         try:
-            return self.trolls >= int(effect.get("unlock_after") or 0)
-        except (TypeError, ValueError):
+            need = int(effect.get("unlock_after") or 0)
+        except (TypeError, ValueError, OverflowError):
             return True
+        if 0 < need < OPERATOR_ONLY:
+            need = self.unlock_after
+        return self.trolls >= need
 
     # ---- views -------------------------------------------------------------
     def snapshot(self, role: str, sid: Optional[str]) -> dict:
@@ -572,6 +587,8 @@ class Room:
                 "room": {"agent_online": self.online(), "paused": self.paused, "held": self.held,
                          "max_concurrent": self.max_concurrent, "cap": self.concurrency_cap(), "fix_price": FIX_PRICE,
                          "test_mode": self.test_mode, "trolls": self.trolls, "no_expiry": self.test_mode and self.agent_test_mode,
+                         "unlock_after": self.unlock_after, "challenge_cooldown_s": self.challenge_cooldown_s,
+                         "cooldown_scale": self.cooldown_scale, "solo_rebuy_s": self.solo_rebuy_s,
                          "players": sum(1 for s in self.sockets.values() if s["role"] == "player"),
                          "round": {"on": self.round_on, "step_s": self.round_step_s,
                                    "next_troll_ms": max(0, int((self.next_troll_at - now) * 1000)) if self.round_on else None,
@@ -804,11 +821,21 @@ async def handle_operator(msg: dict) -> str:
         room.feed.clear()                                     # the next audience starts on a clean feed
         room.say("Operator: new round, wallets and cooldowns reset")
     elif t == "op.config":
-        try:
-            room.max_concurrent = max(1, min(5, int(msg.get("max_concurrent", room.max_concurrent))))
-            room.set_round_step(max(5, min(120, int(msg.get("round_step_s", room.round_step_s)))))
-        except (TypeError, ValueError):
+        try:                                                  # every field first, so a bad one changes nothing
+            max_concurrent = max(1, min(5, int(msg.get("max_concurrent", room.max_concurrent))))
+            step_s = max(5, min(120, int(msg.get("round_step_s", room.round_step_s))))
+            settings = {}
+            for key, (lo, hi) in SETTING_RANGES.items():
+                value = msg.get(key, getattr(room, key))
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                    return "bad_params"                       # a number only: never true, "5", NaN or Infinity
+                settings[key] = max(lo, min(hi, type(lo)(value)))
+        except (TypeError, ValueError, OverflowError):        # JSON Infinity makes int() overflow
             return "bad_params"
+        room.max_concurrent = max_concurrent
+        room.set_round_step(step_s)
+        for key, value in settings.items():
+            setattr(room, key, value)
     else:
         return "unknown_type"
     return "ok"

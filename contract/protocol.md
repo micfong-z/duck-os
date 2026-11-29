@@ -24,7 +24,7 @@ A manifest entry:
   "default_duration_ms": 15000, "max_duration_ms": 30000, "cooldown_ms": 20000 }
 ```
 
-An entry may also carry `unlock_after` (optional, default 0): phones only get that effect once this many trolls have run in the room (see Phones). `terminal.fake_rm` has 5.
+An entry may also carry `unlock_after` (optional, default 0): phones only get that effect once this many trolls have run in the room (see Phones). `terminal.fake_rm` has 5. The room's `unlock_after` setting (see Operator) stands in for any value from 1 to 998, so by default (0) the rm -rf is on the phones from the start; 0 and 999 or more (operator-only) are never overridden.
 
 Every entry carries `solo` (true only for `terminal.fake_rm`; a missing field means false): a solo effect has the screen to itself while it plays, and its activation ends by itself once its show is over.
 
@@ -67,7 +67,18 @@ Every page's socket has its own sender, so a page that stops reading (a phone ou
 
 ## Operator (`POST /api/op/login`, then `GET /ws?role=operator`; or a bearer token)
 
-`op.stop_all` (it ends a round too: `room.round.on` goes false, and Resume does not bring the trolls back; start a new round deliberately), `op.resume` (if a round is still on, after the panic chord, the next troll waits a full step), `op.pause {on}`, `op.fire {effect, params?, ttl_ms?}`, `op.disable {activation}`, `op.reset_round` (wallets, cooldowns, the challenge cooldown and the troll count that unlocks locked trolls), `op.config {max_concurrent?, round_step_s?}`, `op.round {on}`, `op.challenge` (the same as the volunteer pressing F9), and the temporary `op.test_mode {on}` (free purchases and re-syncs; effects stay on if the agent allows it). A `snapshot`'s `room` carries `test_mode` and `no_expiry`, and `cap`: the number of effects that may run at once right now (`max_concurrent`, or 8 during a round). Pages should show fullness against `cap`, not `max_concurrent`. `POST /api/op/stop_all` does the same as `op.stop_all` over plain HTTP.
+`op.stop_all` (it ends a round too: `room.round.on` goes false, and Resume does not bring the trolls back; start a new round deliberately), `op.resume` (if a round is still on, after the panic chord, the next troll waits a full step), `op.pause {on}`, `op.fire {effect, params?, ttl_ms?}`, `op.disable {activation}`, `op.reset_round` (wallets, cooldowns, the challenge cooldown and the troll count that unlocks locked trolls), `op.config {max_concurrent?, round_step_s?, unlock_after?, challenge_cooldown_s?, cooldown_scale?, solo_rebuy_s?}` (see Console settings below), `op.round {on}`, `op.challenge` (the same as the volunteer pressing F9), and the temporary `op.test_mode {on}` (free purchases and re-syncs; effects stay on if the agent allows it). A `snapshot`'s `room` carries `test_mode` and `no_expiry`, and `cap`: the number of effects that may run at once right now (`max_concurrent`, or 8 during a round). Pages should show fullness against `cap`, not `max_concurrent`. `POST /api/op/stop_all` does the same as `op.stop_all` over plain HTTP.
+
+Console settings (issue #115): four more `op.config` fields, each optional, a JSON number, clamped to its range. They last until changed: `op.reset_round`, a new round, STOP ALL and `tools/demo reset` keep them (a server restart goes back to the defaults). A `snapshot`'s `room` reports each one under the same name.
+
+| Field | Default | Range | What it does |
+|---|---|---|---|
+| `unlock_after` | 0 | 0-998 | Trolls that must run before a locked troll reaches the phones. It stands in for a manifest `unlock_after` of 1 to 998 (`terminal.fake_rm`'s 5); an entry at 0, or at 999 or more (operator-only), keeps its own. Each `menu[]` entry still carries the manifest's own `unlock_after` |
+| `challenge_cooldown_s` | 20 | 0-300 | How long F9 recharges after a passed or failed challenge (the 20 s under Rounds) |
+| `cooldown_scale` | 1 | 0-4 | Multiplies each troll's own `cooldown_ms` when it ends: 0 lets phones rebuy at once. The `menu[]` `cooldown_ms` (time left) is the scaled one |
+| `solo_rebuy_s` | 180 | 0-900 | In a round, the least wait before phones can buy a solo effect again (`SOLO_ROUND_COOLDOWN_S` under Rounds). Its own `cooldown_ms` times `cooldown_scale` applies too, whichever is longer; 0 leaves only that |
+
+A new value applies to cooldowns and recharges that start after it; New round (`op.reset_round`) clears the running ones. In these four fields anything but a finite number (a string, `true`, `null`, NaN, Infinity) answers `bad_params`, as does a `max_concurrent` or `round_step_s` that cannot be read as a number, or Infinity. A refused `op.config` changes nothing, not even its good fields.
 
 ## Rounds and the resync challenge
 
