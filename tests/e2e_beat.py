@@ -284,6 +284,8 @@ async def sound_checks(op, snap):
 
 async def run():
     global xd
+    if e2e.ENV.get("XAUTHORITY"):                           # a real Xorg (the VM) needs it to let us in
+        os.environ["XAUTHORITY"] = e2e.ENV["XAUTHORITY"]
     xd = display.Display(e2e.ENV["DISPLAY"])
     op = await operator()
     snap = await op.until(lambda s: s["room"]["agent_online"] and s["menu"], 20)
@@ -407,6 +409,28 @@ async def run():
 
     # --- 5. the tick ---------------------------------------------------------------------------------
     await sound_checks(op, snap)
+    await settle(op)
+
+    # --- 6. the agent killed in the middle: nothing may stay behind -------------------------------
+    b0, iv, ch = await start(op)
+    check("a challenge for the crash", b0 is not None, str(ch))
+    if b0 is not None:
+        await until_t(b0 + iv + 0.1)
+        subprocess.run(["pkill", "-KILL", "-f", "python3 -m oos_agent"])
+        took = gone(2.0)
+        check("killing the agent takes the card with it (the X server does)", took is not None,
+              f"after {took and round(took * 1000)} ms")
+        time.sleep(0.3)
+        stale = [f for f in os.listdir("/tmp") if f.startswith("oos-beat-") and f.endswith(".wav")]
+        check("  ... and the tick player (the kernel does)",
+              subprocess.run(["pgrep", "-f", "client-name=oos-beat"], capture_output=True).returncode != 0)
+        await op.close()
+        op = await operator()
+        snap = await op.until(lambda s: s["room"]["agent_online"], 20)
+        check("the agent comes back", snap is not None)
+        time.sleep(1.0)
+        left = [f for f in os.listdir("/tmp") if f.startswith("oos-beat-") and f.endswith(".wav")]
+        check("  ... and sweeps up any tick file left behind", not left, f"{len(stale)} left by the crash, {len(left)} now")
     await settle(op)
     await op.call(t="op.reset_round")
     await op.close()
