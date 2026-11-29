@@ -88,8 +88,11 @@ if [ "$target" = auto ]; then
   grep -q '^OOS_GAME=vm$' "$ROOT/.mvp.env" 2>/dev/null && hint=vm
   answered=""                                   # a VM answered, whatever it said
   if running "$vmc"; then
-    answered=1
-    if docker exec "$vmc" test -f /etc/oos/agent.enabled 2>/dev/null; then target=docker-vm; fi
+    # on or off is its answer; anything else (docker exec itself failed: restarting, say) is none.
+    case "$(docker exec "$vmc" sh -c 'if [ -f /etc/oos/agent.enabled ]; then echo on; else echo off; fi' 2>/dev/null || true)" in
+      on) answered=1; target=docker-vm ;;
+      off) answered=1 ;;
+    esac
   fi
   if [ "$target" = auto ] && [ -f "$KEY" ]; then
     # ssh's own failure (255) is no answer; anything else is the guest's.
