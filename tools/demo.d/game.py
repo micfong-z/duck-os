@@ -141,9 +141,11 @@ async def stop(op, want_test_mode):
     return before
 
 
-def fresh(s):
-    """Nothing running, nothing cooling down, unlocks locked again."""
-    return (not s["active"] and s["room"].get("trolls", 0) == 0
+def fresh(s, want_test_mode):
+    """Nothing running, nothing cooling down, unlocks locked again, no round, test mode as asked.
+    Test mode is in it because a result can arrive before the snapshot that shows it."""
+    return (not s["active"] and s["room"].get("trolls", 0) == 0 and not s["room"]["round"]["on"]
+            and bool(s["room"]["test_mode"]) == want_test_mode
             and all(m.get("cooldown_ms", 0) == 0 for m in s["menu"]))
 
 
@@ -157,10 +159,10 @@ async def open_game(op, want_test_mode, want_paused):
     await expect(op, "resetting the round", {"t": "op.reset_round"})
     if want_test_mode and not snap["room"]["test_mode"]:
         await expect(op, "switching test mode on", {"t": "op.test_mode", "on": True})
-    snap = await op.until(fresh, 4)
+    snap = await op.until(lambda s: fresh(s, want_test_mode), 4)
     if snap is None and op.snap is not None and any(m.get("cooldown_ms", 0) for m in op.snap["menu"]):
         await op.call(t="op.reset_round")                 # an effect's end arrived after the reset
-        snap = await op.until(fresh, 3)
+        snap = await op.until(lambda s: fresh(s, want_test_mode), 3)
     state = describe(snap or op.snap)
     for bad, text in ((not state["agent_online"], "the agent is offline"),
                       (state["round"], "a round is still running"),
