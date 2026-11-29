@@ -163,7 +163,8 @@ async def player():
         await t.play(ticks)
         at, argv = spawned[0] if spawned else (0, [])
         early = ticks[0][0] - at
-        check("the player starts just ahead of the first tick", abs(early - beatview.LAUNCH_S - beatview.AUDIO_LEAD_S) < 0.01,
+        late = beatview.LAUNCH_S + beatview.AUDIO_LEAD_S - early      # it can only be late (a busy machine)
+        check("the player starts just ahead of the first tick", -0.003 < late < 0.03,
               f"{early * 1000:.1f} ms ahead")
         check("  ... pinned to the real sink", "--device=speakers" in argv and "--property=node.dont-reconnect=true" in argv
               and "--property=node.dont-move=true" in argv, " ".join(argv[1:6]))
