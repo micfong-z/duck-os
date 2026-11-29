@@ -1354,6 +1354,84 @@ async def the_joke_reaches_the_pages():
     await room.stop_all("Operator")
 
 
+async def always_ambient_is_always_on_and_invisible():
+    """ambient "always" (the shell trolls): on round or not, restarted when a time limit ends it, cleared by
+    STOP ALL until Resume, back after End round; never on phones or the board, never taking a slot."""
+    room, rt, agent, t = make(Ambient("x.duck", "always"), Ambient("x.cd", "always"))
+    room.max_concurrent = 2
+    room.always_due = set(room.ambient_ids("always"))         # as the agent's hello sets it
+    feed_before = len(room.feed)
+    await room._round_tick()
+    check("always: on with no round", sorted(effects(room)) == ["x.cd", "x.duck"] and t["x.duck"].running
+          and t["x.cd"].running and not room.round_on, str(effects(room)))
+    check("always: no feed line for the room", len(room.feed) == feed_before, str(room.feed[feed_before:]))
+    for role in ("player", "board"):
+        snap = room.snapshot(role, None)
+        check(f"always: not in the {role}'s running list", not snap["active"], str(snap["active"]))
+    ops = [a["effect"] for a in room.snapshot("operator", None)["active"]]
+    check("always: the operator sees both (to Stop one)", sorted(ops) == ["x.cd", "x.duck"], str(ops))
+    check("always: they take no slot", room.counted() == 0, str(room.counted()))
+    sess = phone()
+    a = await room.fire("x.a", sess["nick"], sess=sess)
+    b = await room.fire("x.b", sess["nick"], sess=sess)
+    check("always: phones still get the full cap for their own trolls", (a, b) == ("ok", "ok"), f"{a} {b}")
+    check("  ... and the room shows only those", sorted(x["effect"] for x in room.snapshot("player", None)["active"])
+          == ["x.a", "x.b"])
+    for k in ("x.a", "x.b"):
+        await oos_server.handle_operator({"t": "op.disable", "activation": entry(room, k)["activation"]})
+    await settle()
+
+    act = next(a for a in rt.active.values() if a.effect.id == "x.duck")
+    await rt._end(act, "ttl")
+    await settle()
+    await room._round_tick()
+    check("always: back on after a time limit ends it, out of a round", "x.duck" in effects(room)
+          and t["x.duck"].running, str(effects(room)))
+
+    act = next(a for a in rt.active.values() if a.effect.id == "x.cd")
+    await oos_server.handle_operator({"t": "op.disable", "activation": act.id})
+    await settle()
+    await room._round_tick()
+    check("always: an operator Stop keeps it off", "x.cd" not in effects(room) and not t["x.cd"].running)
+
+    await room.stop_all("Operator")
+    await settle()
+    await room._round_tick()
+    check("always: STOP ALL clears them and they stay off while held", not rt.active and not t["x.duck"].running)
+    await oos_server.handle_operator({"t": "op.resume"})
+    await settle()
+    await room._round_tick()
+    check("always: Resume brings both back (the Stopped one too)", sorted(effects(room)) == ["x.cd", "x.duck"],
+          str(effects(room)))
+
+    await room.set_round(True)
+    await room._round_tick()
+    await room.set_round(False)
+    await settle()
+    await room._round_tick()
+    check("always: End round turns everything off, then they come straight back",
+          sorted(effects(room)) == ["x.cd", "x.duck"] and t["x.duck"].running and t["x.cd"].running,
+          str(effects(room)))
+    await rt.stop_all("test")
+
+
+async def always_waits_for_the_nuke():
+    room, rt, agent, t = make(Ambient("x.duck", "always"))
+    await room.fire(NUKE, "Operator")
+    await settle()
+    room.always_due = {"x.duck"}
+    await room._round_tick()
+    check("always: never starts while the rm -rf has the screen", not t["x.duck"].running
+          and "x.duck" in room.always_due, str(effects(room)))
+    t["nuke"].done.set()
+    for _ in range(5):
+        await settle()
+        await asyncio.sleep(0.01)
+    await room._round_tick()
+    check("  ... and comes on once it is over", t["x.duck"].running, str(effects(room)))
+    await rt.stop_all("test")
+
+
 async def main():
     await resync_during_the_show()
     await resync_skips_paused_and_solo()
@@ -1370,7 +1448,8 @@ async def main():
                  resume_while_the_round_ticks, f9_skips_a_one_shot, round_full_flag,
                  ambient_never_reaches_the_audience, f9_and_resync_skip_ambient, always_on_with_every_round,
                  always_on_comes_back, random_ambient_schedule, always_on_after_ttl, flip_never_escalates,
-                 the_joke_reaches_the_pages):
+                 the_joke_reaches_the_pages, always_ambient_is_always_on_and_invisible,
+                 always_waits_for_the_nuke):
         try:
             await test()
         except Exception as exc:                          # one broken case must not hide the others' results
