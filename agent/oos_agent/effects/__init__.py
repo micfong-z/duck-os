@@ -7,6 +7,7 @@ price all follow from the class attributes."""
 from __future__ import annotations
 
 from ..inputpipe import InputState
+from .audience import effects as audience_effects
 from .audio import effects as audio_effects
 from .clocks import ClockSwarm
 from .color import ColorSwap
@@ -31,4 +32,5 @@ def build(state: InputState, screen) -> list:
         *[ColorSwap()],                                                           # color.py
         *[ClockSwarm()],                                                          # clocks.py
         *audio_effects(),                                                         # audio.py (only where PipeWire is installed)
+        *audience_effects(state),                                                 # audience.py (flip: only where X can rotate)
     ]
