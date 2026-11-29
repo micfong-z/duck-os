@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 
 from ..core import Effect
 from ..overlay import Layer, Overlay
-from ..session import demote, desktop_user, session_env
+from ..session import desktop_user, spawn
 from . import screens
 from .display import OVERLAY
 
@@ -35,6 +35,9 @@ SHELLS = {"bash", "sh", "dash", "zsh", "fish"}
 
 ENTER_ALT = b"\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l"     # alternate screen, home, clear, hide cursor
 LEAVE_ALT = b"\x1b[?25h\x1b[?1049l"                 # show cursor, back to the user's own screen
+# The terminals on the alternate screen right now, while they are. If the agent dies without cleaning
+# up (SIGKILL, the OOM killer), the next agent gives them their own screens back (recover()).
+SCREENS_NOTE = "/tmp/oos-fake-rm-ttys"
 
 
 def idle_shell_ttys() -> Dict[str, str]:
@@ -184,17 +187,14 @@ class FreshTerminal:
     async def open(self, timeout: float = 6.0) -> bool:
         if not shutil.which("xfce4-terminal"):
             return False
-        self.proc = subprocess.Popen(self.argv, env=session_env(self.user), cwd=self.user.pw_dir,
-                                     preexec_fn=lambda: demote(self.user), start_new_session=True,
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL)
+        self.proc = spawn(self.user, self.argv)          # the kernel closes it if the agent dies
         end = time.monotonic() + timeout
         while time.monotonic() < end and not (self.tty and self.wid):
             if self.proc.poll() is not None:
                 return False
             self.tty = self.tty or self._find_tty()
-            if not self.wid:
-                out = await _run("xdotool", "search", "--pid", str(self.proc.pid))
+            if not self.wid:                # visible only: GTK's hidden leader window has our pid too
+                out = await _run("xdotool", "search", "--onlyvisible", "--pid", str(self.proc.pid))
                 self.wid = out.split()[-1] if out.split() else ""
             await asyncio.sleep(0.1)
         if not (self.tty and self.wid):
@@ -222,6 +222,39 @@ class FreshTerminal:
                 break
             except subprocess.TimeoutExpired:
                 continue
+
+
+def recover() -> None:
+    """After an agent that died mid-scare: close the terminal it opened for the scare (found by its
+    placeholder, never by its title, which is the same as the volunteer's own terminal's), and give
+    the volunteer's terminals it drew on their own screens back. Called when the agent starts."""
+    user = desktop_user()
+    if user is None:
+        return
+    subprocess.run(["pkill", "-u", str(user.pw_uid), "-f",
+                    f"^xfce4-terminal --disable-server .*exec sleep {FreshTerminal.HOLD}$"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        with open(SCREENS_NOTE) as fh:
+            paths = fh.read().split()
+    except OSError:
+        return
+    for path in paths:
+        try:
+            if not path.startswith("/dev/pts/") or os.stat(path).st_uid != user.pw_uid:
+                continue
+            fd = os.open(path, os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)
+            try:
+                os.write(fd, LEAVE_ALT)
+            finally:
+                os.close(fd)
+            log.info("gave %s its own screen back after an unclean exit", path)
+        except OSError:
+            continue
+    try:
+        os.unlink(SCREENS_NOTE)
+    except OSError:
+        pass
 
 
 async def _run(*argv: str, timeout: float = 2.0) -> str:
@@ -312,6 +345,10 @@ class FakeRm(Effect):
         self.focus = ""                     # the window that had the keyboard before the scare
         self.gone = ""                      # a fresh terminal just closed: give the keyboard back
         self.done = asyncio.Event()         # set once the show (deletes to joke) is over
+        try:
+            recover()                       # a previous agent may have died mid-scare
+        except Exception:
+            log.exception("could not check for a scare left on screen")
 
     def manifest(self) -> dict:
         return {**super().manifest(), "unlock_after": self.unlock_after}
@@ -380,6 +417,11 @@ class FakeRm(Effect):
                 log.warning("cannot open %s: %s", path, exc)
         for s in self.screens:
             s.enter()
+        try:
+            with open(SCREENS_NOTE, "w") as fh:
+                fh.write("".join(s.path + "\n" for s in self.screens))
+        except OSError:
+            pass                            # the scare still works; only the repair is lost
 
     def _all(self, data: bytes) -> None:
         for s in self.screens:
@@ -477,6 +519,10 @@ class FakeRm(Effect):
         for s in self.screens:
             s.close()
         self.screens = []
+        try:
+            os.unlink(SCREENS_NOTE)
+        except OSError:
+            pass
         if self.fresh:
             self.gone = self.fresh.wid or self.gone
             self.fresh.close()
