@@ -219,11 +219,16 @@ case "${1:-help}" in
       run "$(basename "$t")" -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 "$t"
     done
     echo "=== dead-man: freezing the control server while an effect is on"
+    # Never leave the server frozen, even when this is interrupted (Ctrl-C) or fails mid-check.
+    paused=""
+    trap '[ -z "$paused" ] || dc unpause control >/dev/null 2>&1 || true' EXIT
+    trap 'exit 130' INT TERM
     if dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/e2e.py --deadman-arm; then
+      paused=1
       dc pause control >/dev/null
       sleep 13
       dc exec -T desktop python3 /opt/oos/tests/e2e.py --deadman-check || failed="$failed dead-man"
-      dc unpause control >/dev/null
+      dc unpause control >/dev/null && paused=""
     else
       failed="$failed dead-man-arm"
     fi
