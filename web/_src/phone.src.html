@@ -434,9 +434,10 @@ function showJoke(on) {
 function render(snap, age) {
   state.snap = snap; state.age = age;
   const ctx = context(), room = ctx.room, now = performance.now();
-  const linked = state.link === "ok";
-  pageFx(linked ? snap.active : []);
-  showJoke(linked && numOr(room.joke_ms, 0) - age > 0);
+  // Held or offline: the desktop has already reverted (a stop, or the agent's own dead-man) before active[] says so.
+  const fxOn = state.link === "ok" && room.agent_online && !room.held;
+  pageFx(fxOn ? snap.active : []);
+  showJoke(fxOn && numOr(room.joke_ms, 0) - age > 0);
   $("nick").textContent = ctx.you.nick;
 
   // the Bread meter: ten slices of ten credits, the last one part filled, and the exact number
@@ -754,8 +755,12 @@ const barsRO = new ResizeObserver(measureBars); barsRO.observe(TOP, { box:"borde
 function showNuke(smooth) {
   if (!nukeCtl) return;
   measureBars();                                                             // the observer runs after layout: measure now, so the plate has its final size
-  const r = nukeCtl.el.getBoundingClientRect(), mid = (TOP.getBoundingClientRect().bottom + DOCK.getBoundingClientRect().top) / 2;
-  scrollTo({ top:scrollY + r.top + r.height / 2 - mid, behavior:smooth && !REDUCED ? "smooth" : "auto" });
+  const r = nukeCtl.el.getBoundingClientRect(), t = TOP.getBoundingClientRect(), d = DOCK.getBoundingClientRect(), behavior = smooth && !REDUCED ? "smooth" : "auto";
+  if (document.documentElement.classList.contains("fx-flip")) {               // Upside down: #app is the scroller, turned round,
+    const app = $("app");                                                    // so the dock is on top and scrolling down moves it all down
+    return app.scrollTo({ top:app.scrollTop + (d.bottom + t.top) / 2 - (r.top + r.height / 2), behavior });
+  }
+  scrollTo({ top:scrollY + r.top + r.height / 2 - (t.bottom + d.top) / 2, behavior });
 }
 
 // ================= phone: driver =================

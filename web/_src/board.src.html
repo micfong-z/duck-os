@@ -438,9 +438,10 @@ function showJoke(on) {
 // ================= board: render(snapshot, ageMs) =================
 function render(snap, age) {
   state.snap = snap; state.age = age;
-  const linked = state.link === "ok";
-  pageFx(linked ? snap.active : []);
-  showJoke(linked && bNum(snap.room.joke_ms) - age > 0);
+  // Held or offline: the desktop has already reverted (a stop, or the agent's own dead-man) before active[] says so.
+  const fxOn = state.link === "ok" && snap.room.agent_online !== false && !snap.room.held;
+  pageFx(fxOn ? snap.active : []);
+  showJoke(fxOn && bNum(snap.room.joke_ms) - age > 0);
   const room = snap.room, rnd = room.round && typeof room.round === "object" ? room.round : {}, n = snap.active.length, effs = effectsOf(snap);
   const ch = room.challenge && CH_STATES.includes(room.challenge.state) ? room.challenge : null;      // cancelled (or a state this page does not know) shows nothing
 

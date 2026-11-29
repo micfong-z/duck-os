@@ -62,7 +62,7 @@ Locked trolls: a `snapshot`'s `room.trolls` counts the trolls that have started 
 
 JK WE GOT YOU: a `snapshot`'s `room.joke_ms` is how long the pages still show JK WE GOT YOU (0 when nothing is joking), counted from when the snapshot was made. The agent's `event` `kind: "joke"` sets it to its `ms`, capped at 10 s; STOP ALL, panic, `op.reset_round`, a round starting, the end of `terminal.fake_rm`, and the agent going or coming back set it to 0. It is ignored while everything is held.
 
-Page effects: while an effect id is in `active[]` and not `paused`, the phone page adds a class to its `<html>`: `display.color_swap` swaps its colours round (`fx-colour`, the board too), `display.flip` turns it upside down (`fx-flip`), and `input.reverse_typing` makes its text read backwards (`fx-backwards`). The class goes the moment the id leaves `active[]`, or the page loses its link. Never on the operator panel.
+Page effects: while an effect id is in `active[]` and not `paused`, the phone page adds a class to its `<html>`: `display.color_swap` swaps its colours round (`fx-colour`, the board too), `display.flip` turns it upside down (`fx-flip`), and `input.reverse_typing` makes its text read backwards (`fx-backwards`). The class goes the moment the id leaves `active[]`, the page loses its link, everything is held, or the desktop is offline (it has reverted by then); JK WE GOT YOU goes then too. Never on the operator panel.
 
 Each `active[]` entry in a `snapshot` carries `paused`: true while a solo effect (`terminal.fake_rm`) has the screen to itself and that troll is stopped until it is over (from the agent's `state`). Its countdown keeps running.
 

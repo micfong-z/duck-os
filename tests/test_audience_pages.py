@@ -44,11 +44,14 @@ check("the board maps only display.color_swap", bfx == {"display.color_swap": "f
 for name, html in (("phone", phone), ("board", board)):
     check(f"the {name} toggles the classes on <html> from active[] ids",
           "document.documentElement.classList.toggle(PAGE_FX[id], on.has(id))" in html and ".map(a => a.effect)" in html)
-    check(f"the {name} clears them when the link drops", "pageFx(linked ? snap.active : [])" in html)
+    check(f"the {name} clears them when the link drops, everything is held or the desktop is offline",
+          "pageFx(fxOn ? snap.active : [])" in html and re.search(r"const fxOn = state\.link === \"ok\" && [^;]*agent_online[^;]*&& !(snap\.)?room\.held;", html))
     check(f"the {name} skips a troll paused for the nuke", "paused" in (re.search(r"function pageFx\(active\) \{.*?\n\}", html, re.S) or [""])[0])
 check("phone CSS: colour swap, upside down, backwards text",
       "html.fx-colour #app {" in phone and "html.fx-flip #app {" in phone and "rotate(180deg)" in phone
       and "html.fx-backwards #app" in phone and "unicode-bidi:bidi-override" in phone)
+check("phone: while upside down, the NUKE jump chip scrolls #app (the scroller then), not the window",
+      'if (document.documentElement.classList.contains("fx-flip"))' in phone and "app.scrollTo({ top:app.scrollTop" in phone)
 check("board CSS: colour swap only", "html.fx-colour #stage {" in board and "fx-flip" not in board and "fx-backwards" not in board)
 for name, html in (("phone", phone), ("board", board)):
     rules = re.findall(r"html\.fx-[a-z]+ [^{]*\{[^}]*\}", html)
@@ -60,9 +63,9 @@ check("the operator panel has no page effects and no joke",
 
 # ---- JK WE GOT YOU ----
 check("phone: JK while room.joke_ms minus the snapshot's age is above 0",
-      "showJoke(linked && numOr(room.joke_ms, 0) - age > 0)" in phone)
+      "showJoke(fxOn && numOr(room.joke_ms, 0) - age > 0)" in phone)
 check("board: JK while room.joke_ms minus the snapshot's age is above 0",
-      "showJoke(linked && bNum(snap.room.joke_ms) - age > 0)" in board)
+      "showJoke(fxOn && bNum(snap.room.joke_ms) - age > 0)" in board)
 for name, html in (("phone", phone), ("board", board)):
     check(f"{name}: the JK layer starts hidden and empty (a surprise)", '<div id="jk" class="jk" role="status" aria-live="assertive" hidden></div>' in html)
     check(f"{name}: a hidden JK layer stays hidden despite display:grid", ".jk[hidden] { display:none; }" in html)
