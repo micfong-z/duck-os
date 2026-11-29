@@ -65,6 +65,9 @@ async def run():
         snap = await op.until(lambda s: True, 1.0) or op.snap
         names = {a["effect"] for a in snap["active"]}
         check("...but both are still on in the room", {"display.color_swap", "display.freeze"} <= names, str(names))
+        flags = {a["effect"]: a.get("paused") for a in snap["active"]}
+        check("...shown to the room as paused (the rm -rf itself not)", flags.get("display.color_swap") is True
+              and flags.get("display.freeze") is True and flags.get("terminal.fake_rm") is False, str(flags))
 
         time.sleep(4)
         code = await phone.call(t="buy", effect="input.key_lag")
