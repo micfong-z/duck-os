@@ -42,6 +42,9 @@ KEYSYM.update({
     # Named so InputState sees a shortcut held (Ctrl+C must stay Ctrl+C); they pass through unchanged.
     E.KEY_LEFTCTRL: 0xFFE3, E.KEY_RIGHTCTRL: 0xFFE4, E.KEY_LEFTALT: 0xFFE9, E.KEY_RIGHTALT: 0xFFEA,
     E.KEY_LEFTMETA: 0xFFEB, E.KEY_RIGHTMETA: 0xFFEC,
+    # Named so effects can send them (InputState.after_key); typed, they pass through unchanged.
+    E.KEY_HOME: 0xFF50, E.KEY_LEFT: 0xFF51, E.KEY_UP: 0xFF52, E.KEY_RIGHT: 0xFF53, E.KEY_DOWN: 0xFF54,
+    E.KEY_END: 0xFF57,
 })
 KEYCODE = {sym: code for code, sym in KEYSYM.items()}
 BUTTONS = {E.BTN_LEFT: 1, E.BTN_MIDDLE: 2, E.BTN_RIGHT: 4}
@@ -142,6 +145,11 @@ class EvdevPipe:
             return
         out = to_keycode(self.state.map_key(sym, down), code)
         self._emit("key", lambda: self._write_key(out, value), self.state.key_delay_ms)
+        for extra, extra_down in self.state.take_after():        # same queue, so never ahead of the key
+            extra_code = KEYCODE.get(extra)
+            if extra_code is not None:
+                self._emit("key", lambda c=extra_code, v=int(extra_down): self._write_key(c, v),
+                           self.state.key_delay_ms)
 
     def _pointer(self) -> None:
         width, height = self.geometry()

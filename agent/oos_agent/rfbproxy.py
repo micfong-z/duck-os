@@ -154,6 +154,9 @@ class RfbProxy:
                             mapped = self.state.map_key(keysym, bool(down))
                             self._emit(w, "key", struct.pack(">BBxxI", 4, down, mapped),
                                        self.state.key_delay_ms)
+                            for extra, extra_down in self.state.take_after():   # same queue: never ahead
+                                self._emit(w, "key", struct.pack(">BBxxI", 4, int(extra_down), extra),
+                                           self.state.key_delay_ms)
                     except Exception:
                         self._complain("key event")
                 elif t == 5:                            # PointerEvent

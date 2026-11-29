@@ -74,6 +74,9 @@ class InputState:
     # still works: it is read from raw keys before this applies. Releases of keys and buttons
     # already down still go through, so nothing is left held.
     input_blocked: bool = False
+    # Keysyms tapped right after every typed character, through the same path and queue as the
+    # character itself, so they can never overtake it (Backwards typing sets [XK_Left]).
+    after_key: list = field(default_factory=list)
     on_panic: Optional[Callable[[], None]] = None
     interceptor: Optional[Callable[[int, bool], bool]] = None   # returns True to take a key press
     _swallowed: set = field(default_factory=set)
@@ -81,6 +84,7 @@ class InputState:
     _mapped: dict = field(default_factory=dict)
     _last_release: dict = field(default_factory=dict)
     _last_char: int = 0
+    _after: list = field(default_factory=list)      # (keysym, down) for the source to send next
     _ptr_hist: collections.deque = field(default_factory=collections.deque)   # (t, x, y), true positions
     _ptr_mask: int = 0
     _ptr_out: Optional[Tuple[int, int]] = None      # the last position handed to a source
@@ -93,6 +97,8 @@ class InputState:
         self.key_shift = 0
         self.key_remap = {}
         self.bksp_mode = BKSP_OFF
+        self.after_key = []
+        self._after = []
         self.ptr_delay_ms = 0
         self.ptr_mirror = False
         self.swap_buttons = False
@@ -146,6 +152,7 @@ class InputState:
         """A key keeps the mapping it had when it went down, so toggling an
         effect while a key is held can never leave a key stuck. That includes
         auto-repeat: a repeated press of a held key keeps its first mapping."""
+        self._after = []
         if not down:
             return self._mapped.pop(keysym, keysym)
         if keysym in self._mapped:
@@ -169,7 +176,19 @@ class InputState:
                 out = XK_DELETE
         if 0x20 <= out <= 0x7E:
             self._last_char = out
+            if self.after_key:
+                # Shift is let go around the taps (Shift+Left would select), then held again.
+                shifts = [v for v in self._mapped.values() if v in (XK_SHIFT_L, XK_SHIFT_R)]
+                self._after = ([(s, False) for s in shifts]
+                               + [ev for sym in self.after_key for ev in ((sym, True), (sym, False))]
+                               + [(s, True) for s in shifts])
         self._mapped[keysym] = out
+        return out
+
+    def take_after(self) -> list:
+        """The (keysym, down) events to send right after the key map_key just mapped, in order,
+        through the same queue as that key. Empty unless after_key is set and a character was typed."""
+        out, self._after = self._after, []
         return out
 
     # -- pointer ----------------------------------------------------------
