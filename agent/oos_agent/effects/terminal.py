@@ -288,6 +288,7 @@ class FakeRm(Effect):
     category, group, tier = "terminal", "terminal-screen", 3
     default_duration_ms = 50_000           # the whole sequence, joke included, is about 41 s
     unlock_after = 5                        # phones only see it once 5 trolls have run (the server)
+    solo = True                             # every other troll pauses until the joke is over
     max_duration_ms = 55_000
     cooldown_ms = 60_000
 
@@ -310,6 +311,7 @@ class FakeRm(Effect):
         self.fresh: Optional[FreshTerminal] = None
         self.focus = ""                     # the window that had the keyboard before the scare
         self.gone = ""                      # a fresh terminal just closed: give the keyboard back
+        self.done = asyncio.Event()         # set once the show (deletes to joke) is over
 
     def manifest(self) -> dict:
         return {**super().manifest(), "unlock_after": self.unlock_after}
@@ -332,11 +334,15 @@ class FakeRm(Effect):
         width, height = self.overlay.size()
         await self._show(await asyncio.to_thread(fn, width, height, *args))
 
+    async def played(self) -> None:
+        await self.done.wait()
+
     async def start(self, params: Dict[str, int]):
         """The scare plays in a fresh terminal opened front and centre, so it always lands and is
         always seen, whatever the volunteer's own terminals are doing; terminals of theirs that sit
         idle at a prompt show it too. Busy ones (an editor, a running command) are left alone."""
         await self.stop()
+        self.done.clear()
         user = desktop_user()
         if user is None:
             raise RuntimeError("cannot tell who the desktop user is")
@@ -415,6 +421,8 @@ class FakeRm(Effect):
             log.exception("fake rm stopped drawing; restoring the desktop")
             self._restore()
             await self._refocus()
+        finally:
+            self.done.set()                         # the other trolls may carry on
 
     async def _joke(self) -> None:
         """After the reboot: a terminal pops up front and centre (and any idle ones join in) saying
@@ -513,3 +521,4 @@ class FakeRm(Effect):
         self._restore()
         await self._refocus()
         self.focus = ""
+        self.done.set()
