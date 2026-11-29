@@ -789,6 +789,30 @@ async def f9_skips_a_one_shot():
     await rt.stop_all("test")
 
 
+async def round_full_flag():
+    """At the round's cap a due step adds nothing, so the snapshot says so (round.full) and pages can show
+    "waiting for a free slot" instead of a countdown that reaches 0 with no troll."""
+    room, rt, agent, t = make()
+    saved = oos_server.ROUND_MAX_CONCURRENT
+    oos_server.ROUND_MAX_CONCURRENT = 2
+    try:
+        room.max_concurrent = 1
+        check("round.full is false with no round", room.snapshot("operator", None)["room"]["round"]["full"] is False)
+        await room.set_round(True)
+        await room.fire("x.a", "The OS")
+        check("round.full is false below the cap", room.snapshot("operator", None)["room"]["round"]["full"] is False,
+              str(effects(room)))
+        await room.fire("x.b", "The OS")
+        snap = room.snapshot("player", None)
+        check("round.full is true at the cap", snap["room"]["round"]["full"] is True, str(effects(room)))
+        await room.stop_all("Operator")
+        await settle()
+        check("round.full is false once STOP ALL ends the round", room.snapshot("operator", None)["room"]["round"]["full"] is False)
+        await oos_server.handle_operator({"t": "op.resume"})
+    finally:
+        oos_server.ROUND_MAX_CONCURRENT = saved
+
+
 async def main():
     await resync_during_the_show()
     await resync_skips_paused_and_solo()
@@ -801,7 +825,7 @@ async def main():
                  activation_ids_survive_a_server_restart, a_failed_start_does_not_stall_the_round,
                  stop_all_ends_the_round, recharge_line_once, penalty_wording, a_frozen_screen_bought_in_a_round,
                  a_slow_start_is_answered, hello_while_held, a_penalty_after_a_concurrent_buy,
-                 resume_while_the_round_ticks, f9_skips_a_one_shot):
+                 resume_while_the_round_ticks, f9_skips_a_one_shot, round_full_flag):
         try:
             await test()
         except Exception as exc:                          # one broken case must not hide the others' results

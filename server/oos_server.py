@@ -574,7 +574,9 @@ class Room:
                          "test_mode": self.test_mode, "trolls": self.trolls, "no_expiry": self.test_mode and self.agent_test_mode,
                          "players": sum(1 for s in self.sockets.values() if s["role"] == "player"),
                          "round": {"on": self.round_on, "step_s": self.round_step_s,
-                                   "next_troll_ms": max(0, int((self.next_troll_at - now) * 1000)) if self.round_on else None},
+                                   "next_troll_ms": max(0, int((self.next_troll_at - now) * 1000)) if self.round_on else None,
+                                   # At the cap, a due step adds nothing: pages say "waiting for a free slot".
+                                   "full": self.round_on and len(self.active) >= self.concurrency_cap()},
                          "challenge": self.challenge_view(now)},
                 "menu": menu, "active": active, "feed": self.feed[-8:]}
         sess = self.sessions.get(sid) if sid else None
