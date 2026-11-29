@@ -1277,6 +1277,36 @@ async def random_ambient_schedule():
     await rt.stop_all("test")
 
 
+async def always_on_after_ttl():
+    """The agent caps every activation at 10 min (ROUND_MAX_TTL_MS): an always-on troll that hits it mid-round
+    comes back, so it stays on all round; an operator Stop (or any stop) is final."""
+    room, rt, agent, t = make(Ambient("x.always", "round"))
+    await room.set_round(True)
+    await room._round_tick()
+    act = next(iter(rt.active.values()))
+    await rt._end(act, "ttl")
+    await settle()
+    await room._round_tick()
+    check("ambient round: back on after the agent's time limit ends it mid-round",
+          effects(room) == ["x.always"] and t["x.always"].running, str(effects(room)))
+    act = next(iter(rt.active.values()))
+    await rt._end(act, "disabled")
+    await settle()
+    await room._round_tick()
+    check("  ... but not after an operator Stop", not rt.active and not t["x.always"].running
+          and "x.always" not in room.always_on_due, f"{list(rt.active)} {room.always_on_due}")
+    await rt.stop_all("test")
+
+
+async def flip_never_escalates():
+    room, rt, agent, t = make(Tracked("display.flip"))
+    await room.set_round(True)
+    check("Upside down is never in the round's escalation order", "display.flip" not in room.troll_order(),
+          str(room.troll_order()))
+    check("  ... nor among the penalties (NEVER_ESCALATE)", "display.flip" in oos_server.NEVER_ESCALATE)
+    await rt.stop_all("test")
+
+
 async def main():
     await resync_during_the_show()
     await resync_skips_paused_and_solo()
@@ -1292,7 +1322,7 @@ async def main():
                  a_slow_start_is_answered, hello_while_held, a_penalty_after_a_concurrent_buy,
                  resume_while_the_round_ticks, f9_skips_a_one_shot, round_full_flag,
                  ambient_never_reaches_the_audience, f9_and_resync_skip_ambient, always_on_with_every_round,
-                 always_on_comes_back, random_ambient_schedule):
+                 always_on_comes_back, random_ambient_schedule, always_on_after_ttl, flip_never_escalates):
         try:
             await test()
         except Exception as exc:                          # one broken case must not hide the others' results

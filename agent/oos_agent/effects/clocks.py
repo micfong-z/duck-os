@@ -788,6 +788,7 @@ class ClockSwarm(Effect):
     id, name = "time.clock_swarm", "Clock swarm"
     description = "Clocks everywhere, all wrong. On average, exactly right."
     category, tier = "time", 2
+    ambient = "random"      # the OS's: it turns up by itself during a round, never on the phones (#109)
     # Every trigger that ships (phone, operator page, escalation, tools/mvp fire) sends no params,
     # and outside a round an effect gets at most 60 s. A birth every 5 s (one clock, then a pair,
     # in turn) fills the screen with all 10 by 30 s, the fastest near 60 s/s.

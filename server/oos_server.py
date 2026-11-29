@@ -63,7 +63,9 @@ BASE_TROLLS = ("window.drift", "input.key_lag", "input.backspace_betrayal", "inp
 # Not background trolls, so a round never escalates to them and a penalty never draws them (the rm -rf
 # is a penalty only through FAKE_RM_CHANCE): penalties, one-shots, and network.reorder, which the
 # volunteer cannot see unless they happen to be online (only the operator fires it, on a cue).
-NEVER_ESCALATE = {"terminal.fake_rm", "display.freeze", "network.reorder"}
+# display.flip: a round or penalty would leave the whole screen upside down for the rest of the demo
+# (the RESYNC card and the rm -rf included); bought from a phone it keeps its own 15 s, even in a round.
+NEVER_ESCALATE = {"terminal.fake_rm", "display.freeze", "network.reorder", "display.flip"}
 ROUND_TRIES = 4                # trolls a round step tries in turn when one cannot start
 START_FAILED = {"plugin_error", "unknown_effect"}         # the agent could not start that effect; another may start
 NOTHING_STARTS = {"busy", "held", "agent_offline", "agent_timeout", "stale_epoch"}   # no other effect would start either
@@ -209,6 +211,13 @@ class Room:
             if self.round_on and self.one_show(effect["id"]):
                 wait = max(wait, self.solo_rebuy_s)           # it ends itself now, so it could come back mid-demo
             self.cooldown[effect["id"]] = time.monotonic() + wait
+            # An always-on troll the agent's 10-minute cap ended mid-round comes back at the next tick, so it
+            # stays on all round. Never after STOP ALL, End round, panic, the dead-man or an operator Stop.
+            if effect.get("ambient") == "round" and event.get("reason") == "ttl" and self.round_on and not self.held:
+                # Forget the ended activation now: the agent's next state may come after the next tick, and a
+                # stale entry would make the restart look like "already_active".
+                self.active = [a for a in self.active if a.get("activation") != event.get("activation")]
+                self.always_on_due.add(effect["id"])
         self.by.pop(event.get("activation"), None)
         self.started.pop(event.get("activation"), None)
         if event.get("reason") == "deadman":
