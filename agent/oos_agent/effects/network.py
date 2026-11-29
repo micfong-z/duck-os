@@ -13,15 +13,28 @@ qdisc. Nothing else on the machine is slowed. Two pieces of kernel state do it:
     user's uid, so they are untouched by construction; so are kernel replies, which have none.
 
 Egress only: the user's requests, DNS lookups, handshakes and ACKs are what wait, which is plenty
-to make pages crawl and video stall. Uploads collapse while it runs (reordered outgoing data keeps
-TCP's window at about two packets), hence the short time limits.
+to make pages crawl. Uploads collapse while it runs (reordered outgoing data keeps TCP's window at
+about two packets), hence the short time limits: 20 s by default, 30 s at most. In a round the
+agent caps every troll at 10 min instead (core.py ROUND_MAX_TTL_MS) and the server asks for that,
+so there this one runs until it is resynced or stopped, like every other troll.
+
+The volunteer sees nothing unless they use the network: TCP puts the packets back in order before
+anything reaches the screen, so the symptom is a slow page, not a scrambled one. Hence it is off
+the phones (unlock_after, below) and out of the server's escalation and penalty draws
+(NEVER_ESCALATE in server/oos_server.py): only the operator fires it, on a cue in the script.
+The one picture of "out of order" is ping at a short interval in the volunteer's terminal, e.g.
+"ping -i 0.2 <gateway>": the icmp_seq numbers come back shuffled. At ping's default 1 s interval
+they come back late and uneven but in order (no packet is held long enough to be overtaken).
 
 It can only work where the agent is root with CAP_NET_ADMIN, with tc and the nftables Python
 binding installed: both VMs. In the browser desktop the agent runs as the desktop user, cannot
 tell its own traffic from theirs and has no CAP_NET_ADMIN, so effects() offers nothing there.
 
 stop() is an exact undo: the table goes first (steering off), then the prio root, which puts the
-interface back to its kernel default (noqueue on a veth, fq_codel or mq on a NIC). If the agent
+interface back to its kernel default (noqueue on a veth, fq_codel or mq on a NIC). Deleting the
+qdisc drops the packets still waiting in netem (up to delay + jitter of the desktop user's
+outgoing traffic), so a connection can hang for about a second more until TCP resends them.
+Waiting for the queue to drain instead would slow every stop path, panic included. If the agent
 dies, even by SIGKILL, the kernel deletes the table by itself: it is created with "flags owner"
 over the agent's own netlink socket, so the lag stops at once. The qdisc left behind is harmless
 (its priomap sends nothing to netem), and the next agent removes it when it starts (repair()), as
@@ -53,6 +66,7 @@ CMD_TIMEOUT_S = 3.0
 RESOLVE_TIMEOUT_S = 2.0
 SBIN_PATH = "/usr/local/sbin:/usr/sbin:/sbin"
 DEV_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
+OPERATOR_ONLY = 999             # manifest unlock_after: no room runs this many trolls, so phones never see it
 
 Server = Tuple[int, List[str], List[str]]           # port, IPv4 addresses, IPv6 addresses
 
@@ -308,8 +322,12 @@ class NetworkReorder(Effect):
     params = {"delay_ms": Param(50, 1500, 300, "ms"), "jitter_ms": Param(0, 1000, 150, "ms"),
               "reorder_pct": Param(0, 50, 25, "%")}
     default_duration_ms = 20_000
-    max_duration_ms = 30_000            # uploads stall while it runs
+    max_duration_ms = 30_000            # uploads stall while it runs (a round's 10 min cap overrides it)
     cooldown_ms = 30_000
+    # Phones never see it (the server shows phones an effect once this many trolls have run): a
+    # judge who buys it sees nothing unless the volunteer happens to be online, and F9 would then
+    # target it. The operator's menu lists it; fire it on a network cue in the script.
+    unlock_after = OPERATOR_ONLY
 
     def __init__(self, shaper: Shaper = SHAPER):
         self.shaper = shaper
@@ -324,6 +342,9 @@ class NetworkReorder(Effect):
 
     async def stop(self):
         await self.shaper.stop()
+
+    def manifest(self) -> dict:
+        return {**super().manifest(), "unlock_after": self.unlock_after}
 
 
 def effects() -> list:

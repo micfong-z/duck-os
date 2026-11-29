@@ -138,6 +138,60 @@ def finish(proc, timeout=60):
         return {"error": (err or out).strip()[-300:]}
 
 
+def _addr(host):
+    """host's address as the ping probe picks it (IPv4 first). "" if it does not resolve."""
+    try:
+        info = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError):
+        return ""
+    v4 = [i for i in info if i[0] == socket.AF_INET]
+    return (v4 or info)[0][4][0] if info else ""
+
+
+def route_dev(addr):
+    """The interface the kernel sends packets for addr through ("" if none)."""
+    out = subprocess.run([tool("ip") or "ip", "route", "get", addr], capture_output=True, text=True).stdout.split()
+    return out[out.index("dev") + 1] if "dev" in out[:-1] else ""
+
+
+def default_devs():
+    """Every interface an IPv4 or IPv6 default route leaves through: the ones the effect shapes."""
+    devs = set()
+    for family in ("-4", "-6"):
+        words = subprocess.run([tool("ip") or "ip", "-o", family, "route", "show", "default"],
+                               capture_output=True, text=True).stdout.split()
+        devs.update(words[i + 1] for i in range(len(words) - 1) if words[i] == "dev")
+    return sorted(devs)
+
+
+def default_gateway():
+    words = subprocess.run([tool("ip") or "ip", "-4", "route", "show", "default"],
+                           capture_output=True, text=True).stdout.split()
+    return words[words.index("via") + 1] if "via" in words[:-1] else ""
+
+
+def ping_target(host, user):
+    """Something the effect shapes that answers the user's pings: host (the control server) if
+    its route leaves through a default-route interface and it answers, else the default gateway
+    (QEMU's 10.0.2.2; Docker Desktop's host-gateway may not answer ICMP). A server on loopback
+    is never shaped. Returns (target, "") or ("", why not)."""
+    devs, why = default_devs(), []
+    for cand in dict.fromkeys(c for c in (host, default_gateway()) if c):
+        addr = _addr(cand)
+        if not addr:
+            why.append(f"{cand} does not resolve")
+            continue
+        dev = route_dev(addr)
+        if dev not in devs:
+            why.append(f"{cand} is reached through {dev or 'no interface'}, not a default route ({', '.join(devs) or 'none'})")
+            continue
+        probe = ping(cand, 5, 0.05, user)
+        if probe.get("recv"):
+            return cand, ""
+        why.append(f"{cand} does not answer {user or 'our'} pings ({probe.get('error') or 'no reply'})"[:200])
+    return "", "; ".join(why) or "no default route"
+
+
 def fmt(stats):
     if not stats or stats.get("mean") is None:
         return f"no replies {stats}"

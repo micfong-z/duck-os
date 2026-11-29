@@ -3,7 +3,8 @@
 the operator fires it, the server tells the agent, and the desktop user's network goes late,
 uneven and out of order while the agent's own control connection stays instant. Then each way
 it can end (disable, STOP ALL, its time limit, the agent killed with SIGKILL and restarted) must
-leave the qdiscs and the nft ruleset exactly as before.
+leave the qdiscs and the nft ruleset exactly as before. Only the operator can fire it: a phone's
+menu never lists it and a phone cannot buy it (the volunteer sees nothing unless they are online).
 
 Run it where the agent runs, as root, with the operator token (it measures as the desktop user,
 demo, and reads the kernel's state):
@@ -27,7 +28,7 @@ from urllib.parse import urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from e2e import SERVER, check, operator, results  # noqa: E402
+from e2e import SERVER, Client, check, operator, results  # noqa: E402
 import netcheck  # noqa: E402
 
 EFFECT = "network.reorder"
@@ -46,13 +47,13 @@ def wait_for(predicate, timeout):
 
 
 def ping_target():
-    """Something on the far side of the default route that answers pings as the desktop user:
-    the control server's host, else the default gateway."""
-    if netcheck.ping(SERVER_HOST, 5, 0.05, USER).get("recv"):
-        return SERVER_HOST
-    out = subprocess.run([netcheck.tool("ip") or "ip", "-4", "route", "show", "default"],
-                         capture_output=True, text=True).stdout.split()
-    return out[out.index("via") + 1] if "via" in out else SERVER_HOST
+    """Something behind a shaped interface that answers pings as the desktop user: the control
+    server's host, else the default gateway. The server's host if nothing does (the checks then
+    fail and print why)."""
+    target, why = netcheck.ping_target(SERVER_HOST, USER)
+    if not target:
+        print(f"      no ping target: {why}", flush=True)
+    return target or SERVER_HOST
 
 
 def prompt(stats):
@@ -100,6 +101,16 @@ async def run():
         sys.exit(0)
     check("the agent offers Packets out of order", item["category"] == "network" and item["tier"] == 2,
           f"{item['name']}, tier {item['tier']}, {item['category']}")
+    phone = await Client("player").open()
+    try:
+        menu = await phone.until(lambda s: bool(s.get("menu")), 3) or phone.snap or {}
+        listed = [m["effect"] for m in menu.get("menu", [])]
+        check("a phone's menu never lists it (operator only)", EFFECT not in listed and len(listed) > 3,
+              f"{len(listed)} effects on the phone, unlock_after {item.get('unlock_after')}")
+        code = await phone.call(t="buy", effect=EFFECT)
+        check("a phone cannot buy it", code == "not_available", code)
+    finally:
+        await phone.close()
     target = ping_target()
     before = netcheck.kernel_state()
     calm = netcheck.ping(target, 40, 0.05, USER)

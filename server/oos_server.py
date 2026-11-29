@@ -49,7 +49,10 @@ ROUND_MAX_CONCURRENT = 8
 BASE_TROLLS = ("window.drift", "input.key_lag", "input.backspace_betrayal", "input.stale_click",
                "display.cursor_lag", "app.stutter", "input.layout_drift", "input.mouse_lag",
                "input.drunk_cursor", "input.key_shift", "display.cursor_mirror", "input.mouse_mirror")
-NEVER_ESCALATE = {"terminal.fake_rm", "display.freeze"}   # penalties or one-shots, not background trolls
+# Not background trolls, so a round never escalates to them and a penalty never draws them (the rm -rf
+# is a penalty only through FAKE_RM_CHANCE): penalties, one-shots, and network.reorder, which the
+# volunteer cannot see unless they happen to be online (only the operator fires it, on a cue).
+NEVER_ESCALATE = {"terminal.fake_rm", "display.freeze", "network.reorder"}
 CHALLENGE = {"bpm": 100, "beats": 8, "tolerance_ms": 120, "need": 6}
 CHALLENGE_COOLDOWN_S = 20
 FAKE_RM, FAKE_RM_CHANCE = "terminal.fake_rm", 0.03
