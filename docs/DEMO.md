@@ -14,7 +14,7 @@ The theme has to be obvious without explaining it. Every troll knocks the comput
 **Roles** [CONFIRM names]
 
 - **Narrator**: the only scripted voice. Starts a stopwatch at 0:00 and keeps it face up.
-- **Volunteer**: a teammate at the stage keyboard. After Ctrl+End, types "i am perfectly in sync with this computer" [CONFIRM readable from the judges]. Presses F9, taps Space and presses the panic keys. A judge gets the keyboard only after the 3 minutes.
+- **Volunteer**: a teammate at the stage keyboard. Types the sentence, presses F9, taps Space and presses the panic keys. A judge gets the keyboard only after the 3 minutes.
 - **Operator**: runs the operator panel on their own phone or laptop, never on a screen the judges can see. Runs the reset between judges (section 3).
 - **Runner**: stands with the judges and hands each one a joined team phone as they arrive, before 0:00. Points at Colour swap, collects the phones afterwards.
 - **Judges**: buy trolls on our phones. Scanning the QR code with their own phone is a bonus.
@@ -42,7 +42,7 @@ The planned end is about 2:25, which leaves about 35 s of slack (18 s after the 
 
 **Behind the cues**
 
-- **0:00:** Start round lands before the Narrator's first word. It resets every wallet to 5 bread and locks the rm -rf again. The board goes live: its ribbon shows the round starting, and with nothing running its main panel reads "Everything is in sync". Point at it on "That board". The panic keys at the end turn it into "Everything is back in sync". [CONFIRM in rehearsal that the ribbon doesn't cover it at 0:00.]
+- **0:00:** The Volunteer types "i am perfectly in sync with this computer" after Ctrl+End, so the trolls mangle a sentence about being in sync [CONFIRM the notes are readable from where the judges stand]. Start round lands before the Narrator's first word. It resets every wallet to 5 bread and locks the rm -rf again. The board goes live: its ribbon shows the round starting, and with nothing running its main panel reads "Everything is in sync". Point at it on "That board". The panic keys at the end turn it into "Everything is back in sync". [CONFIRM in rehearsal that the ribbon doesn't cover it at 0:00.]
 - **0:17:** Colour swap costs 4 bread. The feed says "*nickname* unleashed COLOUR SWAP (until stopped)". If nobody has bought it by 0:21, the Operator fires it, and the Narrator drops "That was you, [nickname]".
 - **0:24:** The judge who bought Colour swap has about 3 bread, so only Drifting windows (2 bread) is lit for them until about 0:30. The others have about 7, enough for any 4-bread troll. A phone that says "That one is already running" lost the race: pick another duck.
 - **0:40:** The Operator checks for Clock swarm's Running row. Two clocks appear, then one more every 5 s, up to 10, so about 4 are up at "exactly right". Optional [CONFIRM in rehearsal]: fire it at about 0:33, as soon as the 0:30 troll lands. Then 5 are up at the punchline and 7 vanish on a pass, and the Clock swarm hard mark becomes 0:33.
@@ -186,10 +186,9 @@ tools/demo check       # preflight: read every line, not just the last
 - [ ] With Clock swarm still running (it stays 60 s outside a round), press F9 on the real keyboard: the RESYNC card comes up and names a troll [CONFIRM the laptop's Fn lock; on a Mac, fn+F9 unless the F-keys act as standard keys]. With nothing running, F9 does nothing at all, not even a board line.
 - [ ] Stop every troll.
 - [ ] Both Shift keys + Esc on the real keyboard, in the real window mode, puts "PAUSED FOR A MOMENT" on the board [CONFIRM Esc reaches the desktop in kiosk mode on a Mac]. Resume.
-- [ ] Fire Mirrored mouse and Wrong-side cursor, make big mouse moves, then press F9: the card must still come up. Stop both.
-- [ ] Start round. Fire Colour swap, Clock swarm and two more trolls, then rm -rf /. Note the panel's answer [CONFIRM "done", not "did not answer in time"]. Time the show with a stopwatch, from Fire to the "jk" terminal closing [CONFIRM about 41 s]. If it differs by more than 3 s, move the hard marks. Then End round.
+- [ ] Start round (it also clears the resync recharge, and in a round trolls stay on). Fire Mirrored mouse and Wrong-side cursor, make big mouse moves, then press F9: the card must still come up. Then fire Colour swap, Clock swarm and one more troll, then rm -rf /. Note the panel's answer [CONFIRM "done", not "did not answer in time"]. Time the show with a stopwatch, from Fire to the "jk" terminal closing [CONFIRM about 41 s]. If it differs by more than 3 s, move the hard marks. Then End round.
 - [ ] The tick is heard on the QEMU VM, loud enough for the hall (and the bonk, if you use Lip-sync fail) [CONFIRM]. No tick: check that `qemu-system-x86_64 -audiodev help` lists `pa` (for QEMU in Docker, that the logged-in session has a Pulse socket), then restart `vm/up` from the logged-in desktop session [CONFIRM].
-- [ ] Beat rehearsal: the Volunteer passes twice in a row on the stage machine, tapping to the ring. Fire a troll before each attempt (a pass removes it) and wait out the 20 s recharge between attempts.
+- [ ] Beat rehearsal, in a round (Start round, so trolls stay on): the Volunteer passes twice in a row on the stage machine, tapping to the ring. Fire a troll before each attempt (a pass removes it), wait out the 20 s recharge between attempts, then End round.
 - [ ] [PENDING #68] If the Docker VM is the stage and its tick pulls taps late, switch the tick off with the command below, then rehearse again.
 
 ```sh
@@ -209,7 +208,7 @@ To play the tick earlier instead of switching it off, write `OOS_BEAT_AUDIO_LEAD
 
 ## 3. Between judges
 
-**Operator**, in a terminal on the stage laptop: over ssh from the Operator's own laptop, or on the stage laptop's own screen between judges [CONFIRM which]. It needs that laptop's Docker and the VM's ssh key, and never the Volunteer's keyboard.
+**Operator**, in a terminal on the stage laptop: over ssh from the Operator's own laptop, or on the stage laptop's own screen if it is not mirrored to the judges' screen [CONFIRM which]. It needs that laptop's Docker and the VM's ssh key, and never the Volunteer's keyboard.
 
 ```sh
 tools/demo reset --paused
@@ -291,7 +290,7 @@ Make every rung switch between judges. Mid-demo, cover with the quick fixes. If 
 
 [PENDING wave2] A phone-bought Frozen screen ends by itself after its own short time, even in a round.
 
-[PENDING wave2] rm -rf / saying "did not answer in time" means nothing will play: the server waited 9 s and took it back. Fire once more.
+[PENDING wave2] rm -rf / saying "did not answer in time" means the server waited 9 s and then stopped it, so a show that starts late ends at once. Fire once more.
 
 [PENDING #66] Packets out of order never lands by itself: only the Operator can fire it.
 
