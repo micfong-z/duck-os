@@ -21,6 +21,13 @@ def check(name, ok, detail=""):
     results.append(bool(ok))
     print(f"{'PASS' if ok else 'FAIL'}  {name:<56} {detail}", flush=True)
 
+def trolls(snap):
+    """The trolls running, without the OS's "always" ambient ones (the shell trolls), which are on all
+    the time and come straight back after Resume and End round by design."""
+    always = {m["effect"] for m in snap.get("menu", []) if m.get("ambient") == "always"}
+    return [a for a in snap.get("active", []) if a["effect"] not in always]
+
+
 
 def challenge(snap):
     return (snap or {}).get("room", {}).get("challenge") or {}
@@ -136,7 +143,7 @@ async def run():
     await op.call(t="op.config", round_step_s=5)             # a countdown left running would fire at once on Resume
     async with op.http.post(SERVER + "/api/op/stop_all") as r:
         check("STOP ALL during a round", r.status == 200)
-    snap = await op.until(lambda s: s["room"]["held"] and not s["active"], 5)
+    snap = await op.until(lambda s: s["room"]["held"] and not trolls(s), 5)
     check("STOP ALL clears a round's permanent trolls", snap is not None)
     check("  ... and ends the round, as every page shows", snap is not None and not snap["room"]["round"]["on"],
           str((snap or {}).get("room", {}).get("round")))
@@ -149,8 +156,8 @@ async def run():
     await asyncio.sleep(6)                                   # held for longer than a round step
     await op.call(t="op.resume")
     await op.until(lambda s: not s["room"]["held"])
-    snap = await op.until(lambda s: bool(s["active"]), 3)
-    check("  ... so Resume brings no troll back", snap is None, str([a["name"] for a in (snap or {}).get("active", [])]))
+    snap = await op.until(lambda s: bool(trolls(s)), 3)
+    check("  ... so Resume brings no troll back", snap is None, str([a["name"] for a in trolls(snap or {})]))
 
     # --- ending a live round ------------------------------------------------
     # STOP ALL ended the round above, so start another to end it the normal way.
@@ -165,7 +172,7 @@ async def run():
           f"{stale.get('remaining_ms', 0) // 1000} s left, cap {(snap or {}).get('room', {}).get('cap')}")
     seen = max((f["n"] for f in (snap or op.snap)["feed"]), default=0)
     check("end the round", await op.call(t="op.round", on=False) == "ok")
-    snap = await op.until(lambda s: not s["room"]["round"]["on"] and not s["active"], 5)
+    snap = await op.until(lambda s: not s["room"]["round"]["on"] and not trolls(s), 5)
     check("ending it switches every troll off", snap is not None)
     room = (snap or op.snap)["room"]
     over = [f["text"] for f in (snap or op.snap)["feed"] if f["n"] > seen and "Round over" in f["text"]]
@@ -179,7 +186,7 @@ async def run():
           f"{stale.get('remaining_ms', 0) // 1000} s left")
     if stale:
         await op.call(t="op.disable", activation=stale["activation"])
-    await op.until(lambda s: not s["active"], 3)
+    await op.until(lambda s: not trolls(s), 3)
     keylog_window()                                          # the round's trolls may have moved focus
     before_keys = len(log_lines())
     rfb.tap(XK_SPACE)

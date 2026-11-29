@@ -97,13 +97,16 @@ class Operator:
 
 def describe(snap):
     room = snap["room"]
+    # The OS's "always" ambient effects (the shell trolls) are on all the time by design: never a leftover.
+    always = {m["effect"] for m in snap["menu"] if m.get("ambient") == "always"}
     return {"agent_online": room["agent_online"], "held": room["held"], "paused": room["paused"],
             "round": bool(room["round"]["on"]), "test_mode": room["test_mode"],
             "no_expiry": room.get("no_expiry", False), "trolls": room.get("trolls", 0),
-            "active": [a["name"] for a in snap["active"]], "players": room.get("players", 0),
+            "active": [a["name"] for a in snap["active"] if a["effect"] not in always],
+            "players": room.get("players", 0),
             "menu": len(snap["menu"]), "max_concurrent": room.get("max_concurrent"),
             "round_step_s": room["round"].get("step_s"),
-            "cooling": [m["effect"] for m in snap["menu"] if m.get("cooldown_ms", 0) > 0],
+            "cooling": [m["effect"] for m in snap["menu"] if m.get("cooldown_ms", 0) > 0 and m["effect"] not in always],
             "challenge": (room.get("challenge") or {}).get("state")}
 
 
@@ -125,7 +128,7 @@ async def stop(op, want_test_mode):
         await expect(op, "ending the round", {"t": "op.round", "on": False})
     if (before["test_mode"] or before["no_expiry"]) and not want_test_mode:
         await expect(op, "switching test mode off", {"t": "op.test_mode", "on": False})
-    snap = await op.until(lambda s: not s["active"] and s["room"]["held"], 6)
+    snap = await op.until(lambda s: not describe(s)["active"] and s["room"]["held"], 6)
     if snap is None:
         left = describe(op.snap)["active"] if op.snap else ["?"]
         problem("these trolls are still running: " + ", ".join(left))
@@ -144,9 +147,9 @@ async def stop(op, want_test_mode):
 def fresh(s, want_test_mode):
     """Nothing running, nothing cooling down, unlocks locked again, no round, test mode as asked.
     Test mode is in it because a result can arrive before the snapshot that shows it."""
-    return (not s["active"] and s["room"].get("trolls", 0) == 0 and not s["room"]["round"]["on"]
-            and bool(s["room"]["test_mode"]) == want_test_mode
-            and all(m.get("cooldown_ms", 0) == 0 for m in s["menu"]))
+    d = describe(s)
+    return (not d["active"] and s["room"].get("trolls", 0) == 0 and not s["room"]["round"]["on"]
+            and bool(s["room"]["test_mode"]) == want_test_mode and not d["cooling"])
 
 
 async def open_game(op, want_test_mode, want_paused):

@@ -76,7 +76,7 @@ async def main():
     m = duck.manifest()
     check("manifest: ids, names, operator only", (duck.id, cd.id) == ("shell.duck", "shell.cd_drift")
           and m["unlock_after"] == shell.OPERATOR_ONLY and cd.manifest()["unlock_after"] == shell.OPERATOR_ONLY)
-    check("manifest: ambient in rounds", m["ambient"] == "round" and cd.manifest()["ambient"] == "round")
+    check("manifest: ambient always", m["ambient"] == "always" and cd.manifest()["ambient"] == "always")
     check("manifest: may stay on for 10 min", m["max_duration_ms"] == 600_000)
 
     sh = Bash(flags, tree)
