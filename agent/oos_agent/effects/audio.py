@@ -17,8 +17,12 @@ the delay) is dropped. If the agent dies without cleaning up, the kernel stops t
 started to die with the agent), and the next agent kills any that survived, found by the marker
 in its conf file's name (MARKER), when it starts and before each start().
 
-Where there is no PipeWire session (the browser desktop container has no sound at all), start()
-fails at once, before starting anything, with the reason in the error.
+Where PipeWire is not installed (the browser desktop has no sound at all) the effect is not
+offered: effects() lists it only where the `pipewire` binary exists, a fact fixed when the image is
+built, so it cannot race a sound server that is still starting. Where PipeWire is installed but no
+session is running for the desktop user (the Docker VM before #68), start() fails at once, before
+starting anything, with the reason in the error. The whole of start(), failure included, stays
+inside START_BUDGET_S, so the agent always answers before the server stops waiting (3 s).
 """
 from __future__ import annotations
 
@@ -97,26 +101,29 @@ def conf_text(delay_ms: int) -> str:
 
 def leftovers() -> List[str]:
     """Pids of filter processes of ours, whoever started them."""
-    out = subprocess.run(["pgrep", "-f", LEFTOVER], capture_output=True, text=True).stdout
+    out = subprocess.run(["pgrep", "-f", LEFTOVER], capture_output=True, text=True, timeout=2.0).stdout
     return out.split()
 
 
-def recover() -> None:
+def recover(wait_s: float = 1.0) -> None:
     """Kill any filter process a previous agent left behind (one that died without cleaning up
     and whose child somehow outlived it), and remove its files. Its sink goes with it and the
     streams go back to the real output on their own: there is no other state to repair. Called
     when the agent starts and before each start(). Runs no sound command at all, so it cannot
-    disturb a sound server that is still starting up."""
+    disturb a sound server that is still starting up. Waits up to wait_s after each of SIGTERM
+    and SIGKILL; raises if one survives both, so start() never adds a second delay."""
     if leftovers():
         log.warning("killing an audio delay filter left over from an unclean exit")
         for sig in ("TERM", "KILL"):
             subprocess.run(["pkill", f"-{sig}", "-f", LEFTOVER],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            end = time.monotonic() + 1.0
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0)
+            end = time.monotonic() + wait_s
             while leftovers() and time.monotonic() < end:
                 time.sleep(0.05)
             if not leftovers():
                 break
+        if leftovers():
+            raise RuntimeError("an old audio delay filter will not stop: " + " ".join(leftovers()))
     for path in glob.glob(os.path.join(tempfile.gettempdir(), MARKER + "*")):
         try:
             os.unlink(path)
@@ -124,30 +131,54 @@ def recover() -> None:
             pass
 
 
+def effects() -> list:
+    """What build() lists: the audio lag wherever PipeWire is installed (both VMs). The browser
+    desktop has no sound at all, so there it could only ever refuse. Whether a binary is installed
+    is fixed when the image is built, so this cannot race the sound server starting up (the
+    manifest is fixed for the agent's life); whether a session is running is start()'s check."""
+    return [AudioLag()] if shutil.which("pipewire") else []
+
+
 class AudioLag(Effect):
     """Every sound on the desktop arrives delay_ms late. The picture keeps its time, so a video's
     lips move first and its words follow."""
     id, name = "audio.lag", "Lip-sync fail"
-    description = "Every sound arrives late: lips move, words follow."
+    # The phone cards show the first five words when they have no line of their own for an
+    # effect (web/_src/shared.js shortCopy), so those five must make sense alone.
+    description = "Every sound arrives too late: lips move first, words follow."
     category, group, tier = "audio", "audio-graph", 2
     params = {"delay_ms": Param(300, 1500, 800, "ms")}
     default_duration_ms = 30_000
     max_duration_ms = 60_000
     cooldown_ms = 30_000
 
-    START_TIMEOUT_S = 3.0                   # the sink shows up in about 40 ms
+    # The server waits 3 s for the agent's answer. All of start() up to a failure stays inside
+    # START_BUDGET_S (the sink normally shows up in about 40 ms), and the cleanup after a failure
+    # adds at most 2 x KILL_WAIT_S, so the answer always arrives in time.
+    START_BUDGET_S = 1.8
+    KILL_WAIT_S = 0.3                       # per signal; pipewire exits on SIGTERM in ~10 ms
+    PACTL_TIMEOUT_S = 1.0                   # one pactl call, and never past the budget
 
     def __init__(self):
         self.proc: Optional[subprocess.Popen] = None
         self.user = None
         self.files: List[str] = []
+        self.deadline: Optional[float] = None
         try:
             recover()                       # a previous agent may have died mid-effect
         except Exception:
             log.exception("could not check for an unclean exit")
 
     def _pactl(self, *args: str) -> str:
-        res = run_as(self.user, ["pactl", *args], timeout=2.0)
+        timeout = self.PACTL_TIMEOUT_S
+        if self.deadline is not None:
+            timeout = min(timeout, self.deadline - time.monotonic())
+            if timeout <= 0:
+                raise RuntimeError("the sound server is too slow to answer")
+        try:
+            res = run_as(self.user, ["pactl", *args], timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("the sound server does not answer (pactl %s)" % args[0]) from None
         if res.returncode != 0:
             raise RuntimeError("the sound server does not answer: "
                                + (res.stderr.strip() or res.stdout.strip() or f"pactl exit {res.returncode}")[:120])
@@ -159,8 +190,11 @@ class AudioLag(Effect):
 
     def _check_session(self) -> None:
         """Fail before starting anything where the filter could not work, with the reason."""
-        if not shutil.which("pipewire") or not shutil.which("pactl"):
+        if not shutil.which("pipewire"):
             raise RuntimeError("no sound on this desktop: PipeWire is not installed")
+        if not shutil.which("pactl"):
+            raise RuntimeError("no sound tools on this desktop: pactl is not installed "
+                               "(apt-get install pulseaudio-utils)")
         runtime = session_env(self.user).get("XDG_RUNTIME_DIR", "")
         if not runtime or not os.path.exists(os.path.join(runtime, "pipewire-0")):
             raise RuntimeError(f"no sound on this desktop: PipeWire is not running for {self.user.pw_name}")
@@ -184,7 +218,14 @@ class AudioLag(Effect):
 
     async def start(self, params: Dict[str, int]):
         await self.stop()
-        await asyncio.to_thread(recover)
+        self.deadline = time.monotonic() + self.START_BUDGET_S
+        try:
+            await self._start(params)
+        finally:
+            self.deadline = None
+
+    async def _start(self, params: Dict[str, int]):
+        await asyncio.to_thread(recover, self.KILL_WAIT_S)
         delay_ms = self.params["delay_ms"].clamp(params.get("delay_ms", self.params["delay_ms"].default))
         self.user = desktop_user()
         if self.user is None:
@@ -203,14 +244,13 @@ class AudioLag(Effect):
                 self.proc = spawn(self.user, ["pipewire", "-c", conf], stderr=fd)
             finally:
                 os.close(fd)
-            end = time.monotonic() + self.START_TIMEOUT_S
             while True:
                 if self.proc.poll() is not None:
                     raise RuntimeError("the delay filter exited: " + self._log_tail())
+                if time.monotonic() > self.deadline - 0.1:     # leave the last look 0.1 s
+                    raise RuntimeError("the delay filter did not appear: " + self._log_tail())
                 if SINK in await asyncio.to_thread(self._sinks):
                     break
-                if time.monotonic() > end:
-                    raise RuntimeError("the delay filter did not appear: " + self._log_tail())
                 await asyncio.sleep(0.05)
             log.info("every sound now %d ms late", delay_ms)
         except Exception:
@@ -220,7 +260,7 @@ class AudioLag(Effect):
     async def stop(self):
         proc, self.proc = self.proc, None
         if proc is not None:
-            await asyncio.to_thread(kill_group, proc)
+            await asyncio.to_thread(kill_group, proc, self.KILL_WAIT_S)
         for path in self.files:
             try:
                 os.unlink(path)

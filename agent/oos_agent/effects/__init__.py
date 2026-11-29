@@ -7,7 +7,7 @@ price all follow from the class attributes."""
 from __future__ import annotations
 
 from ..inputpipe import InputState
-from .audio import AudioLag
+from .audio import effects as audio_effects
 from .color import ColorSwap
 from .display import CursorLag, CursorMirror, ScreenFreeze, WindowDrift
 from .input import (BackspaceBetrayal, DrunkCursor, KeyLag, KeyShift, LayoutDrift, MouseLag,
@@ -26,5 +26,5 @@ def build(state: InputState, screen) -> list:
         *[AppStutter()],                                                          # system.py
         *[FakeRm(state)],                                                              # terminal.py
         *[ColorSwap()],                                                           # color.py
-        *[AudioLag()],                                                            # audio.py
+        *audio_effects(),                                                         # audio.py (only where PipeWire is installed)
     ]

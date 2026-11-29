@@ -8,15 +8,19 @@ reference click that bypasses the filter (tests/audio_lag_check.py does the meas
 operator clears it the click is on time again and no filter process or sink is left; and when the
 agent is killed mid-effect the filter dies with it and the agent comes back.
 
-The browser desktop has no sound at all. There the effect is still offered, so it checks that
-firing it fails at once with plugin_error, that a phone that buys it is refunded and that nothing
-is left running, then prints SKIP for the listening part and passes.
+The browser desktop has no sound at all and no PipeWire installed, so the agent does not offer
+the effect there: it checks exactly that, prints SKIP and passes. Where PipeWire is installed but
+no session is running for the desktop user (the Docker VM before #68), the effect is offered, so it
+checks that firing it fails at once with plugin_error, that a phone that buys it is refunded and
+that nothing is left running (no filter process, no file), then prints SKIP for the listening part.
 
 On the VM, run it as check.py runs its suite (OOS_TEST_SERVER pointing at the server).
 """
 import asyncio
+import glob
 import os
 import pwd
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,8 +54,14 @@ def wait_for(pred, timeout):
     return bool(pred())
 
 
+def our_files():
+    return glob.glob(os.path.join(tempfile.gettempdir(), "oos-audio-lag-*"))
+
+
 async def no_sound(op):
-    """The browser desktop: refused at once, refunded, nothing running."""
+    """PipeWire installed, no session for the desktop user: refused at once, refunded, nothing
+    running and nothing left behind."""
+    audio = listen.effect_module()
     await op.call(t="op.reset_round")
     t0 = time.monotonic()
     code = await op.call(t="op.fire", effect=EFFECT, params={"delay_ms": DELAY}, ttl_ms=10_000)
@@ -67,6 +77,8 @@ async def no_sound(op):
               code == "plugin_error" and snap and snap["you"]["credits"] >= before,
               f"{code}, credits {before} -> {snap and snap['you']['credits']}")
         check("no sound here: nothing left running", snap and not snap["active"], str(snap and snap["active"]))
+        check("no sound here: no filter process, no file left", not audio.leftovers() and not our_files(),
+              f"{audio.leftovers()} {our_files()}")
     finally:
         await phone.close()
     print(f"SKIP  {USER.pw_name} has no PipeWire session here (the browser desktop has no sound): "
@@ -119,7 +131,6 @@ async def with_sound(op):
         late, _ = listen.measure(sink)
         check("after the crash: a click is on time", late is not None and abs(late) < 20, ms(late))
     finally:
-        import shutil
         shutil.rmtree(listen.WORK, ignore_errors=True)
     return op
 
@@ -127,8 +138,19 @@ async def with_sound(op):
 async def run():
     op = await operator()
     snap = await op.until(lambda s: s["room"]["agent_online"] and s["menu"], 20)
-    check("agent offers the audio lag", bool(snap) and any(m["effect"] == EFFECT for m in snap["menu"]))
     if not snap:
+        check("the agent is online with a menu", False)
+        return
+    offered = any(m["effect"] == EFFECT for m in snap["menu"])
+    installed = bool(shutil.which("pipewire"))
+    check(f"agent {'offers' if installed else 'does not offer'} the audio lag "
+          f"(PipeWire {'installed' if installed else 'not installed'} here)", offered == installed)
+    if not offered:
+        await op.close()
+        if installed:
+            return
+        print("SKIP  PipeWire is not installed here (the browser desktop has no sound), so the agent "
+              "does not offer the audio lag: nothing to fire or listen to", flush=True)
         return
     if snap["room"]["held"]:
         await op.call(t="op.resume")
