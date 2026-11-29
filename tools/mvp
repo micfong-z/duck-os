@@ -81,6 +81,20 @@ echo "reset done"
 EOF
 }
 
+# test, fire, shot and uinput-check run in the browser desktop's container. While the VM holds the
+# game vm/agent has stopped it, and compose would only say "service desktop is not running".
+need_desktop() {
+  [ -z "$(dc ps -q desktop 2>/dev/null)" ] || return 0
+  if vm_holds_game; then
+    local check="tools/demo check"
+    if docker_vm_up; then check="vm/up --check / tools/demo check"; fi
+    echo "mvp: the VM holds the game: use $check, or vm/agent stop first" >&2
+  else
+    echo "mvp: the browser desktop isn't running: start it with tools/mvp up" >&2
+  fi
+  exit 1
+}
+
 urls() {
   load_env
   # After --lan every address uses this machine's network address, so it works from other devices.
@@ -192,6 +206,7 @@ case "${1:-help}" in
   logs) ensure_env; dc logs -f --tail 50 ;;
   shot)
     ensure_env
+    need_desktop
     dc exec -T desktop sh -c 'DISPLAY=:1 import -window root png:-' > "${2:-mvp-desktop.png}"
     echo "wrote ${2:-mvp-desktop.png}"
     ;;
@@ -227,10 +242,12 @@ case "${1:-help}" in
     ;;
   uinput-check)
     ensure_env
+    need_desktop
     dc exec -T -u root desktop python3 /opt/oos/tests/uinput_check.py
     ;;
   fire)
     load_env
+    need_desktop
     dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 /opt/oos/tests/fire.py "${@:2}"
     ;;
   test)
@@ -241,6 +258,7 @@ case "${1:-help}" in
     # Add a file with one of those names and it is picked up; nothing here needs editing.
     # Anything named differently is run by hand. tools/mvp test <file> runs just one.
     load_env
+    need_desktop
     if [ -n "${2:-}" ]; then
       dc exec -T -e OOS_OPERATOR_TOKEN="$OOS_OPERATOR_TOKEN" desktop python3 "/opt/oos/tests/$(basename "$2")"
       exit 0
