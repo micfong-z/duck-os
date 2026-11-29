@@ -54,6 +54,29 @@ def _cm_owner() -> int:
         d.close()
 
 
+FIRST_FRAME_S = 1.0     # the longest start() waits for picom's first painted frame
+
+
+def _lit(failed: bool = False) -> bool:
+    """Does any pixel in a few thin strips across the screen show something other than black?
+    `failed` is the answer if the screen cannot be read, so a check can never stop a start."""
+    try:
+        from Xlib import X, display as xdisplay
+        d = xdisplay.Display()
+        try:
+            root = d.screen().root
+            g = root.get_geometry()
+            for k in (1, 3, 5, 7, 9):
+                data = root.get_image(0, g.height * k // 10, g.width, 2, X.ZPixmap, 0x00FFFFFF).data
+                if data.count(0) < len(data):
+                    return True
+            return False
+        finally:
+            d.close()
+    except Exception:
+        return failed
+
+
 async def _until(predicate, timeout: float) -> bool:
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -134,6 +157,7 @@ class Compositor:
                                                     # keyword falls back to the swap shader instead)
             os.chmod(plain, 0o644)
             self.files = [path, logpath, plain]
+            lit = await asyncio.to_thread(_lit)
             self.proc = spawn(self.user, ["picom", "--config", "/dev/null", "--backend", "glx",
                                           "--window-shader-fg", path,
                                           "--window-shader-fg-rule", f"{plain}:class_i = 'oos-{SHADED_COPY}'",
@@ -142,6 +166,12 @@ class Compositor:
             if not await _until(lambda: _cm_owner() != 0 or self.proc.poll() is not None, 5.0) \
                     or self.proc.poll() is not None:
                 raise RuntimeError("picom did not start: " + self._last_log())
+            # picom takes the screen before it has painted it. With no shader cache yet (the first
+            # start on a fresh machine) the screen is black for a moment, and a frozen screen copied
+            # then stays black. A channel swap never turns black into a colour or back, so wait for
+            # what was lit before picom to be lit again: about 0.1 s cold, nothing when warm.
+            if lit and not await _until(lambda: self.proc.poll() is not None or _lit(True), FIRST_FRAME_S):
+                log.warning("picom has not painted its first frame after %.1f s; going on", FIRST_FRAME_S)
         except Exception:
             await self.stop()
             raise

@@ -69,6 +69,25 @@ async def run():
         await op.clear()
         check("both off: every pixel as before", wait_for(lambda: pixels(*ICONS) == before, 6))
         check("picom gone", wait_for(lambda: not picom_pids(), 5), str(picom_pids()))
+
+        # The first picom start on a fresh machine (no shader cache yet) paints its first frame a
+        # moment after it takes the screen; a freeze taken in that moment must not be solid black.
+        subprocess.run(["sh", "-c", "rm -rf /home/demo/.cache/mesa_shader_cache*"])
+        await op.call(t="op.reset_round")
+        check("cold shader cache: fire the colour swap",
+              await op.call(t="op.fire", effect="display.color_swap", ttl_ms=20000) == "ok")
+        check("... and at once the frozen screen",
+              await op.call(t="op.fire", effect="display.freeze", ttl_ms=8000) == "ok")
+        check("a freeze layer is up", wait_for(lambda: find_window("oos-freeze") != "", 3))
+        time.sleep(0.5)
+        now = pixels(*ICONS)
+        gbr = rotated(before, now, "gbr")
+        black = sum(1 for p in now if p == (0, 0, 0)) / max(1, len(now))
+        check("frozen right after picom's first start: GBR, not black", gbr >= 0.97,
+              f"{gbr:.1%} GBR, {black:.1%} black")
+        await op.clear()
+        check("both off: every pixel as before", wait_for(lambda: pixels(*ICONS) == before, 6))
+        check("picom gone", wait_for(lambda: not picom_pids(), 5), str(picom_pids()))
     finally:
         subprocess.run(["pkill", "-f", "oos-test-colours"])
         await op.clear()
