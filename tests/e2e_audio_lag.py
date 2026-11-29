@@ -85,6 +85,10 @@ async def no_sound(op):
           "before #68): nothing to listen to", flush=True)
 
 
+# On time means far from the troll's delay (DELAY, hundreds of ms), not studio-tight: a loaded host
+# (a QEMU guest provisioning beside it) measured 21 ms against the old 20 ms limit.
+ON_TIME_MS = 60
+
 async def with_sound(op):
     listen.U = USER
     listen.WORK = tempfile.mkdtemp(prefix="oos-e2e-audio-")
@@ -94,7 +98,7 @@ async def with_sound(op):
         listen.make_sounds()
         sink = listen.pactl("get-default-sink")
         base, _ = listen.measure(sink)
-        check("baseline: a click is on time", base is not None and abs(base) < 20, ms(base))
+        check("baseline: a click is on time", base is not None and abs(base) < ON_TIME_MS, ms(base))
 
         await op.call(t="op.reset_round")
         code = await op.call(t="op.fire", effect=EFFECT, params={"delay_ms": DELAY}, ttl_ms=30_000)
@@ -112,7 +116,7 @@ async def with_sound(op):
               wait_for(lambda: not audio.leftovers() and audio.SINK not in listen.sinks(), 3),
               f"{audio.leftovers()} {listen.sinks()}")
         off, _ = listen.measure(sink)
-        check("cleared: a click is on time again", off is not None and abs(off) < 20, ms(off))
+        check("cleared: a click is on time again", off is not None and abs(off) < ON_TIME_MS, ms(off))
 
         # The agent dies mid-effect: the filter must go with it.
         await op.call(t="op.reset_round")
@@ -129,7 +133,7 @@ async def with_sound(op):
         op = await operator()
         check("the agent is back online", bool(await op.until(lambda s: s["room"]["agent_online"], 20)))
         late, _ = listen.measure(sink)
-        check("after the crash: a click is on time", late is not None and abs(late) < 20, ms(late))
+        check("after the crash: a click is on time", late is not None and abs(late) < ON_TIME_MS, ms(late))
     finally:
         shutil.rmtree(listen.WORK, ignore_errors=True)
     return op
