@@ -8,9 +8,11 @@
     is born on the true time and each pair mirrored; one clock is stuck in 1970 for the whole run,
     its mirror runs at double speed around 2083, some clock runs backwards, the dates span
     decades to centuries, and every date stays inside years 1..9999 for a max-length run;
-  * the date line: the text, the clamping, and the picture drawn for it;
-  * the layout: the readout's segments sit inside the readout and never touch; clocks planned on a
-    1280x720 screen never overlap each other, a panel or the screen edge;
+  * the date line: the text and the clamping; the panel's formats (by hand, any year) and fonts;
+  * the look: each clock is drawn like the panel clock (its background, border, the date over the
+    time on the same rows); the panel clock is found on a picture of the panel wherever it sits, a
+    blank panel falls back to the last place found or the default; the column: clock 0 where the
+    panel clock was, the rest straight under it, touching, never overlapping, on screen;
   * the panel clock, against a stand-in for xfconf-query: the old values are on disk before the
     first change, stop puts every value back and deletes what was not there, and a later agent
     repairs from the note when this one died. If the note was lost or emptied, our blank (and only
@@ -167,70 +169,103 @@ def date_checks():
     early = clocks.wall((datetime(52, 6, 4, 13, 5, 9) - clocks.EPOCH).total_seconds())
     check("date text: a year with two digits", clocks.date_text(early) == "Tue 4 Jun 52"
           and (early.hour, early.minute, early.second) == (13, 5, 9), str(early))
+    check("panel format: the defaults", clocks.strftime(clocks.DATE_FMT, clocks.wall(0)) == "1970-01-01"
+          and clocks.strftime(clocks.TIME_FMT, early) == "13:05", clocks.strftime(clocks.DATE_FMT, clocks.wall(0)))
+    check("panel format: a two-digit year is zero-padded like the panel's", clocks.strftime("%Y-%m-%d", early)
+          == "0052-06-04", clocks.strftime("%Y-%m-%d", early))
+    check("panel format: words, seconds, 12-hour, flags, markup",
+          clocks.strftime("<b>%a %-d %b</b> %T %I%p %%", early) == "Tue 4 Jun 13:05:09 01PM %",
+          clocks.strftime("<b>%a %-d %b</b> %T %I%p %%", early))
+    check("panel format: unknown directives never raise", clocks.strftime("%Q%Y", early) == "0052")
+    path, px = clocks.font_file("Sans 8")
+    check("panel font: Sans 8 is DejaVu Sans at 10.67 px", path == clocks.FONT and abs(px - 32 / 3) < 1e-6,
+          f"{path} {px:.2f}")
+    path, px = clocks.font_file("Sans Bold 10")
+    check("panel font: bold, other sizes", path.endswith("DejaVuSans-Bold.ttf") and abs(px - 40 / 3) < 1e-6, path)
+    check("panel font: missing is the default", clocks.font_file(None)[0] == clocks.FONT)
+
+
+# --- the look and the place --------------------------------------------------------------------
+
+def panel_picture(look, cx, text_lines, w=1280, h=27):
+    """A stand-in for the top panel: the light panel, its border, the clock text centred at cx."""
+    from PIL import Image
+    img = Image.new("RGB", (w, h), clocks.BG)
+    tile = look.image(*text_lines)
+    img.paste(tile, (round(cx - look.w / 2), 0))
+    return img
+
+
+def look_checks():
     try:
         from PIL import Image  # noqa: F401
     except ImportError:
-        print("SKIP  Pillow missing: date picture checks skipped")
+        print("SKIP  Pillow missing: look checks skipped")
         return
-    for d in (clocks.D_MIN, 136, clocks.D_MAX):
-        lay = clocks.layout(d)
-        face = clocks.face_image(d, clocks.ACCENTS[0])
-        tx, ty, tw, th = lay["date"]
-        tag = face.crop((tx, ty, tx + tw, ty + th))
-        inked, clear = [], True
-        for text in ("Wed 30 Sep 2082", "Thu 1 Jan 1970", "Tue 4 Jun 52"):
-            pic = clocks.date_image(tag, text)
-            px = pic.load()
-            ink = [x for x in range(tw) for y in range(th) if min(px[x, y]) > 200]
-            inked.append(len(ink))
-            clear = clear and pic.size == (tw, th) and bool(ink) and min(ink) >= th * 0.3 - 1 \
-                and max(ink) <= tw - th * 0.3
-        check(f"date picture at d={d}: cream text, clear of the rounded ends", clear and min(inked) > 40,
-              f"ink {inked}")
+    now = (datetime(2026, 11, 29, 7, 51, 30) - clocks.EPOCH).total_seconds()
+    look = clocks.read_look({}, None, (0, 0, 1280, 27), now, 0)
+    check("no panel picture: the default panel's place and look",
+          (look.x0, look.y0, look.h, look.date_fmt, look.time_fmt) == (1164, 0, 27, "%Y-%m-%d", "%R")
+          and 64 <= look.w <= 76 and not look.detected, str(look.to_dict()))
+    img = look.image("1970-01-01", "00:00")
+    px = img.load()
+    ink = [(x, y) for x in range(look.w) for y in range(look.h - 1) if max(px[x, y]) < 120]
+    top = [y for _, y in ink if y < look.h // 2]
+    low = [y for _, y in ink if y >= look.h // 2]
+    check("a clock: the panel's background, its border, the date over the time, inside the tile",
+          px[0, 0] == clocks.BG and px[look.w // 2, look.h - 1] == clocks.EDGE and len(top) > 40
+          and len(low) > 25 and min(x for x, _ in ink) >= 2 and max(x for x, _ in ink) <= look.w - 3,
+          f"{len(top)}/{len(low)} ink px")
+    check("a clock: the date's rows and the time's rows as on the panel (3..10, 14..21)",
+          (min(top), max(top), min(low), max(low)) == (3, 10, 14, 21), f"{min(top)}..{max(top)} {min(low)}..{max(low)}")
 
+    # The clock is found on a panel picture wherever it is, and lands exactly there.
+    for cx in (1199, 1000, 640):
+        lines = look.lines(clocks.wall(now))
+        pic = panel_picture(look, cx, lines)
+        got = clocks.read_look({}, pic, (0, 0, 1280, 27), now, 0)
+        check(f"the panel clock is found on the panel (text centre {cx})",
+              got.detected and abs(got.x0 + got.w / 2 - cx) <= 1 and got.bases == (11, 22),
+              f"x0 {got.x0} w {got.w} bases {got.bases}")
+    pic = Image.new("RGB", (1280, 27), clocks.BG)
+    got = clocks.read_look({}, pic, (0, 0, 1280, 27), now, 0, last=None)
+    check("a blank panel: not found, the default place", not got.detected and got.x0 == 1164)
+    found = clocks.read_look({}, panel_picture(look, 1000, look.lines(clocks.wall(now))), (0, 0, 1280, 27), now, 0)
+    got = clocks.read_look({}, pic, (0, 0, 1280, 27), now, 0, last=found)
+    check("a blank panel after a run: the last place found is kept", got.x0 == found.x0 and got.w == found.w)
+    custom = clocks.read_look({"digital-date-format": "%a %d %b %Y", "digital-time-format": "%T",
+                               "digital-layout": "1"}, None, (0, 0, 1280, 27), now, 0)
+    check("the panel's own formats and order are used",
+          custom.lines(clocks.wall(0)) == ("Thu 01 Jan 1970", "00:00:00") and not custom.date_first
+          and custom.w > look.w, str(custom.lines(clocks.wall(0))))
+    blank = clocks.read_look({"mode": "2", "digital-date-format": " ", "digital-time-format": " "}, None,
+                             (0, 0, 1280, 27), now, 0)
+    analogue = clocks.read_look({"mode": "0", "digital-time-format": "%H"}, None, (0, 0, 1280, 27), now, 0)
+    check("a blank or analogue panel clock: the default formats", blank.lines(clocks.wall(0)) ==
+          analogue.lines(clocks.wall(0)) == ("1970-01-01", "00:00"))
 
-# --- the layout --------------------------------------------------------------------------------
+    # The column: clock 0 where the panel clock was, every next one straight under it, touching.
+    bad = []
+    for n in range(2, 17):
+        spots = clocks.column(look, n, 1280, 720)
+        rects = [(x, y, look.w, look.h) for x, y in spots]
+        apart = not any(overlaps(a, b) for i, a in enumerate(rects) for b in rects[i + 1:])
+        on = all(0 <= x and x + w <= 1280 and 0 <= y and y + h <= 720 for x, y, w, h in rects)
+        if not (spots[0] == (look.x0, look.y0) and apart and on and len(spots) == n
+                and all(spots[i] == (look.x0, look.y0 + i * look.h) for i in range(n))):
+            bad.append(n)
+    check("2..16 clocks: one column under the panel clock, touching, apart, on screen", not bad, str(bad))
+    spots = clocks.column(look, 16, 1280, 300)
+    rects = [(x, y, look.w, look.h) for x, y in spots]
+    check("a short screen: the column carries on to the left, still apart and on screen",
+          not any(overlaps(a, b) for i, a in enumerate(rects) for b in rects[i + 1:])
+          and all(y + h <= 300 and x >= 0 for x, y, w, h in rects) and spots[0] == (look.x0, 0), str(spots[:12]))
+
 
 def overlaps(a, b, gap=0):
     ax, ay, aw, ah = a
     bx, by, bw, bh = b
     return ax < bx + bw + gap and bx < ax + aw + gap and ay < by + bh + gap and by < ay + ah + gap
-
-
-def layout_checks():
-    bad = []
-    for d in range(clocks.D_MIN, clocks.D_MAX + 1):
-        lay = clocks.layout(d)
-        px, py, pw, ph = lay["pill"]
-        rects = [r for digit in lay["segments"] for r in digit.values()] + lay["colons"]
-        inside = all(px <= x and x + w <= px + pw and py <= y and y + h <= py + ph and w >= 1 and h >= 1
-                     for x, y, w, h in rects)
-        apart = not any(overlaps(a, b) for i, a in enumerate(rects) for b in rects[i + 1:])
-        clear = py - d / 2 > 0.8 * d / 2 + 1          # the hands (0.8 r) never reach the readout
-        tx, ty, tw, th = lay["date"]
-        tag = tx >= 0 and tx + tw <= lay["w"] and ty >= py + ph and ty + th == lay["h"] and th >= 18
-        if not (inside and apart and clear and tag and len(lay["segments"]) == 6
-                and (lay["w"], lay["h"]) == clocks.size(d)):
-            bad.append(d)
-    check("readout segments inside the readout, apart, clear of the hands; date tag under it", not bad,
-          f"bad sizes {bad[:5]}")
-
-    worst = []
-    for n in range(2, 17):
-        for seed in range(20):
-            area = (6, 33, 1268, 632)                  # 1280x720 minus a 27 px panel and a 49 px dock
-            d, spots = clocks.plan(random.Random(seed), area, n)
-            w, h = clocks.size(d)
-            rects = [(x, y, w, h) for x, y in spots]
-            fits = all(area[0] <= x and x + w <= area[0] + area[2] and area[1] <= y and y + h <= area[1] + area[3]
-                       for x, y, w, h in rects)
-            apart = not any(overlaps(a, b, clocks.GAP - 1) for i, a in enumerate(rects) for b in rects[i + 1:])
-            if not (fits and apart and len(spots) == n):
-                worst.append((n, seed))
-        if n in (2, 10, 16):
-            check(f"{n} clocks on 1280x720: face diameter", clocks.D_MIN <= d <= clocks.D_MAX and (n > 10 or d >= 150),
-                  f"{d} px")
-    check("planned clocks never overlap, and stay off the panels and edges", not worst, f"bad {worst[:5]}")
 
 
 # --- the panel clock ---------------------------------------------------------------------------
@@ -438,7 +473,7 @@ def manifest_checks():
 if __name__ == "__main__":
     swarm_checks()
     date_checks()
-    layout_checks()
+    look_checks()
     panel_checks()
     manifest_checks()
     print(f"\n{sum(results)}/{len(results)} checks passed")
