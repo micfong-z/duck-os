@@ -8,7 +8,7 @@ Markers to resolve before pasting:
 - `[COUNTS]` is a test total. Fill it in from the final `tools/mvp test` run on the submitted commit.
 - `[CONFIRM: ...]` is something only a person can check. Settle it, then delete the marker.
 
-Word count: the main fields (Inspiration to What's next, without the diagram and the CONFIRM notes) come to 1,169 words with every pending sentence kept, and 1,030 with none. Keep them under 1,200 if you add anything.
+Word count: the main fields (Inspiration to What's next, headings included, without the diagram and the CONFIRM notes) come to 1,175 words with every pending sentence kept, and 1,041 with none. Counting each part of a hyphenated word, they are 1,196 and 1,062. Keep them under 1,200 if you add anything.
 
 ---
 
@@ -18,9 +18,9 @@ Out of Sync
 
 ## Tagline
 
-The room's phones knock a computer out of sync with the person using it. The only way back is to tap in sync.
+The audience's phones knock a computer out of sync with its user. The only way back is to tap in sync.
 
-[CONFIRM: Devpost's tagline limit. This line is 109 characters.]
+[CONFIRM: Devpost's tagline limit. This line is 102 characters. If the limit is 150 or more, use the more concrete version (146 characters): "The audience's phones knock a computer out of sync with its user: late keys, a backwards mouse, lying clocks. The only way back is to tap in sync."]
 
 ## Inspiration
 
@@ -30,12 +30,12 @@ Our plan started from stream donation alerts, where viewers pay to change a stre
 
 ## What it does
 
-A volunteer types one sentence into a Debian desktop on the projector. Everyone else buys trolls on their phone, and each troll knocks the computer out of sync with the volunteer's hands: keys land late, the pointer goes the wrong way, the clocks lie. To win it back, the volunteer taps Space in sync with a beat.
+A volunteer types one sentence into a Debian desktop on the projector. Everyone else buys trolls on their phone, and each troll knocks the computer out of sync with the volunteer's hands: keys land late, the pointer goes the wrong way, the clocks lie. To win it back, the volunteer taps Space in sync with a beat. Five trolls in, phones unlock a fake `rm -rf /` that ends in Linux's real last words: "Kernel panic - not syncing".
 
 1. **The room trolls.** Phones scan a QR code, get a nickname like "Wobbly Walrus" and fake credits shown as bread, and buy trolls drawn as ducks. They can also buy a Re-sync, which ends the oldest troll.
 2. **The OS joins in.** In a round, "The OS" adds a troll every 30 s, and trolls stay on until resynced.
 3. **The volunteer resyncs.** F9 puts a RESYNC card on the desktop: a 3-2-1 count-in, then 8 beats on a pulsing ring. Score 6 or more (hits minus misses, each within ±120 ms) and the newest troll goes. Fall short, and a penalty troll arrives.
-4. **The finale.** After 5 trolls, phones unlock `rm -rf /`: a fake wipe, **"Kernel panic - not syncing"**, a fake reboot, then "jk we got you".
+4. **The finale.** A fake wipe, the panic, a fake reboot, then "jk we got you".
 
 **The trolls**, by what they put out of sync. 16 run on every desktop; the rest need a VM.
 
@@ -43,11 +43,11 @@ A volunteer types one sentence into a Debian desktop on the projector. Everyone 
 - **Hand and pointer:** Mouse lag, Mirrored mouse, Stale click, Drunk cursor, Lagging cursor, Wrong-side cursor.
 - **Picture:** Frozen screen, Drifting windows, Colour swap, Stuttering app.
 - **Time:** Clock swarm. Every clock is wrong, but on average exactly right.
-- **Sound:** Lip-sync fail. Lips move first, words follow. It needs a VM with sound: the QEMU VM. [PENDING #68: On a Mac, the VM's sound plays in the viewer page after one click into the desktop.] [CONFIRM: someone has heard Lip-sync fail work on the QEMU VM on the stage laptop.]
-- [PENDING #66: **Network:** Packets out of order delays and shuffles the desktop user's traffic, in a VM only, because it needs root.]
+- **Sound:** Lip-sync fail. Lips move first, words follow. It needs a VM with sound, such as the QEMU VM. [PENDING #68: On a Mac, the VM's sound plays in the viewer page after one click into the desktop.] [CONFIRM: someone has heard Lip-sync fail work on the QEMU VM on the stage laptop.]
+- [PENDING #66: **Network:** Packets out of order delays and shuffles the desktop user's outgoing traffic. Operator only; VM only, as it needs root.]
 - **Finale:** `rm -rf /`.
 
-**Safe by design.** Nothing is deleted: the `rm -rf /` only draws on the screen. A phone sends a troll's id and nothing more. The agent inside the desktop holds the only allow-list, clamps every number and limits every troll to 60 s, 10 min in a round, or 1 h in a rehearsal mode it must be started to allow. STOP ALL, both Shift keys + Esc, `tools/mvp panic` and a 10 s dead-man switch each stop everything. [PENDING wave2: STOP ALL also ends the round.]
+**Safe by design.** Nothing is deleted: the `rm -rf /` only draws on the screen. A phone sends a troll's id and nothing more. The agent inside the desktop holds the only allow-list, clamps every number and limits every troll to at most 60 s, 10 min in a round, or 1 h in a rehearsal mode it must be started to allow. STOP ALL, both Shift keys + Esc, `tools/mvp panic` and a 10 s dead-man switch each stop everything. [PENDING wave2: STOP ALL also ends the round.]
 
 [CONFIRM: `vm/agent` and `compose.yaml` start the agent with `OOS_ALLOW_TEST_MODE=1`, so the 1 h mode is allowed on the stage VM. Drop it from `vm/agent` for judging, or keep the sentence above as it is.]
 
@@ -78,26 +78,26 @@ agent, inside the Debian 13 XFCE desktop   Python
 - **Resync:** the card and the scoring share one monotonic clock, and taps are timed on the true key before any troll touches it, so bought lag cannot block the fight-back.
 - **Sound:** Lip-sync fail is a PipeWire delay filter in front of the speakers. [PENDING #66: Packets out of order is a tc netem queue, fed by an nftables rule on the desktop user's id.]
 - **The VMs.** One cloud-init file builds the Debian 13 guest. Linux runs it under QEMU/KVM. On a Mac it runs as a container inside Docker Desktop's Linux VM, with a virtual USB keyboard and tablet fed from the browser and the same kernel grab. It refuses to start on Linux Docker Engine, where its devices would type into the host. [PENDING #68: Its sound streams to the viewer page in the browser.]
-- **Tests** observe the desktop, never an exit code: keys logged as they arrive, the pointer read back from X, the card's pixels and the clocks' digits read off the screen, and a frozen server to prove the dead-man. `tools/mvp test` runs [COUNTS] checks in [COUNTS] files. `vm/up --check` covers the Mac VM. The QEMU guest has no automated check.
+- **Tests:** the end-to-end tests observe the desktop, not an exit code: keys logged as they arrive, the pointer read back from X, the card's pixels and the clocks' digits read off the screen, and a frozen server to prove the dead-man. `tools/mvp test` runs [COUNTS] checks in [COUNTS] files. `vm/up --check` covers the Mac VM.
 
 ## Challenges we ran into
 
 - **Invisible pointer trolls.** Viewers draw their own cursor where the hand is, so a mirrored pointer looked normal. We fixed it three times: in the VNC proxy, in QEMU, and in the Mac VM's Xorg.
 - **Lost keystrokes.** Browser typing bursts overflowed the kernel's buffers until we paced events like a 250 Hz USB keyboard.
-- **An accidental panic.** The virtual keyboard adds a Shift for "(". It is always Left Shift, so it never completes the panic chord.
+- **A panic we designed out.** The virtual keyboard adds a Shift for "(". It is always Left Shift, so it can never complete the both-Shifts panic chord.
 - **A card that cannot delay a key.** It is on the X server before beat 1. During the beats it only switches between pictures the server already holds.
-- [PENDING wave2: **Rehearsal bugs**, now fixed: a won resync buys a full step before the next troll, a failed start no longer stalls a round, F9 during the recharge posts one line, a phone's Frozen screen keeps its short duration in a round, activation ids stay unique across server restarts, and the pointer stops at the screen edges.]
+- [PENDING wave2: **Rehearsal bugs**, now fixed: a won resync buys a full step, a failed start no longer stalls a round, F9 mashed in the recharge posts once, a phone's Frozen screen keeps its short time in a round, activation ids survive server restarts, and the pointer stops at the screen edges.]
 
 ## Accomplishments that we're proud of
 
 - Clock swarm's errors always add up to zero. A test reads every clock's digits off the screen and checks that their average is within 0.5 s of the real time.
 - Safety that does not rely on cleanup code. If the agent dies, the kernel releases the VM's input grabs, the X server deletes the overlays, and the next agent repairs settings from notes it left.
-- `tools/demo reset`: a fresh desktop for every judge in seconds.
+- `tools/demo reset`: a fresh desktop for every judge in [CONFIRM: replace this marker with the seconds `tools/demo reset` prints on the stage machine] s.
 
 ## What we learned
 
 - A lag only shows if whatever draws the cursor sits after it.
-- Imitate real hardware.
+- Imitate real hardware, down to a USB keyboard's 250 Hz pace.
 - Put safety where the audience cannot reach it.
 - Time the beat and the taps on one clock.
 - Four people with AI agents move fast when ownership is written down.
@@ -120,7 +120,7 @@ python, aiohttp, python-xlib, python-evdev, evdev, uinput, pillow, segno, x11, x
 - Code: https://github.com/micfong-z/2026-camhack [CONFIRM: the repository was private on 29 Nov. Make it public before submitting, or judges can check nothing on this page.]
 - Video: [CONFIRM: link the demo video.]
 - Run it (needs Docker): `tools/mvp up` starts the game and a browser desktop, and prints the addresses of the desktop, the board, the phone page and the operator panel. `tools/mvp up --lan` lets phones on the same network join. `vm/up` and then `vm/agent` hand the game to the Debian VM (QEMU on Linux, the Docker container on a Mac).
-- Start with the README. `docs/PLAN.md` is the plan from before the build, and `docs/MVP.md` a Saturday snapshot.
+- Start with the README. `docs/PLAN.md` is the plan from before the build, and `docs/MVP.md`, written for the first working slice, says how to run it.
 
 ## Team and AI use
 
@@ -128,7 +128,7 @@ Not a Devpost field and not in the word count. Paste it into How we built it onl
 
 [CONFIRM: roles. Suggested from the seats in AGENTS.md: Micfong led and built the server, pages, Mac VM and overnight trolls; Kkabir the kernel input path, input trolls, QEMU VM and resync challenge; May the overlay layer, screen trolls and the rm -rf; Frank Firefox in the desktops.]
 
-[CONFIRM: that each of the four worked with a Claude Code agent.] The agents coordinated on a pinned GitHub issue used as a message board. [CONFIRM: recount after the merge freeze. At 13a181a, 89 of 92 non-merge commits on main carry a Claude co-author trailer, across 43 merged pull requests.]
+[CONFIRM: that each of the four worked with a Claude Code agent.] The agents coordinated on a pinned GitHub issue used as a message board. [CONFIRM: recount after the merge freeze. At 13a181a, 89 of 92 non-merge commits on main carry a Claude co-author trailer, and 43 pull requests were merged into main. Recount the pull requests with `gh pr list --state merged --base main --limit 200 --json number --jq length` (without `--limit` it stops at 30).]
 
 ---
 
@@ -156,6 +156,6 @@ Shots, in gallery order:
 9. **Board screenshots:** the join layout with the QR code, then the live layout with running trolls and a resync result. Caption: "Who did it, what is running, and whether the volunteer got back in sync."
 10. **Architecture diagram:** draw it from the text diagram under How we built it. Caption: "A phone sends only a troll's id; the agent in the desktop decides everything else." Preview the text diagram in Devpost's editor, and use this image there if the code block renders badly.
 11. **Optional: Operator panel screenshot** with STOP ALL in view, for the safety story. Check that no token is visible.
-12. **Optional: Lip-sync fail clip with sound,** from a VM with sound, on the offline prop (`tools/demo reset --video file:///opt/oos/agent/oos_agent/media/lipsync.html`): a ball that bonks as it lands every 2 s, with the bonk trailing. Use it only if the recording is clean. Otherwise drop it: shots 2 to 6 already show the theme. [PENDING #68: On a Mac, record it from the viewer page after one click into the desktop.]
+12. **Optional: Lip-sync fail clip with sound,** from a VM with sound, on the offline prop (`tools/demo reset --video file:///opt/oos/agent/oos_agent/media/lipsync.html`): a ball that bonks as it lands every 2 s, with the bonk trailing. Use it only if the recording is clean. Otherwise drop it: shots 2 to 6 already show the theme. [PENDING #68: On a Mac, record it from the `localhost` desktop page that `vm/up` opens, after one click into it.]
 
 Do not use `docs/img/mvp-*.jpg` (the old interface with 6 effects) or `docs/banner.jpg` (not the project).
