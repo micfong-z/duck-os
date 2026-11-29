@@ -251,6 +251,21 @@ const DK = {
     front:`<path d="M86 32C92 12 112 10 116 30" fill="none" ${sk(1.8)} stroke-dasharray="3 4" opacity=".55"/>` +
       `<g class="a-juggle">${packetSvg(88, 22, "3")}${packetSvg(103, 10, "1")}${packetSvg(110, 33, "2")}</g>` },
 
+  // Wood duck (green crest, white face stripes, red eye, chestnut chest) holding a scratched CD: the disc
+  // sticks and twitches back twice, then jumps ahead, and the same note trails behind three times
+  audio_skip: { body:"#d9c08a", wing:"#3a3550", head:"#2f6b4f", bill:"#e8553a", feet:"#ffb02e", iris:"#e0402f", tint:"#f3e3ff", gaze:[1.3, -0.9], fit:"translate(-2 8) scale(.9)",
+    bm:`<path d="${CHEST_D}" fill="#8a3b2a"/><g fill="#fff" opacity=".8"><circle cx="76" cy="80" r="1.4"/><circle cx="82" cy="90" r="1.4"/><circle cx="74" cy="96" r="1.4"/><circle cx="84" cy="100" r="1.2"/></g>` +
+      `<path d="M64 66C67 78 67 94 63 106" fill="none" stroke="#fff" stroke-width="2.4" opacity=".85"/>`,
+    hm:`<ellipse cx="58" cy="30" rx="10" ry="5" fill="#6a4fa8" opacity=".55" transform="rotate(-20 58 30)"/>` +
+      `<path d="M88 31C76 24 58 24 44 32" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><path d="M58 65C64 69 74 69 80 65" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>`,
+    behind:`<g class="a-notes">${noteSvg(25, 38, 1)}${noteSvg(14, 38, 0.72)}${noteSvg(3, 38, 0.45)}</g>`,
+    front:`<g transform="translate(4 -4)"><g class="a-skip"><circle cx="103" cy="28" r="14" fill="#e6e9f0" ${sk(1.9)}/>` +
+      `<path d="M93.5 22A11 11 0 0 1 107.5 18" fill="none" stroke="#9fd3ff" stroke-width="2.2" stroke-linecap="round" opacity=".9"/>` +
+      `<path d="M112.5 34A11 11 0 0 1 98.5 38" fill="none" stroke="#f7a8d8" stroke-width="2.2" stroke-linecap="round" opacity=".9"/>` +
+      `<circle cx="103" cy="28" r="6.5" fill="none" stroke="#b9bfcc" stroke-width="1.4"/><circle cx="103" cy="28" r="3.4" fill="#fff6e4" ${sk(1.5)}/>` +
+      `<path d="M95 38L99 34L97 32L101.5 28.5" fill="none" ${sk(1.6)}/></g></g>` +
+      `<g class="a-late"><path d="M111 47L115 51L111 55M116 47L120 51L116 55" fill="none" ${sk(2)}/></g>` },
+
   // Any effect the page has no duck for yet
   generic: { body:"#fff0c4", wing:"#f6dfa0", bill:"#ffab2e", feet:"#ff9a2e", tint:"#e6e2d6",
     front:`<g transform="translate(101 17) rotate(10)"><circle r="13.500" fill="#fff6e4" ${sk()}/><text y="6.500" text-anchor="middle" font-weight="700" font-size="19" fill="${OL}">?</text></g>` },
@@ -287,7 +302,7 @@ const SPECIES_OF = {
   "input.stale_click":"stale_click", "input.drunk_cursor":"drunk_cursor", "input.layout_drift":"layout_drift",
   "input.backspace_betrayal":"backspace_betrayal", "window.drift":"window_drift", "display.freeze":"freeze",
   "display.cursor_lag":"cursor_lag", "display.cursor_mirror":"cursor_mirror", "app.stutter":"stutter",
-  "display.color_swap":"colour_swap", "time.clock_swarm":"clock_swarm", "audio.lag":"audio_lag", "network.reorder":"reorder"
+  "display.color_swap":"colour_swap", "time.clock_swarm":"clock_swarm", "audio.lag":"audio_lag", "audio.skip":"audio_skip", "network.reorder":"reorder"
 };
 
 // One duck, as the inner SVG of a 120 x 120 box. o.mood "sleep" closes the eyes and drops the props.
