@@ -8,7 +8,7 @@ Markers to resolve before pasting:
 - `[COUNTS]` is a test total. Fill it in from the final `tools/mvp test` run on the submitted commit.
 - `[CONFIRM: ...]` is something only a person can check. Settle it, then delete the marker.
 
-Word count: the main fields (Inspiration to What's next, headings included, without the diagram and the CONFIRM notes) come to 1,175 words with every pending sentence kept, and 1,041 with none. Counting each part of a hyphenated word, they are 1,196 and 1,062. Keep them under 1,200 if you add anything.
+Word count: the main fields (Inspiration to What's next, headings included, without the diagram and the CONFIRM notes) come to 1,176 words with every pending sentence kept, and 1,041 with none. Counting each part of a hyphenated word, they are 1,197 and 1,062. Keep them under 1,200 if you add anything.
 
 ---
 
@@ -86,7 +86,7 @@ agent, inside the Debian 13 XFCE desktop   Python
 - **Lost keystrokes.** Browser typing bursts overflowed the kernel's buffers until we paced events like a 250 Hz USB keyboard.
 - **A panic we designed out.** The virtual keyboard adds a Shift for "(". It is always Left Shift, so it can never complete the both-Shifts panic chord.
 - **A card that cannot delay a key.** It is on the X server before beat 1. During the beats it only switches between pictures the server already holds.
-- [PENDING wave2: **Rehearsal bugs**, now fixed: a won resync buys a full step, a failed start no longer stalls a round, F9 mashed in the recharge posts once, a phone's Frozen screen keeps its short time in a round, activation ids survive server restarts, and the pointer stops at the screen edges.]
+- [PENDING wave2: **Rehearsal bugs**, now fixed: a won resync delays the next troll, a failed start no longer stalls a round, F9 mashed in the recharge posts once, a phone's Frozen screen keeps its short time in a round, activation ids stay unique across restarts, and the pointer stops at the screen edges.]
 
 ## Accomplishments that we're proud of
 
