@@ -536,9 +536,9 @@ def inspect(d, protected, text, video=None):
     if d.caps_lock():
         issues.append("Caps Lock is on")
     if terms:
-        table = procs()
-        shell = any(ppid == terms[0]["pid"] and comm in SHELLS for _, ppid, _, comm in table.values())
-        if not shell:
+        def shell():
+            return any(ppid == terms[0]["pid"] and comm in SHELLS for _, ppid, _, comm in procs().values())
+        if not wait_for(shell, 2.0, 0.2):
             issues.append("the terminal has no shell")
     return {"windows": [w["title"] or w["cls"] for w in wins], "issues": issues,
             "notes_window": bool(notes), "terminals": len(terms), "firefox": len(foxes)}

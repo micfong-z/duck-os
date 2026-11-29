@@ -10,9 +10,10 @@ the server needs too. It does not import tests/e2e.py: the image may be older th
 
   mode=stop    STOP ALL (which holds the game, so phones and the round can't start anything while
                the desktop is reset), end the round, test mode off (unless test_mode=1), audience
-               open, wait until nothing runs, then reset the round (wallets, cooldowns, unlocks)
-  mode=open    reset the round once more (an effect that ended late re-arms its cooldown), test
-               mode on if test_mode=1, Resume, then check every part from a fresh snapshot
+               open, then wait until nothing runs
+  mode=open    reset the round (wallets, cooldowns, the challenge's recharge, unlocks; again if
+               an effect's late end re-armed a cooldown), test mode on if test_mode=1, Resume,
+               then check every part from the snapshots
   mode=check   change nothing; report the state for tools/demo check
 
 Result codes are not trusted on their own: STOP ALL and Resume answer "ok" whether or not the agent
@@ -127,7 +128,6 @@ async def stop(op, want_test_mode):
     if snap is None:
         left = describe(op.snap)["active"] if op.snap else ["?"]
         problem("these trolls are still running: " + ", ".join(left))
-    await expect(op, "resetting the round", {"t": "op.reset_round"})
     what = []
     if before["active"]:
         what.append(f"stopped {len(before['active'])} troll(s) ({', '.join(before['active'])})")
