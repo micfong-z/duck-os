@@ -42,12 +42,46 @@ lan_ip() {
   [ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
   printf '%s' "$ip"
 }
+
+# The VM (vm/up, vm/agent). vm/agent records OOS_GAME=vm in .mvp.env while the VM holds the game,
+# and vm/agent stop removes it. A VM handed the game before that record existed is asked directly.
+VM_CONTAINER=oos-vm-docker
+VM_KEY=vm/images/id_ed25519
+docker_vm_up() { [ "$(docker inspect -f '{{.State.Running}}' "$VM_CONTAINER" 2>/dev/null)" = true ]; }
+qemu_guest() {
+  [ -f "$VM_KEY" ] || return 1
+  ssh -i "$VM_KEY" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+    -o ConnectTimeout=4 -o BatchMode=yes ops@127.0.0.1 "$@"
+}
+vm_holds_game() {
+  grep -q '^OOS_GAME=vm$' "$ENV_FILE" 2>/dev/null && return 0
+  if docker_vm_up; then docker exec "$VM_CONTAINER" test -f /etc/oos/agent.enabled 2>/dev/null; return; fi
+  qemu_guest 'systemctl is-enabled --quiet oos-agent' </dev/null 2>/dev/null
+}
+
 urls() {
   load_env
   # After --lan every address uses this machine's network address, so it works from other devices.
   local base="${OOS_PUBLIC_URL:-http://localhost:8080}"
   local host="${base#http://}"; host="${host%%:*}"
   local vnc="http://$host:6080/oos.html?token=$OOS_DESKTOP_TOKEN"
+  local game="the browser desktop (the desktop address above)" warn=""
+  if vm_holds_game; then
+    if docker_vm_up; then
+      local port; port="$(docker port "$VM_CONTAINER" 6080/tcp 2>/dev/null | head -n 1)"; port="${port##*:}"
+      vnc="http://$host:${port:-6081}/oos.html?token=$OOS_DESKTOP_TOKEN"
+      game="the VM (Docker backend, at the desktop address above)"
+    elif [ -f "$VM_KEY" ]; then
+      vnc="the QEMU window (the browser desktop on :6080 is off)"
+      game="the VM (QEMU)"
+      qemu_guest true </dev/null 2>/dev/null || warn=1
+    else
+      vnc="the VM's address, which vm/up prints (the browser desktop on :6080 is off)"
+      game="the VM (Docker backend)"
+      warn=1
+    fi
+    game="$game. vm/agent stop gives it back to the browser desktop"
+  fi
   cat <<EOF
 
   Desktop (projector)      $vnc
@@ -55,10 +89,15 @@ urls() {
   Phone page               $base/
   Operator panel           $base/operator     token: $OOS_OPERATOR_TOKEN
 
+  The game is on           $game
   The desktop address carries the desktop's token: whoever has it can use the desktop.
   Give phones the phone page (it is in the QR code), never the desktop address.
   Out-of-band stop: tools/mvp panic      Panic chord in the desktop: both Shift keys + Esc
 EOF
+  if [ -n "$warn" ]; then
+    echo "  WARNING: the VM holds the game but isn't running, so no desktop is playing. Start it with"
+    echo "  vm/up (its agent comes back by itself), or give the game to the browser desktop: vm/agent stop."
+  fi
   if grep -q '^OOS_BIND=0.0.0.0$' "$ENV_FILE"; then
     echo "  Reachable from this network (--lan). If another device can't connect, check the firewall"
     echo "  allows TCP 8080 and 6080 (Ubuntu: sudo ufw allow 8080,6080/tcp)."
@@ -87,7 +126,16 @@ case "${1:-help}" in
         *) echo "mvp: unknown option $flag" >&2; exit 1 ;;
       esac
     done
-    dc up -d --build
+    if vm_holds_game; then
+      # Not the browser desktop: its agent would take the game from the VM's (the server keeps the
+      # newest agent). vm/agent stop starts it when the game should go back.
+      dc up -d --build control
+      dc stop desktop >/dev/null 2>&1 || true
+      echo "mvp: the VM holds the game (vm/agent), so only the game server started. The browser desktop"
+      echo "     stays off until vm/agent stop gives the game back to it."
+    else
+      dc up -d --build
+    fi
     urls
     ;;
   down) ensure_env; dc down ;;
