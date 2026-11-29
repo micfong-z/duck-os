@@ -193,8 +193,8 @@ class FreshTerminal:
             if self.proc.poll() is not None:
                 return False
             self.tty = self.tty or self._find_tty()
-            if not self.wid:
-                out = await _run("xdotool", "search", "--pid", str(self.proc.pid))
+            if not self.wid:                # visible only: GTK's hidden leader window has our pid too
+                out = await _run("xdotool", "search", "--onlyvisible", "--pid", str(self.proc.pid))
                 self.wid = out.split()[-1] if out.split() else ""
             await asyncio.sleep(0.1)
         if not (self.tty and self.wid):

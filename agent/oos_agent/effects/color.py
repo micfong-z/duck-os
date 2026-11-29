@@ -38,6 +38,9 @@ vec4 window_shader() {
 
 XFWM_COMPOSITING = ["xfconf-query", "-c", "xfwm4", "-p", "/general/use_compositing"]
 RESTORE_NOTE = "/tmp/oos-compositor-restore"    # xfwm4's setting to put back, while we hold it
+# An overlay layer by this name holds a copy of the screen taken while picom recoloured it (a frozen
+# screen over the colour swap): picom draws it as it is, never recolouring it a second time.
+SHADED_COPY = "freeze-shaded"
 
 
 def _cm_owner() -> int:
@@ -125,9 +128,16 @@ class Compositor:
             fd, logpath = tempfile.mkstemp(prefix="oos-picom-", suffix=".log")
             os.close(fd)
             os.chmod(logpath, 0o666)
-            self.files = [path, logpath]
+            fd, plain = tempfile.mkstemp(prefix="oos-shader-plain-", suffix=".glsl")
+            with os.fdopen(fd, "w") as fh:
+                fh.write(SHADER % "rgb")            # every channel where it was (picom 12.5's "default"
+                                                    # keyword falls back to the swap shader instead)
+            os.chmod(plain, 0o644)
+            self.files = [path, logpath, plain]
             self.proc = spawn(self.user, ["picom", "--config", "/dev/null", "--backend", "glx",
-                                          "--window-shader-fg", path, "--no-fading-openclose",
+                                          "--window-shader-fg", path,
+                                          "--window-shader-fg-rule", f"{plain}:name = 'oos-{SHADED_COPY}'",
+                                          "--no-fading-openclose",
                                           "--log-file", logpath, "--log-level", "warn"])
             if not await _until(lambda: _cm_owner() != 0 or self.proc.poll() is not None, 5.0) \
                     or self.proc.poll() is not None:
@@ -135,6 +145,10 @@ class Compositor:
         except Exception:
             await self.stop()
             raise
+
+    def running(self) -> bool:
+        """Is our picom recolouring the screen right now?"""
+        return self.proc is not None and self.proc.poll() is None
 
     def _last_log(self) -> str:
         try:

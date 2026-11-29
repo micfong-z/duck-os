@@ -12,6 +12,7 @@ from typing import Optional
 from ..core import Effect, Param
 from ..overlay import Layer, Overlay
 from ._util import active_window, geometry, sh
+from .color import COMPOSITOR, SHADED_COPY
 
 log = logging.getLogger("oos.display")
 
@@ -136,7 +137,9 @@ class ScreenFreeze(Effect):
 
     async def start(self, params):
         await self.stop()
-        self.layer = self.overlay.freeze()
+        # Under the colour swap the screen is copied already recoloured: say so in the layer's name,
+        # or picom recolours the copy a second time and the colours jump at the freeze.
+        self.layer = self.overlay.freeze(name=SHADED_COPY if COMPOSITOR.running() else "freeze")
 
     async def stop(self):
         if self.layer:
