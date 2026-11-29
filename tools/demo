@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Between back-to-back demos. Owner: Micfong's seat (assigned overnight, issue #71).
+#
+#   tools/demo reset [--video URL] [--test-mode] [--paused]   fresh game and desktop, then READY
+#   tools/demo check [--test-mode] [--paused]                 a few seconds' preflight: is everything ready?
+#
+# reset: STOP ALL, end the round, test mode off (on with --test-mode), wallets, cooldowns and
+# unlocks reset, audience open (paused with --paused, so phones can't troll the clean desktop
+# before the judge starts: Open audience in the operator panel then); on the desktop that holds
+# the game, every app window closed except the panel and the desktop, ~/notes.txt back to its
+# starting text, the notes and one terminal reopened where the start-up puts them, the notes
+# focused with the text cursor at the top. --video also opens Firefox on URL (http, https, or a
+# file:// path inside that desktop) and puts it beside them. The game stays held until the desktop
+# is done and checked, then it resumes.
+#
+# It assumes the game server is this machine's Docker container ("control", port 8080), as
+# tools/mvp up and vm/agent set it up.
+#
+# The desktop is found as vm/agent finds it: the Docker VM if its agent is enabled, else the QEMU
+# guest if its agent service is enabled, else the browser desktop. Choose one by hand with
+#   --target browser|docker-vm|qemu    (or OOS_DEMO_TARGET)
+#   --control NAME   the game server's container   (default: the compose service "control")
+#   --desktop NAME   the browser desktop's container (default: the compose service "desktop")
+#   --vm NAME        the Docker VM's container     (default: oos-vm-docker)
+# The work is done by tools/demo.d/game.py, run in the server's container, and tools/demo.d/
+# desktop.py, piped into the desktop and run there, so nothing in the VM needs reprovisioning.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+LIB="$ROOT/tools/demo.d"
+KEY="$ROOT/vm/images/id_ed25519"
+
+if [ -t 1 ]; then B=$'\033[1m'; G=$'\033[1;32m'; R=$'\033[1;31m'; N=$'\033[0m'; else B=""; G=""; R=""; N=""; fi
+die() { echo "demo: $*" >&2; exit 1; }
+usage() { sed -n '2,5p' "$0"; exit "${1:-0}"; }
+
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+case "$cmd" in reset|check) ;; -h|--help|help|"") usage ;; *) echo "demo: unknown command $cmd" >&2; usage 1 ;; esac
+target="${OOS_DEMO_TARGET:-auto}"
+control="${OOS_DEMO_CONTROL:-}"
+desktop="${OOS_DEMO_DESKTOP:-}"
+vmc="${OOS_DEMO_VM:-oos-vm-docker}"
+video=""
+test_mode=0
+paused=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --test-mode) test_mode=1; shift; continue ;;
+    --paused) paused=1; shift; continue ;;
+    --video=*|--target=*|--control=*|--desktop=*|--vm=*) opt="${1%%=*}"; val="${1#*=}"; shift ;;
+    --video|--target|--control|--desktop|--vm) [ $# -ge 2 ] || die "$1 needs a value"; opt="$1"; val="$2"; shift 2 ;;
+    *) die "unknown option $1" ;;
+  esac
+  case "$opt" in
+    --video) video="$val" ;; --target) target="$val" ;; --control) control="$val" ;;
+    --desktop) desktop="$val" ;; --vm) vmc="$val" ;;
+  esac
+done
+if [ -n "$video" ]; then
+  [ "$cmd" = reset ] || die "--video is for tools/demo reset"
+  case "$video" in
+    http://*|https://*|file:///*) ;;
+    *) die "--video needs an http:// or https:// address, or file:///path inside the desktop" ;;
+  esac
+fi
+
+docker info >/dev/null 2>&1 || die "Docker isn't running"
+compose_ctr() {
+  docker ps -q --filter "label=com.docker.compose.project=oos-mvp" \
+    --filter "label=com.docker.compose.service=$1" | head -n 1
+}
+running() { [ -n "$1" ] && [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
+name_of() { docker inspect -f '{{.Name}}' "$1" 2>/dev/null | sed 's#^/##'; }
+guest() {
+  ssh -i "$KEY" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+    -o ConnectTimeout=4 -o BatchMode=yes ops@127.0.0.1 "$@"
+}
+
+# ---- which desktop holds the game -------------------------------------------
+if [ "$target" = auto ]; then
+  if running "$vmc" && docker exec "$vmc" test -f /etc/oos/agent.enabled 2>/dev/null; then
+    target=docker-vm
+  elif [ -f "$KEY" ] && guest 'systemctl is-enabled --quiet oos-agent' </dev/null 2>/dev/null; then
+    target=qemu
+  else
+    target=browser
+  fi
+fi
+case "$target" in
+  browser)
+    [ -n "$desktop" ] || desktop="$(compose_ctr desktop)"
+    running "$desktop" || die "the browser desktop isn't running (tools/mvp up; or --target docker-vm|qemu)"
+    where="the browser desktop ($(name_of "$desktop"))"; notes=browser ;;
+  docker-vm)
+    running "$vmc" || die "the Docker VM ($vmc) isn't running (vm/up)"
+    where="the Docker VM ($vmc)"; notes=vm ;;
+  qemu)
+    [ -f "$KEY" ] || die "no $KEY: the QEMU guest was never made here (vm/up)"
+    guest true </dev/null 2>/dev/null || die "the QEMU guest doesn't answer over ssh on port 2222 (vm/up)"
+    where="the QEMU VM"; notes=vm ;;
+  *) die "--target must be browser, docker-vm or qemu" ;;
+esac
+control_given="$control"
+[ -n "$control" ] || control="$(compose_ctr control)"
+running "$control" || die "the game server isn't running (tools/mvp up)"
+
+# The payloads print their findings as indented lines and end with "RESULT <json>".
+show() { grep -v '^RESULT ' || true; }
+run_desktop() {
+  case "$target" in
+    browser) docker exec -i "$desktop" python3 - "$@" < "$LIB/desktop.py" ;;
+    docker-vm) docker exec -i "$vmc" python3 - "$@" < "$LIB/desktop.py" ;;
+    qemu) guest sudo python3 - "$@" < "$LIB/desktop.py" ;;
+  esac
+}
+run_game() { docker exec -i "$control" python3 - "$@" < "$LIB/game.py"; }
+public_url() {
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$control" | sed -n 's/^OOS_PUBLIC_URL=//p' | head -n 1
+}
+# With a VM as the stage, the browser desktop of the same stack (the one named, or the compose one
+# next to the compose server) must be off: tools/mvp up starts it again, and its agent can take
+# the game while the VM's agent waits to reconnect. desktop.py then FAILs the VM's agent link.
+other_desktop_warning() {
+  local other="$desktop"
+  [ -n "$other" ] || [ -n "$control_given" ] || other="$(compose_ctr desktop)"
+  if [ "$target" != browser ] && running "$other"; then
+    echo "  WARN  the browser desktop is running too, so two agents compete for the game."
+    echo "        Stop it with: docker stop $(name_of "$other")   (vm/agent does the same)"
+  fi
+}
+
+SECONDS=0
+if [ "$cmd" = check ]; then
+  echo "${B}demo check${N}: $where, game server $(name_of "$control")"
+  failed=0
+  echo "game"
+  run_game mode=check "test_mode=$test_mode" "paused=$paused" 2>&1 | show || failed=1
+  echo "desktop"
+  run_desktop mode=check "notes=$notes" 2>&1 | show || failed=1
+  other_desktop_warning
+  if [ "$failed" = 0 ]; then
+    echo "${G}READY${N} for the next demo (checked in ${SECONDS} s)"
+  else
+    echo "${R}NOT READY${N}: see FAIL above, or run tools/demo reset"
+    exit 1
+  fi
+  exit 0
+fi
+
+echo "${B}demo reset${N}: $where, game server $(name_of "$control")"
+game_ok=1; desk_ok=1; open_ok=0
+echo "game"
+run_game mode=stop "test_mode=$test_mode" 2>&1 | show || game_ok=0
+echo "desktop"
+args=(mode=reset "notes=$notes")
+[ -z "$video" ] || args+=("video=$(printf '%s' "$video" | base64 | tr -d '\n')")
+run_desktop "${args[@]}" 2>&1 | show || desk_ok=0
+other_desktop_warning
+echo "game"
+if [ "$game_ok" = 1 ] && [ "$desk_ok" = 1 ]; then
+  run_game mode=open "test_mode=$test_mode" "paused=$paused" 2>&1 | show && open_ok=1
+elif [ "$game_ok" = 0 ]; then
+  echo "  not resumed: the game was not reset. Fix what failed above and run tools/demo reset again."
+else
+  echo "  the game stays held (STOP ALL), so nothing starts on a desktop that isn't ready."
+  echo "  Fix the desktop and run tools/demo reset again (Resume in the operator panel lifts the hold)."
+fi
+
+if [ "$open_ok" = 1 ]; then
+  url="$(public_url)"
+  echo
+  echo "${G}READY${N} for the next judge: $where and the game were reset in ${SECONDS} s."
+  if [ -n "$url" ]; then
+    echo "  Phones join at $url"
+  else
+    echo "  Phones join at http://localhost:8080, which only this machine can open (tools/mvp up --lan)"
+  fi
+  [ "$test_mode" = 0 ] || echo "  Test mode is ON (--test-mode): everything is free and nothing times out."
+  [ "$paused" = 0 ] || echo "  The audience is PAUSED (--paused): press Open audience in the operator panel when the judge is ready."
+else
+  echo
+  echo "${R}NOT READY${N}: the reset did not finish (FAIL above). Took ${SECONDS} s."
+  exit 1
+fi

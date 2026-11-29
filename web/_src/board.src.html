@@ -127,38 +127,20 @@ html, body { height:100%; overflow:hidden; }
 .beatbox { display:grid; justify-items:center; row-gap:6px; }
 .beatcap { font-size:32px; font-weight:600; line-height:1; color:var(--ink-soft); white-space:nowrap; } .beatcap b { color:var(--ink); font-weight:700; }
 
-/* doomsday: rm -rf / is running */
-.doom { flex:none; position:relative; height:292px; display:grid; grid-template-columns:auto minmax(0, 1fr) 244px; column-gap:22px; align-items:center; padding:20px 18px 14px; border:4px solid #23280f; border-radius:26px; color:var(--stencil);
-  background:radial-gradient(circle at 18px 34px, #c9d0d4 0 4px, #2b3118 4.2px 6px, transparent 6.2px), radial-gradient(circle at calc(100% - 18px) calc(100% - 16px), #c9d0d4 0 4px, #2b3118 4.2px 6px, transparent 6.2px), linear-gradient(#5e693d, var(--olive)); box-shadow:0 6px 0 #23280f; }
-.doom::before { content:""; position:absolute; left:0; right:0; top:0; height:14px; border-radius:20px 20px 0 0; background:repeating-linear-gradient(-45deg, var(--hazard) 0 16px, var(--soot) 16px 32px); border-bottom:3px solid var(--soot); }
-.doom .con { height:calc(100% - 4px); width:auto; aspect-ratio:250 / 150; margin-top:6px; }
-.doom .dtxt { min-width:0; align-self:center; }
-.doom .dtxt .plates { display:flex; gap:14px; } .doom .dtxt .plate { width:230px; display:block; }
-.doom .name { font:700 86px/1 var(--mono); white-space:nowrap; margin-top:8px; }
-.doom .by { font-size:36px; line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .doom .by b { color:var(--stencil); font-weight:700; }
-.doom .thread { height:14px; margin-top:10px; color:var(--stencil); --ya:var(--hazard); --yb:#c8281e; }
-.doom .disp { position:relative; z-index:2; align-self:end; padding:8px 14px 12px; border:4px solid #23280f; border-radius:16px; background:var(--soot); text-align:center; box-shadow:inset 0 0 0 3px #3a3d32; }
-.doom .disp small { display:block; font-size:24px; font-weight:700; letter-spacing:.16em; color:var(--stencil); }
-.doom .disp b { display:block; font-size:124px; font-weight:700; line-height:.9; color:var(--hazard); } .doom .disp b span { font-size:.4em; margin-left:.06em; }
-.doom .disp b.endless { font-size:38px; line-height:1.05; padding:14px 0; } .doom .disp b.endless .ic { display:block; width:90px; height:60px; margin:0 auto 4px; }
-.doom .cloud { position:absolute; z-index:1; right:-8px; bottom:86px; width:286px; height:334px; transform-origin:50% 100%; animation:cl-rise 7s ease-in-out var(--clk) infinite alternate; }      /* rises out of the panel into the header gap */
-.doom.tight { height:236px; } .doom.tight .name { font-size:70px; } .doom.tight .disp b { font-size:96px; } .doom.tight .cloud { bottom:74px; width:250px; height:292px; }
-.main.xd .doom { height:190px; padding-top:18px; } .main.xd .doom .dtxt .plates { display:none; } .main.xd .doom .disp small { display:none; } .main.xd .doom .cloud { bottom:40px; }
+/* doomsday: rm -rf / is running. The block is NukeCard's (nuke-card.js; its CSS is injected at start-up): the launch
+   plate at projector size, lid up, the T MINUS window and the rubber-duck mushroom cloud rising into the header gap.
+   292 px tall; .nkb-tight is 236 px when the column is dense, .nkb-xd 190 px in the extra-dense layout (.main.xd). */
+.doom { flex:none; position:relative; --nk-clk:var(--clk); }                    /* &t= seeks the block's loops too */
 .main.xd .chal { min-height:150px; padding:10px 22px; } .main.xd .chal > .dk { width:128px; height:128px; } .main.xd .chal .title { font-size:60px; }
 .main.xd { gap:9px; } .main.xd #rows { gap:8px; } .main.xd .chal .eyebrow { font-size:24px; } .main.xd .chal.passed .title, .main.xd .chal.failed .title { font-size:70px; } .main.xd .chal .sub { font-size:28px; margin-top:4px; }
 .main.xd .chal .pen .nki { width:36px; height:36px; } .main.xd .score { min-width:210px; padding:6px 16px; } .main.xd .score span, .main.xd .score small { font-size:26px; } .main.xd .score b { font-size:62px; } .main.xd .ribbon { height:84px; } .main.xd .ribbon .ann { font-size:42px; } .main.xd .ribbon .fly { width:116px; height:116px; margin-top:-22px; } .main.xd .row { min-height:86px; }
-/* the worst case (console, a challenge and three or more rows): the by-line moves up beside the name, which buys the height for a 44 px name */
+/* the worst case (the doomsday block, a challenge and three or more rows): the by-line moves up beside the name, which buys the height for a 44 px name */
 .main.xd .who { display:grid; grid-template-columns:auto minmax(0, 1fr); column-gap:22px; align-items:baseline; }
 .main.xd .who .name { font-size:clamp(44px, 50cqh, 58px); } .main.xd .who .by { font-size:32px; } .main.xd .who .thread { grid-column:1 / -1; }
 .main.xd .beatcap { font-size:26px; }
+/* its arrival (and E in fixture mode): the block slides up and the duck cloud grows out of it */
 .doom.enter { animation:row-in .6s cubic-bezier(.2, 1.3, .4, 1) backwards; }
-.doom.enter .cloud { animation:cl-grow 2.4s cubic-bezier(.2, .8, .3, 1) backwards, cl-rise 7s ease-in-out calc(var(--clk) + 2.4s) infinite alternate; }
-@keyframes cl-grow { from { transform:scale(.25, .1); } }
-@keyframes cl-rise { from { transform:scale(1) translateY(0); } to { transform:scale(1.05, 1.03) translateY(-6px); } }
-.cloud .cl-d { transform-box:fill-box; transform-origin:50% 50%; animation:cl-bob 3.2s ease-in-out calc(var(--i) * -.37s + var(--clk)) infinite alternate; }
-@keyframes cl-bob { from { transform:translateY(2px) rotate(-7deg); } to { transform:translateY(-3px) rotate(7deg); } }
-.cloud .cl-up { animation:cl-up 6.5s linear var(--clk) infinite; }
-@keyframes cl-up { 0% { transform:translateY(34px); opacity:0; } 20%, 70% { opacity:1; } 100% { transform:translateY(-30px); opacity:0; } }
+.doom.enter .nkb-cloud { animation:nkb-grow 2.4s cubic-bezier(.2, .8, .3, 1) backwards, nkb-rise 7s ease-in-out calc(var(--nk-clk, 0s) + 2.4s) infinite alternate; }
 
 /* the rail: round, join, feed */
 .round { flex:none; padding:16px 24px 18px; border:3px dashed var(--stitch); border-radius:24px; background:var(--denim-deep); }
@@ -260,6 +242,7 @@ html, body { height:100%; overflow:hidden; }
 <script>
 /*@shared.js*/
 /*@ducks.js*/
+/*@nuke-card.js*/
 
 // ================= board: data =================
 // Live is the default. Fixture mode (IS_FIXTURE and FIXTURE, from shared.js) only when the URL has ?fixture=<name>:
@@ -267,6 +250,7 @@ html, body { height:100%; overflow:hidden; }
 // either mode. The old ?desktop=<url> iframe option is gone: the board is a standalone full-screen page.
 const $ = id => document.getElementById(id);
 $("defs").innerHTML = DUCK_DEFS;
+document.head.appendChild(Object.assign(document.createElement("style"), { textContent:NukeCard.boardCss }));   // the doomsday block's own styles, once
 const stage = $("stage"), mainEl = document.querySelector(".main");
 let forced = ["join", "live"].includes(QS.get("layout")) ? QS.get("layout") : "";
 // fixture: the recorded state is all there is. live: wall-clock bookkeeping for the 20 s Join switch and the 3 s announcement.
@@ -441,19 +425,18 @@ function render(snap, age) {
 
   // ---- Live: doomsday first, when rm -rf / is running
   const nuke = snap.active.find(a => a.effect === NUKE), others = snap.active.filter(a => a.effect !== NUKE);
-  const doom = $("doom"), dense = (nuke ? 2 : 0) + (ch ? 2 : 0) + others.length >= 5;
-  mainEl.classList.toggle("xd", !!nuke && !!ch && others.length >= 3);
+  const doom = $("doom"), dense = (nuke ? 2 : 0) + (ch ? 2 : 0) + others.length >= 5, xd = !!nuke && !!ch && others.length >= 3;
+  mainEl.classList.toggle("xd", xd);
   doom.hidden = !nuke;
   if (nuke) {
+    // Built once per activation (renderBoard), then patched every tick (updateBoard): the seconds, the tape, the by-line.
     const fresh = !state.seenRows.has(nuke.activation); state.seenRows.add(nuke.activation);
-    if (setHtml(doom, consoleSvg("") + `<div class="dtxt"><div class="plates">${plateSvg("ОПАСНО", "hazard")}${plateSvg("ПЕРИМЕТР")}</div><div class="name">${esc(nuke.name)}</div><div class="by"></div><div class="thread"><i></i></div></div>` +
-      `<div class="disp"><small>T MINUS</small><b class="num"></b></div>` + duckCloudSvg(""), nuke.activation) && fresh && playArrivals()) arrive(doom);
-    doom.className = "doom unlocked open on" + (dense ? " tight" : "") + (doom.classList.contains("enter") ? " enter" : "");
-    const m = effs.find(x => x.effect === NUKE), left = Math.max(0, bNum(nuke.remaining_ms) - age), d = doom.querySelector(".disp b");
-    setHtml(doom.querySelector(".by"), "by <b>" + esc(nuke.by) + "</b>");
-    if (isEndless(nuke)) { d.className = "endless"; setHtml(d, icon("loop") + "until stopped", "e"); }
-    else { d.className = "num"; d.dataset.k = ""; d.innerHTML = `${secs(left)}<span>s</span>`; }
-    doom.querySelector(".thread").style.setProperty("--frac", isEndless(nuke) ? 1 : clamp01(left / totalFor(nuke, m)));
+    const m = effs.find(x => x.effect === NUKE), left = Math.max(0, bNum(nuke.remaining_ms) - age);
+    const o = { name:nuke.name, by:String(nuke.by == null ? "" : nuke.by), remainingS:isEndless(nuke) ? null : left / 1000, durationS:totalFor(nuke, m) / 1000 };
+    if (setHtml(doom, NukeCard.renderBoard(o), "nk" + (nuke.activation != null ? nuke.activation : nuke.name)) && fresh && playArrivals()) arrive(doom);
+    const block = doom.firstChild;
+    block.classList.toggle("nkb-xd", xd); block.classList.toggle("nkb-tight", dense && !xd);     // the column can get denser mid-run
+    NukeCard.updateBoard(block, o);
   }
 
   // held or offline
@@ -604,7 +587,7 @@ function render(snap, age) {
   if (state.fitKey !== fk || state.refit) {
     state.fitKey = fk; state.refit = false;
     for (const el of document.querySelectorAll(".row .name")) fitText(el, 28);
-    fitText(doom.querySelector(".name"), 44); fitText(card.querySelector("b"), 56);
+    fitText(card.querySelector("b"), 56);                    // the doomsday block sets its own name to fit
     fitText(chal.querySelector(".title"), 44); fitText(chal.querySelector(".eyebrow"), 20);
     const a = ribbon.querySelector(".ann"); if (a && !a.classList.contains("long")) fitText(a, 34);
     fitText(round.querySelector(".eyebrow"), 20); fitText($("url1"), 24); fitText($("url2"), 34);

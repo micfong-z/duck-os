@@ -75,6 +75,11 @@ async def run():
     await asyncio.sleep(1.0)
     snap = await op.until(lambda s: True)
     check("straight after, F9 is recharging", challenge(snap).get("state") != "running", str(challenge(snap).get("state")))
+    if penalty == "rm -rf /":                                # the 3% penalty: F9 waits until its show is over,
+        snap = await op.until(lambda s: all(a["name"] != penalty for a in s["active"]), 55)   # and then it is gone
+        print(f"      (the penalty was the rm -rf; it ended by itself: {snap is not None})", flush=True)
+        left = (snap or op.snap)["active"]
+        penalty = max(left, key=lambda a: int(a["activation"].rsplit("_", 1)[-1]))["name"] if left else None
 
     # --- a passed challenge: the troll goes ---------------------------------
     await op.call(t="op.reset_round")                        # clears the 20 s challenge cooldown
