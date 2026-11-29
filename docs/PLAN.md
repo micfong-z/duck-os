@@ -1,6 +1,6 @@
-# Out of Sync: project plan
+# DuckOS: project plan
 
-CamHack 2026, theme "OUT OF SYNC". Working title: `[NameTBD]OS`.
+CamHack 2026, theme "OUT OF SYNC". Name: DuckOS, with "uck" set tiny so it reads DOS.
 
 A volunteer sits at a Linux desktop on the projector and tries to do simple things: type a sentence, move a file, clap along to a video. The audience scans a QR code and spends fake credits to knock parts of that desktop out of sync, the way a stream audience triggers donation alerts. The keyboard lags, the pointer mirrors, the sound trails the picture, the terminal answers the previous command. Everything runs inside our own virtual machine, every effect switches itself off after a few seconds, and an operator can stop all of it from another device.
 

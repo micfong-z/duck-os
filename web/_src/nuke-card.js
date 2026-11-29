@@ -302,7 +302,7 @@ function norm(s) {
   s = s || {};
   return { kind:s.kind || "locked-bread", priceBread:s.priceBread != null ? s.priceBread : 8, readyInS:s.readyInS, cooldownS:s.cooldownS, full:s.full || { n:3, max:3 },
     remainingS:s.remainingS, durationS:s.durationS != null ? s.durationS : 30, tier:s.tier != null ? s.tier : 3, name:s.name || "rm -rf /",
-    short:s.short || "Deletes everything (not really)", bread:s.bread };
+    short:s.short || "Deletes everything", bread:s.bread };
 }
 /* Fredoka's advance widths (em, weight 600 to 700), so the status window can size its words before they are drawn */
 const FWD = { a:.56, b:.56, c:.5, d:.56, e:.54, f:.42, g:.55, h:.56, i:.25, j:.24, k:.51, l:.31, m:.8, n:.57, o:.56, p:.55, q:.55, r:.43, s:.46, t:.43, u:.57, v:.58, w:.75, x:.54, y:.58, z:.55,

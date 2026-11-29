@@ -1,4 +1,4 @@
-// ---- OUT OF SYNC: shared data helpers (inlined into every page by build.py) ----
+// ---- DuckOS: shared data helpers (inlined into every page by build.py) ----
 const NUKE = "terminal.fake_rm";            // not a duck: the launch console
 const TIER_WORD = { 1:"Mild", 2:"Tricky", 3:"Chaos" };
 const ENDLESS_MS = 300000;                  // more than this left means "until stopped"
@@ -16,7 +16,7 @@ const SHORT = {
   "input.layout_drift":"Keyboard turns Dvorak", "input.backspace_betrayal":"Backspace retypes", "window.drift":"Window floats off",
   "display.freeze":"Screen freezes", "display.cursor_lag":"Arrow trails behind", "display.cursor_mirror":"Arrow on the wrong side",
   "app.stutter":"App keeps freezing", "display.color_swap":"Colours go wrong", "time.clock_swarm":"Wrong clocks everywhere",
-  "audio.lag":"Sound arrives late", "audio.skip":"Sound sticks and skips", "network.reorder":"Packets arrive shuffled", "terminal.fake_rm":"Deletes everything (not really)",
+  "audio.lag":"Sound arrives late", "audio.skip":"Sound sticks and skips", "network.reorder":"Packets arrive shuffled", "terminal.fake_rm":"Deletes everything",
   "display.flip":"Screen turns upside down", "input.reverse_typing":"Typing comes out backwards", "display.window_trail":"Windows leave a trail", "display.ducks":"Ducks take over the screen"
 };
 const ownKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);    // a lookup that a key like "constructor" cannot fool
