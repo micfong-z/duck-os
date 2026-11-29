@@ -610,7 +610,10 @@ class ClockSwarm(Effect):
     id, name = "time.clock_swarm", "Clock swarm"
     description = "Clocks everywhere, all wrong. On average, exactly right."
     category, tier = "time", 2
-    params = {"interval_s": Param(3, 60, 10, "s"), "max_clocks": Param(2, 16, 10, "")}
+    # Every trigger that ships (phone, operator page, escalation, tools/mvp fire) sends no params,
+    # and outside a round an effect gets at most 60 s. A clock every 5 s fills the screen with all
+    # 10 by 40 s, the fastest at minutes per second; every 10 s would reach only 7, at ~35 s/s.
+    params = {"interval_s": Param(3, 60, 5, "s"), "max_clocks": Param(2, 16, 10, "")}
     default_duration_ms = 60_000
     max_duration_ms = 60_000
     cooldown_ms = 30_000

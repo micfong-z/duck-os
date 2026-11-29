@@ -286,8 +286,27 @@ def panel_checks():
 def manifest_checks():
     m = clocks.ClockSwarm.manifest(clocks.ClockSwarm.__new__(clocks.ClockSwarm))
     check("manifest: id, category, tier, params", m["id"] == "time.clock_swarm" and m["category"] == "time"
-          and m["tier"] == 2 and m["params"]["interval_s"] == {"min": 3, "max": 60, "default": 10, "unit": "s"}
+          and m["tier"] == 2 and m["params"]["interval_s"] == {"min": 3, "max": 60, "default": 5, "unit": "s"}
           and m["params"]["max_clocks"]["min"] == 2 and m["params"]["max_clocks"]["max"] == 16, str(m["params"]))
+
+    # Nothing that ships sends params, and outside a round an effect gets at most 60 s: on the
+    # defaults the whole swarm must be up well inside that, already running minutes per second.
+    from oos_agent.core import GLOBAL_MAX_TTL_MS
+    p = clocks.ClockSwarm.params
+    interval, count = p["interval_s"].default, p["max_clocks"].default
+    window = min(clocks.ClockSwarm.max_duration_ms, GLOBAL_MAX_TTL_MS) / 1000
+    last_birth = interval * (count - 2)
+    fastest = []
+    for seed in range(500):
+        s = clocks.Swarm(count, random.Random(seed))
+        s.start(0.0)
+        for k in range(count - 2):
+            s.spawn(interval * (k + 1.0))
+        fastest.append(s.fastest())
+    check("defaults: every clock is up with 15 s to spare in 60 s", last_birth + 15 <= window,
+          f"last birth at {last_birth} s of {window:.0f} s")
+    check("defaults: the fastest clock runs minutes per second", min(fastest) >= 120,
+          f"slowest run's fastest clock {min(fastest):.0f} s/s")
 
 
 if __name__ == "__main__":
