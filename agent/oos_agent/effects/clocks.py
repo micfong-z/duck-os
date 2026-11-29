@@ -238,7 +238,7 @@ class Swarm:
     rate changes. Invariants, at every instant: sum of errors == 0, sum of rates == 0, and every
     clock's |error| is non-decreasing (each rate has the same sign as its clock's error)."""
     OFFSET = (150.0, 600.0)     # the pair starts this many seconds either side of the true time
-    PAIR_RATE = (0.5, 1.5)      # seconds per second: one runs up to 2.5x, the other stops or reverses
+    PAIR_RATE = (1.4, 2.2)      # seconds per second: one runs 2.4-3.2x, the other backwards at 0.4-1.2x
     R_FIRST, R_LAST = 3.0, 150.0   # the first and the last clock born after the pair, in s/s
 
     def __init__(self, max_clocks: int, rng: Optional[random.Random] = None):

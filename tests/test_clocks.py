@@ -37,6 +37,7 @@ def swarm_checks():
     worst_sum = worst_rate_sum = worst_jump = 0.0
     shrank = born_wrong = slow_birth = 0
     fastest_seen = 0.0
+    stillest = 99.0                                   # min |1 + rate|: how fast a second hand moves
     for seed in range(300):
         rng = random.Random(seed)
         n = 2 + seed % 15
@@ -62,6 +63,7 @@ def swarm_checks():
             errs = s.errors(t)
             worst_sum = max(worst_sum, abs(sum(errs)) / max(1.0, max(abs(e) for e in errs)))
             worst_rate_sum = max(worst_rate_sum, abs(sum(s.rate)))
+            stillest = min(stillest, min(abs(1 + r) for r in s.rate))
             now = [abs(e) for e in errs]
             shrank += sum(1 for a, b in zip(last, now) if b < a - 1e-6)
             last = now
@@ -74,6 +76,7 @@ def swarm_checks():
     check("every new clock is faster than any clock before it", slow_birth == 0, f"{slow_birth} too slow")
     check("no clock ever heads back towards the true time", shrank == 0, f"{shrank} samples shrank")
     check("rates stay within seconds to minutes per second", fastest_seen < 600, f"fastest {fastest_seen:.0f} s/s")
+    check("no clock ever stands still (every second hand moves)", stillest >= 0.3, f"slowest {stillest:.2f}x")
 
     s = clocks.Swarm(2, random.Random(1))
     s.start(0.0)

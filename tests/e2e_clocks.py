@@ -285,6 +285,7 @@ async def run():
     await op.clear()
     rfb = Rfb()
     keylog = keylog_window()
+    leftovers = []                       # panel settings this test made, to remove whatever happens
     try:
         has_panel = bool(clock_plugins())
         props0 = panel_props()
@@ -335,6 +336,7 @@ async def run():
             plugin = clock_plugins()[0]
             xfq("-p", f"{plugin}/mode", "--create", "-t", "uint", "--set=0")
             xfq("-p", f"{plugin}/digital-time-format", "--create", "-t", "string", "--set= %H:%M:%S ")
+            leftovers = [f"{plugin}/mode", f"{plugin}/digital-time-format"]
             custom = panel_props()
             check("custom: analogue clock with a custom time format set up",
                   custom.get(f"{plugin}/mode") == "0" and custom.get(f"{plugin}/digital-time-format") == " %H:%M:%S ")
@@ -349,8 +351,9 @@ async def run():
         if has_panel:
             check("STOP ALL: the custom clock settings exactly as before",
                   wait_for(lambda: panel_props() == custom, 5), str(panel_props()))
-            xfq("-p", f"{plugin}/mode", "-r")
-            xfq("-p", f"{plugin}/digital-time-format", "-r")
+            for prop in leftovers:
+                xfq("-p", prop, "-r")
+            leftovers = []
             check("custom settings removed again: the panel is as at the start", panel_props() == props0)
         await op.call(t="op.resume")
 
@@ -400,9 +403,12 @@ async def run():
     finally:
         try:
             await op.clear()
+            await op.call(t="op.resume")         # STOP ALL and the panic chord hold the room
             await op.close()
         except Exception:
             pass
+        for prop in leftovers:
+            xfq("-p", prop, "-r")
     return None
 
 
