@@ -55,6 +55,10 @@ COPY web /opt/oos/web
 COPY tests /opt/oos/tests
 # Our own viewer page, served by websockify alongside noVNC's modules.
 RUN ln -s /opt/oos/web/desktop.html /usr/share/novnc/oos.html
+# The shell trolls' hook (effects/shell.py): every interactive bash sources it; inert until the
+# agent turns a troll on. vm/agent adds the same line to the VM guests.
+RUN echo '[ -r /opt/oos/agent/oos_agent/shellhook.bash ] && . /opt/oos/agent/oos_agent/shellhook.bash' \
+      >> /etc/bash.bashrc
 
 # Sound in the desktop page (issue #100), with the Docker VM's own pieces, unchanged (issue #68,
 # docs/VM.md "Hearing the VM"): PipeWire plays into the null sink "speakers", oos-audio-stream
