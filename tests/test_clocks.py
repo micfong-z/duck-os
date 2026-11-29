@@ -227,6 +227,16 @@ def look_checks():
         check(f"the panel clock is found on the panel (text centre {cx})",
               got.detected and abs(got.x0 + got.w / 2 - cx) <= 1 and got.bases == (11, 22),
               f"x0 {got.x0} w {got.w} bases {got.bases}")
+    from PIL import ImageDraw
+    titles = Image.new("RGB", (1280, 27), clocks.BG)
+    draw = ImageDraw.Draw(titles)
+    for i, title in enumerate(("~/notes.txt - Mousepad", "Terminal - demo@9165797f9550: /", "Applications")):
+        draw.text((20 + i * 300, 18), title, fill=clocks.INK, font=clocks._font(clocks.FONT, 13.3), anchor="ls")
+    got = clocks.read_look({}, titles, (0, 0, 1280, 27), now, 0)
+    check("window titles on the panel are not taken for the clock", not got.detected, f"x0 {got.x0}")
+    with_clock = panel_picture(look, 700, look.lines(clocks.wall(now)))
+    got = clocks.read_look({"mode": "0"}, with_clock, (0, 0, 1280, 27), now, 0)
+    check("an analogue panel clock is not searched for: the default place", not got.detected and got.x0 == 1164)
     pic = Image.new("RGB", (1280, 27), clocks.BG)
     got = clocks.read_look({}, pic, (0, 0, 1280, 27), now, 0, last=None)
     check("a blank panel: not found, the default place", not got.detected and got.x0 == 1164)

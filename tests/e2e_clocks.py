@@ -139,11 +139,12 @@ def tile_on_screen(img, c):
 
 
 def same_picture(got, want):
-    """At least 97% of the pixels within a small difference of each other."""
+    """The same pixels, all but at most 4 (the screen holds exactly the bytes the effect drew; one
+    minute's digit changes 30 or more)."""
     n = len(want) // 3
     close = sum(1 for i in range(0, len(want), 3)
                 if abs(got[i] - want[i]) + abs(got[i + 1] - want[i + 1]) + abs(got[i + 2] - want[i + 2]) <= 40)
-    return n and close >= 0.97 * n
+    return n and close >= n - 4
 
 
 def matching_lines(img, c, look, t_of, lo, hi):
@@ -445,6 +446,11 @@ async def run():
         fired = await op.call(t="op.fire", effect=EFFECT, ttl_ms=20000)
         check("fire again", fired == "ok", fired)
         check("custom: the pair is up", wait_for(lambda: len(clock_windows()) == 2, 3))
+        j = read_json()
+        if last and has_panel:
+            got = j and j["clocks"] and (j["clocks"][0]["x"], j["clocks"][0]["y"])
+            check("custom: an analogue panel clock, still clock 0 where the panel clock was",
+                  got == (last["clocks"][0]["x"], last["clocks"][0]["y"]), str(got))
         if has_panel:
             check("custom: the clock is forced digital and blank", wait_for(lambda: blank(panel_props()), 3))
         check("STOP ALL", await op.call(t="op.stop_all") == "ok")

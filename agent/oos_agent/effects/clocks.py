@@ -627,7 +627,9 @@ def find_clock(strip, look: Look, tm: datetime) -> Optional[Tuple[float, int, in
                 break
         if best is None or score < best:
             best, bx = score, x
-    if best is None or best > 0.5 * total:
+    # The clock itself scores about 0.16 on the default panel; other panel text (window titles)
+    # about 0.3 at best.
+    if best is None or best > 0.24 * total:
         return None
     ink_rows = [y for y in rows for x in range(bx, bx + tw) if inked(px[x, y])]
     if not ink_rows:
@@ -671,7 +673,8 @@ def read_look(props: Dict[str, str], strip, geom: Tuple[int, int, int, int], now
             border = strip.crop((0, gh - 1, gw, gh)).getcolors(gw) or []
             edge = tuple(max(border)[1]) if border else None
             look.edge = None if edge == look.bg else edge
-            found = find_clock(strip, look, wall(now, utc_off))
+            if props.get("mode", "2") == "2":       # an analogue (binary, fuzzy...) clock shows no text
+                found = find_clock(strip, look, wall(now, utc_off))
         except Exception:                   # noqa: BLE001
             log.exception("could not read the panel clock's place; using the default")
             found = None
@@ -857,7 +860,7 @@ class ClockSwarm(Effect):
             raise RuntimeError("cannot tell who the desktop user is")
         sw, sh = self.overlay.size()
         if self.overlay.screen.root_depth != 24:
-            # The faces are 24-bit pixmaps (as overlay.picture() needs too). Fail before the panel
+            # The clocks are 24-bit pixmaps (as overlay.picture() needs too). Fail before the panel
             # clock is touched, rather than blank it and then show nothing.
             raise RuntimeError(f"the clock swarm needs a 24-bit screen, not {self.overlay.screen.root_depth}")
         rng = random.Random()
