@@ -173,6 +173,10 @@ packages:
   - pipewire-pulse
   - pulseaudio-utils
   - wireplumber
+  # network effects (tc netem plus an nft table the agent owns: agent/oos_agent/effects/network.py)
+  - iproute2
+  - nftables
+  - python3-nftables
   # access from the host
   - openssh-server
   - qemu-guest-agent
