@@ -20,6 +20,19 @@ GLOBAL_MAX_TTL_MS = 60_000
 ROUND_MAX_TTL_MS = 600_000          # during a round trolls stay on until resynced, but never past this
 TEST_MAX_TTL_MS = 3_600_000         # TEMPORARY (test mode): the limit while test mode is on
 
+# The one way an effect can tell the control server something happened (issue #110): __main__.py sets EMIT
+# to put an "event" frame in the agent's outbox. emit() never raises and never waits, so a missing or broken
+# link can never delay or break an effect's show.
+EMIT: Optional[Callable[[dict], None]] = None
+
+
+def emit(event: dict) -> None:
+    try:
+        if EMIT is not None:
+            EMIT(dict(event))
+    except Exception as exc:
+        log.warning("could not send the event %r: %s", event, exc)
+
 
 @dataclass
 class Param:
@@ -54,12 +67,21 @@ class Effect:
     # and nothing new may start (enable answers "busy"). When played() returns the solo effect
     # itself ends too (reason "played"): its show is over, so it never lingers as an idle troll.
     solo = False
+    # An ambient effect is the OS's, not the audience's: phones never get it, and the server turns it
+    # on by itself during a round: "round" when every round starts, "random" now and then
+    # (contract/protocol.md, Rounds). None: an ordinary troll.
+    ambient = None
 
     async def start(self, params: Dict[str, int]) -> None:
         raise NotImplementedError
 
     async def stop(self) -> None:
         raise NotImplementedError
+
+    @staticmethod
+    def emit(event: dict) -> None:
+        """Tells the control server something happened (core.emit). Never raises."""
+        emit(event)
 
     async def played(self) -> None:
         """For a solo effect: return once its show is over; the effect then ends by itself.
@@ -73,7 +95,7 @@ class Effect:
             "params": {k: vars(p) for k, p in self.params.items()},
             "default_duration_ms": self.default_duration_ms,
             "max_duration_ms": self.max_duration_ms, "cooldown_ms": self.cooldown_ms,
-            "solo": self.solo,
+            "solo": self.solo, "ambient": self.ambient,
         }
 
 

@@ -1,4 +1,4 @@
-// ---- OUT OF SYNC: the duck cast (inlined into every page by build.py) ----
+// ---- DuckOS: the duck cast (inlined into every page by build.py) ----
 // Every duck is drawn by duckSvg() from ONE chibi base: a round head about as big as the body,
 // two big eyes with highlights, a small bill, rosy cheeks. A species only changes colours,
 // markings (clipped to the head or the body) and one accessory that tells its joke.
@@ -266,6 +266,34 @@ const DK = {
       `<path d="M95 38L99 34L97 32L101.5 28.5" fill="none" ${sk(1.6)}/></g></g>` +
       `<g class="a-late"><path d="M111 47L115 51L111 55M116 47L120 51L116 55" fill="none" ${sk(2)}/></g>` },
 
+  // Ruddy duck (chestnut, black cap, white cheek, sky-blue bill) turned right over, feet in the air, inside two
+  // arrows that slowly go round: the screen is upside down
+  flip: { body:"#a8552f", wing:"#8f4526", head:"#a8552f", bill:"#5fb4f0", feet:"#7f8aa8", tint:"#dff1ff", gaze:[-1.2, 1.2], fit:"translate(117 119) rotate(180) scale(.92)",
+    hm:`<path d="M40 34C46 14 88 12 96 30C80 26 56 27 40 34Z" fill="#2b2a3a"/><ellipse cx="57" cy="56" rx="9" ry="7" fill="#fffdf6"/>`,
+    bm:`<path d="M64.5 64C68 78 67 94 62 108" fill="none" stroke="#c97a4c" stroke-width="2.6" opacity=".8"/>`,
+    front:`<g class="a-wheel"><path d="M10 64A50 50 0 0 1 56 10" fill="none" ${sk(2.4)}/><path d="M50 4L57 10L50 16" fill="none" ${sk(2.4)}/>` +
+      `<path d="M110 56A50 50 0 0 1 64 110" fill="none" ${sk(2.4)}/><path d="M70 116L63 110L70 104" fill="none" ${sk(2.4)}/></g>` },
+
+  // Shoveler (green head, white chest, chestnut flanks) facing the wrong way, its letter tiles mirrored and in
+  // reverse order: typing comes out backwards
+  reverse_typing: { body:"#fffdf6", wing:"#8fb3d9", head:"#1f6b4a", bill:"#2b2a3a", feet:"#ff9a2e", iris:"#ffd23f", tint:"#ffe6cc", fit:"translate(116 14) scale(-.9 .9)",
+    bm:`<path d="M24 86C34 96 52 100 70 96L68 108C50 110 32 106 22 98Z" fill="#b5532c"/><path d="${BACK_D}" fill="#2b2a3a" opacity=".85"/>`,
+    hm:`<ellipse cx="56" cy="30" rx="10" ry="5" fill="#4fae8c" opacity=".55" transform="rotate(-25 56 30)"/>`,
+    front:tile(34, 4, -16, "A", "a-jug j0") + tile(68, -8, 6, "B", "a-jug j1") + tile(102, 6, 18, "C", "a-jug j2") +
+      `<path d="M46 -3C52 -8 56 -9 58 -9M80 -8C86 -7 90 -4 93 -1" fill="none" ${sk(1.8)} stroke-dasharray="1 4.5"/>` },
+
+  // Mallard drake (green head, white collar, grey body) gliding along with an app window, both leaving a trail
+  // of fading ghost copies behind them that catch up late: laggy windows
+  window_trail: { body:"#c9ccd4", wing:"#a9adb8", head:"#2f8a4f", bill:"#ffd23f", feet:"#ff9a2e", tint:"#e6f0ff", gaze:[1.5, -0.3], fit:"translate(10 6) scale(.88)",
+    bm:`<path d="${CHEST_D}" fill="#7a4a3a"/><path d="M28 66C22 70 18 76 18 82" fill="none" stroke="#2b2a3a" stroke-width="3" stroke-linecap="round"/>`,
+    hm:`<ellipse cx="56" cy="30" rx="10" ry="5" fill="#6fd39a" opacity=".55" transform="rotate(-25 56 30)"/>`,
+    neck:`<path d="M46 66C60 73 78 73 92 66" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/>`,
+    behind:`<g class="a-lagm">` +
+      [[-30, ".18"], [-16, ".34"]].map(([dx, o]) => `<g transform="translate(${dx} 2)" opacity="${o}"><path d="${BODY_D}" fill="#e6f0ff" ${sk(1.8)} stroke-dasharray="3 4"/>` +
+        `<circle cx="68" cy="44" r="27" fill="#e6f0ff" ${sk(1.8)} stroke-dasharray="3 4"/><rect x="88" y="74" width="30" height="24" rx="4" fill="#e6f0ff" ${sk(1.6)} stroke-dasharray="3 4"/></g>`).join("") + `</g>`,
+    front:`<g transform="rotate(6 103 86)"><rect x="88" y="74" width="30" height="24" rx="4" fill="#fff" ${sk()}/><path d="M89 81V79A4 4 0 0 1 93 75H113A4 4 0 0 1 117 79V81Z" fill="#6aa9ff"/><path d="M88 81H118" ${sk(1.4)}/>` +
+      `<circle cx="92.500" cy="78.200" r="1.300" fill="#ff6b5e"/><circle cx="96.500" cy="78.200" r="1.300" fill="#ffd23f"/><path d="M93 88H112M93 92.500H106" fill="none" stroke="#c9cfe6" stroke-width="2" stroke-linecap="round"/></g>` },
+
   // Any effect the page has no duck for yet
   generic: { body:"#fff0c4", wing:"#f6dfa0", bill:"#ffab2e", feet:"#ff9a2e", tint:"#e6e2d6",
     front:`<g transform="translate(101 17) rotate(10)"><circle r="13.500" fill="#fff6e4" ${sk()}/><text y="6.500" text-anchor="middle" font-weight="700" font-size="19" fill="${OL}">?</text></g>` },
@@ -302,7 +330,9 @@ const SPECIES_OF = {
   "input.stale_click":"stale_click", "input.drunk_cursor":"drunk_cursor", "input.layout_drift":"layout_drift",
   "input.backspace_betrayal":"backspace_betrayal", "window.drift":"window_drift", "display.freeze":"freeze",
   "display.cursor_lag":"cursor_lag", "display.cursor_mirror":"cursor_mirror", "app.stutter":"stutter",
-  "display.color_swap":"colour_swap", "time.clock_swarm":"clock_swarm", "audio.lag":"audio_lag", "audio.skip":"audio_skip", "network.reorder":"reorder"
+  "display.color_swap":"colour_swap", "time.clock_swarm":"clock_swarm", "audio.lag":"audio_lag", "audio.skip":"audio_skip", "network.reorder":"reorder",
+  "display.flip":"flip", "input.reverse_typing":"reverse_typing", "display.window_trail":"window_trail",
+  "display.ducks":"duckling"
 };
 
 // One duck, as the inner SVG of a 120 x 120 box. o.mood "sleep" closes the eyes and drops the props.

@@ -56,7 +56,7 @@ stub "$STUBS/guest-run" <<'EOF'
 #!/bin/sh
 if [ "$OOS_STUB_GUEST" = real ]; then PATH="$STUBS/real:$PATH" exec sh -c "$1"; fi
 cmd="$(printf '%s' "$1" | sed -e "s#/etc/oos#$G/etc/oos#g" -e "s#/etc/systemd#$G/etc/systemd#g" \
-  -e "s#/opt/oos#$G/opt/oos#g" -e "s#/var/log/#$G/var/log/#g")"
+  -e "s#/opt/oos#$G/opt/oos#g" -e "s#/var/log/#$G/var/log/#g" -e "s#/etc/bash.bashrc#$G/etc/bash.bashrc#g")"
 PATH="$STUBS/guest:$PATH" exec sh -c "$cmd"
 EOF
 
@@ -355,7 +355,38 @@ run OOS_VM_CONNECT_S=3 vm/agent
 rolled_back
 check "the VM's agent is switched off" qemu_agent_off
 
+# vm/agent puts the agent's shell hook in the guest's bash: one line in /etc/bash.bashrc that sources it
+# when it is there, added once however often vm/agent runs. (The fake guest's /opt/oos is moved under it,
+# in the line too, hence the [^ ]* before each path.)
+bashrc() { if real; then echo /etc/bash.bashrc; else echo "$G/etc/bash.bashrc"; fi; }
+hook_lines() { [ "$(grep -c 'oos_agent/shellhook\.bash' "$(bashrc)" 2>/dev/null)" = "$1" ]; }
+hook_guarded() {
+  grep -q '^\[ -r [^ ]*/opt/oos/agent/oos_agent/shellhook\.bash \] && \. [^ ]*/opt/oos/agent/oos_agent/shellhook\.bash$' "$(bashrc)"
+}
+new_case qemu-shell-hook; qemu_vm
+real || echo "# the guest's own lines" > "$(bashrc)"
+run OOS_VM_CONNECT_S=10 vm/agent
+check "exits 0" ok
+check "bash.bashrc sources the hook only if it is there" hook_guarded
+run OOS_VM_CONNECT_S=10 vm/agent
+check "run again: exits 0" ok
+check "run again: the line is there once" hook_lines 1
+real || check "the guest's own lines stay" says "$(bashrc)" "the guest's own lines"
+
 if ! real; then
+  new_case docker-shell-hook; docker_vm
+  run OOS_VM_CONNECT_S=10 vm/agent
+  check "exits 0" ok
+  check "bash.bashrc sources the hook only if it is there" hook_guarded
+  run OOS_VM_CONNECT_S=10 vm/agent
+  check "run again: the line is there once" hook_lines 1
+
+  new_case docker-shell-hook-fails; docker_vm; mkdir -p "$G/etc/bash.bashrc"   # a directory: nothing can write it
+  run OOS_VM_CONNECT_S=10 vm/agent
+  check "exits 0: the hook is best effort, the VM still gets the game" ok
+  check "warns about the hook" says "$ERR" "shell hook"
+  check "OOS_GAME=vm is recorded" recorded
+
   new_case qemu-service-fails; qemu_vm; mode restartfail
   run OOS_VM_CONNECT_S=3 vm/agent
   rolled_back

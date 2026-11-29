@@ -4,10 +4,15 @@
     tools/mvp test test_clocks.py        or        PYTHONPATH=agent python3 tests/test_clocks.py
 
   * the maths: at every instant the errors sum to zero (so the clocks' average is the true time),
-    the rates sum to zero, no error ever jumps, every clock only gets more wrong, and each new
-    clock is born on the true time with a rate faster than any clock before it;
-  * the layout: the readout's segments sit inside the readout and never touch; clocks planned on a
-    1280x720 screen never overlap each other, a panel or the screen edge;
+    the rates sum to zero, no error ever jumps, every clock only gets more wrong, each single clock
+    is born on the true time and each pair mirrored; one clock is stuck in 1970 for the whole run,
+    its mirror runs at double speed around 2083, some clock runs backwards, the dates span
+    decades to centuries, and every date stays inside years 1..9999 for a max-length run;
+  * the date line: the text and the clamping; the panel's formats (by hand, any year) and fonts;
+  * the look: each clock is drawn like the panel clock (its background, border, the date over the
+    time on the same rows); the panel clock is found on a picture of the panel wherever it sits, a
+    blank panel falls back to the last place found or the default; the column: clock 0 where the
+    panel clock was, the rest straight under it, touching, never overlapping, on screen;
   * the panel clock, against a stand-in for xfconf-query: the old values are on disk before the
     first change, stop puts every value back and deletes what was not there, and a later agent
     repairs from the note when this one died. If the note was lost or emptied, our blank (and only
@@ -19,6 +24,7 @@ import random
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent"))
 sys.path.insert(0, "/opt/oos/agent")
@@ -34,97 +40,242 @@ def check(name, ok, detail=""):
 
 # --- the maths ---------------------------------------------------------------------------------
 
+WALL = 1_796_000_000.0          # 2026-11-30: a wall-clock time to start the simulated runs at
+
+
+def run_swarm(seed, n, interval, duration, wall=WALL):
+    """One simulated run: births every interval s, sampled at random instants up to duration s.
+    Yields (t, swarm, birth): birth is True when the caller should spawn at t (s since start)."""
+    rng = random.Random(seed + 1000)
+    s = clocks.Swarm(n, random.Random(seed))
+    s.start(100.0, wall)
+    yield 0.0, s, False
+    t, k = 0.0, 1
+    while t < duration:
+        t = min(duration, t + rng.uniform(0.05, 1.5))
+        while s.next_size() and interval * k <= t:
+            yield interval * k, s, True
+            k += 1
+        yield t, s, False
+
+
 def swarm_checks():
     worst_sum = worst_rate_sum = worst_jump = 0.0
-    shrank = born_wrong = slow_birth = 0
+    shrank = born_wrong = pair_wrong = unstuck = still = 0
     fastest_seen = 0.0
-    stillest = 99.0                                   # min |1 + rate|: how fast a second hand moves
+    out_of_range = []
     for seed in range(300):
         rng = random.Random(seed)
         n = 2 + seed % 15
-        interval = rng.choice((3.0, 10.0, 60.0))
-        s = clocks.Swarm(n, random.Random(seed))
-        s.start(100.0)
-        last = [abs(e) for e in s.errors(100.0)]
-        t = 100.0
-        births = [100.0 + interval * (k + 1) for k in range(n - 2)]
-        end = 100.0 + interval * (n - 1) + 30
-        while t < end:
-            t += rng.uniform(0.05, 1.5)
-            while births and births[0] <= t:
-                b = births.pop(0)
-                before = s.errors(b)
-                fastest = s.fastest()
-                s.spawn(b)
-                after = s.errors(b)
+        interval = rng.choice((3.0, 5.0, 10.0, 60.0))
+        duration = max(clocks.ClockSwarm.max_duration_ms / 1000, interval * len(clocks.births(n)) + 30)
+        last = None
+        for t, s, birth in run_swarm(seed, n, interval, duration):
+            now = 100.0 + t
+            if birth:
+                before = s.errors(now)
+                added = s.spawn(now)
+                after = s.errors(now)
                 worst_jump = max(worst_jump, max(abs(x - y) for x, y in zip(before, after)))
-                born_wrong += abs(after[-1]) > 1e-9
-                slow_birth += abs(s.rate[-1]) <= fastest
-                fastest_seen = max(fastest_seen, s.fastest())
-            errs = s.errors(t)
+                if added == 1:
+                    born_wrong += abs(after[-1]) > 1e-9
+                else:
+                    pair_wrong += not (added == 2 and after[-1] == -after[-2] and abs(after[-1]) >= 3600)
+                last = None
+                continue
+            errs = s.errors(now)
             worst_sum = max(worst_sum, abs(sum(errs)) / max(1.0, max(abs(e) for e in errs)))
             worst_rate_sum = max(worst_rate_sum, abs(sum(s.rate)))
-            stillest = min(stillest, min(abs(1 + r) for r in s.rate))
-            now = [abs(e) for e in errs]
-            shrank += sum(1 for a, b in zip(last, now) if b < a - 1e-6)
-            last = now
+            fastest_seen = max(fastest_seen, s.fastest())
+            unstuck += abs((WALL + t + errs[0]) - clocks.Swarm.STUCK_AT) > 1e-5
+            still += sum(1 for r in s.rate[1:] if abs(1 + r) < 0.3)
+            if last is not None:
+                shrank += sum(1 for a, b in zip(last, errs) if abs(b) < abs(a) - 1e-6)
+            last = errs
+            for off in (-14 * 3600, 14 * 3600):     # any time zone
+                for e in errs:
+                    if not (clocks.WALL_MIN <= WALL + t + e + off <= clocks.WALL_MAX):
+                        out_of_range.append((seed, round(t, 1), e))
         if len(s) != n:
             check(f"seed {seed}: {n} clocks in the end", False, f"{len(s)}")
     check("errors sum to zero at every instant (average = true time)", worst_sum < 1e-9, f"worst relative {worst_sum:.2e}")
     check("rates sum to zero", worst_rate_sum < 1e-6, f"worst {worst_rate_sum:.2e}")
     check("no clock's error ever jumps when rates change", worst_jump < 1e-6, f"worst {worst_jump:.2e} s")
-    check("every new clock is born showing the true time", born_wrong == 0, f"{born_wrong} wrong")
-    check("every new clock is faster than any clock before it", slow_birth == 0, f"{slow_birth} too slow")
+    check("every single new clock is born showing the true time", born_wrong == 0, f"{born_wrong} wrong")
+    check("every new pair is born mirrored, at least an hour out", pair_wrong == 0, f"{pair_wrong} wrong")
     check("no clock ever heads back towards the true time", shrank == 0, f"{shrank} samples shrank")
-    check("rates stay within seconds to minutes per second", fastest_seen < 600, f"fastest {fastest_seen:.0f} s/s")
-    check("no clock ever stands still (every second hand moves)", stillest >= 0.3, f"slowest {stillest:.2f}x")
+    check("the stuck clock shows the epoch for the whole run", unstuck == 0, f"{unstuck} samples moved")
+    check("every other clock moves (no second hand stands still)", still == 0, f"{still} samples")
+    check("rates stay at most about 60x", fastest_seen < 80, f"fastest {fastest_seen:.0f} s/s")
+    check("every date stays in years 1..9999 for a max-length run, any zone", not out_of_range,
+          str(out_of_range[:3]))
+
+    # The far end of the range: a wall clock in year 9000 or year 300 still keeps every pair inside.
+    bad = []
+    for wall in ((datetime(9000, 1, 1) - clocks.EPOCH).total_seconds(),
+                 (datetime(300, 1, 1) - clocks.EPOCH).total_seconds()):
+        for seed in range(50):
+            for t, s, birth in run_swarm(seed, 16, 3.0, 60.0, wall=wall):
+                if birth:
+                    s.spawn(100.0 + t)
+                    continue
+                bad += [e for e in s.errors(100.0 + t) if not clocks.WALL_MIN < wall + t + e < clocks.WALL_MAX]
+    check("pairs are clamped to the calendar wherever now is", not bad, str(bad[:3]))
 
     s = clocks.Swarm(2, random.Random(1))
-    s.start(0.0)
+    s.start(0.0, WALL)
     e = s.errors(0.0)
-    check("the pair starts at +offset and -offset, opposite rates",
-          e[0] == -e[1] and 150 <= abs(e[0]) <= 600 and s.rate[0] == -s.rate[1] and s.rate[0] * e[0] > 0,
-          f"errors {e[0]:.0f}/{e[1]:.0f} rates {s.rate[0]:.2f}/{s.rate[1]:.2f}")
+    check("the opening pair: stuck at the epoch and its mirror, opposite rates",
+          e[0] == -e[1] and abs(WALL + e[0] - clocks.Swarm.STUCK_AT) < 1e-6 and s.rate == [-1.0, 1.0],
+          f"errors {e[0]:.0f}/{e[1]:.0f} rates {s.rate}")
+    t = 60.0
+    stuck = clocks.wall(WALL + t + s.error(0, t))
+    racer = clocks.wall(WALL + t + s.error(1, t))
+    check("the stuck clock reads Thu 1 Jan 1970 00:00:00 a minute later",
+          clocks.date_text(stuck) == "Thu 1 Jan 1970" and (stuck.hour, stuck.minute, stuck.second) == (0, 0, 0),
+          str(stuck))
+    check("its mirror runs at double speed, around 2083", 2082 <= racer.year <= 2084 and s.rate[1] + 1 == 2.0,
+          str(racer))
+
+    # On the defaults (10 clocks, a birth every 5 s), every run: something runs backwards, and by
+    # the end the years span decades and centuries (1970, ~2083, the far pair, its mirror).
+    p = clocks.ClockSwarm.params
+    backwards = spans = 0
+    years_seen = []
+    for seed in range(300):
+        s = clocks.Swarm(p["max_clocks"].default, random.Random(seed))
+        s.start(0.0, WALL)
+        k = 0
+        while s.next_size():
+            k += 1
+            s.spawn(k * p["interval_s"].default)
+        backwards += any(1 + r < -0.4 for r in s.rate)
+        years = [clocks.wall(WALL + 60 + e).year for e in s.errors(60.0)]
+        spans += max(years) - min(years) >= 500 and len({y // 10 for y in years}) >= 4
+        years_seen.append(sorted(years))
+    check("defaults: some clock runs backwards, every run", backwards == 300, f"{backwards}/300")
+    check("defaults: the years span centuries and several decades, every run", spans == 300,
+          f"{spans}/300, e.g. {years_seen[0]}")
 
 
-# --- the layout --------------------------------------------------------------------------------
+def date_checks():
+    check("date text: the epoch", clocks.date_text(clocks.wall(0)) == "Thu 1 Jan 1970")
+    check("date text: a UTC offset moves the date", clocks.date_text(clocks.wall(0, -3600)) == "Wed 31 Dec 1969")
+    year3000 = (datetime(3000, 1, 1) - clocks.EPOCH).total_seconds()
+    check("date text: the year 3000", clocks.date_text(clocks.wall(year3000)) == "Wed 1 Jan 3000")
+    lo, hi = clocks.wall(-1e13), clocks.wall(1e13)
+    check("dates clamp to years 1 and 9999, never raise", lo.year == 1 and hi.year == 9999,
+          f"{clocks.date_text(lo)} .. {clocks.date_text(hi)}")
+    early = clocks.wall((datetime(52, 6, 4, 13, 5, 9) - clocks.EPOCH).total_seconds())
+    check("date text: a year with two digits", clocks.date_text(early) == "Tue 4 Jun 52"
+          and (early.hour, early.minute, early.second) == (13, 5, 9), str(early))
+    check("panel format: the defaults", clocks.strftime(clocks.DATE_FMT, clocks.wall(0)) == "1970-01-01"
+          and clocks.strftime(clocks.TIME_FMT, early) == "13:05", clocks.strftime(clocks.DATE_FMT, clocks.wall(0)))
+    check("panel format: a two-digit year is zero-padded like the panel's", clocks.strftime("%Y-%m-%d", early)
+          == "0052-06-04", clocks.strftime("%Y-%m-%d", early))
+    check("panel format: words, seconds, 12-hour, flags, markup",
+          clocks.strftime("<b>%a %-d %b</b> %T %I%p %%", early) == "Tue 4 Jun 13:05:09 01PM %",
+          clocks.strftime("<b>%a %-d %b</b> %T %I%p %%", early))
+    check("panel format: unknown directives never raise", clocks.strftime("%Q%Y", early) == "0052")
+    path, px = clocks.font_file("Sans 8")
+    check("panel font: Sans 8 is DejaVu Sans at 10.67 px", path == clocks.FONT and abs(px - 32 / 3) < 1e-6,
+          f"{path} {px:.2f}")
+    path, px = clocks.font_file("Sans Bold 10")
+    check("panel font: bold, other sizes", path.endswith("DejaVuSans-Bold.ttf") and abs(px - 40 / 3) < 1e-6, path)
+    check("panel font: missing is the default", clocks.font_file(None)[0] == clocks.FONT)
+
+
+# --- the look and the place --------------------------------------------------------------------
+
+def panel_picture(look, cx, text_lines, w=1280, h=27):
+    """A stand-in for the top panel: the light panel, its border, the clock text centred at cx."""
+    from PIL import Image
+    img = Image.new("RGB", (w, h), clocks.BG)
+    tile = look.image(*text_lines)
+    img.paste(tile, (round(cx - look.w / 2), 0))
+    return img
+
+
+def look_checks():
+    try:
+        from PIL import Image  # noqa: F401
+    except ImportError:
+        print("SKIP  Pillow missing: look checks skipped")
+        return
+    now = (datetime(2026, 11, 29, 7, 51, 30) - clocks.EPOCH).total_seconds()
+    look = clocks.read_look({}, None, (0, 0, 1280, 27), now, 0)
+    check("no panel picture: the default panel's place and look",
+          (look.x0, look.y0, look.h, look.date_fmt, look.time_fmt) == (1164, 0, 27, "%Y-%m-%d", "%R")
+          and 64 <= look.w <= 76 and not look.detected, str(look.to_dict()))
+    img = look.image("1970-01-01", "00:00")
+    px = img.load()
+    ink = [(x, y) for x in range(look.w) for y in range(look.h - 1) if max(px[x, y]) < 120]
+    top = [y for _, y in ink if y < look.h // 2]
+    low = [y for _, y in ink if y >= look.h // 2]
+    check("a clock: the panel's background, its border, the date over the time, inside the tile",
+          px[0, 0] == clocks.BG and px[look.w // 2, look.h - 1] == clocks.EDGE and len(top) > 40
+          and len(low) > 25 and min(x for x, _ in ink) >= 2 and max(x for x, _ in ink) <= look.w - 3,
+          f"{len(top)}/{len(low)} ink px")
+    check("a clock: the date's rows and the time's rows as on the panel (3..10, 14..21)",
+          (min(top), max(top), min(low), max(low)) == (3, 10, 14, 21), f"{min(top)}..{max(top)} {min(low)}..{max(low)}")
+
+    # The clock is found on a panel picture wherever it is, and lands exactly there.
+    for cx in (1199, 1000, 640):
+        lines = look.lines(clocks.wall(now))
+        pic = panel_picture(look, cx, lines)
+        got = clocks.read_look({}, pic, (0, 0, 1280, 27), now, 0)
+        check(f"the panel clock is found on the panel (text centre {cx})",
+              got.detected and abs(got.x0 + got.w / 2 - cx) <= 1 and got.bases == (11, 22),
+              f"x0 {got.x0} w {got.w} bases {got.bases}")
+    from PIL import ImageDraw
+    titles = Image.new("RGB", (1280, 27), clocks.BG)
+    draw = ImageDraw.Draw(titles)
+    for i, title in enumerate(("~/notes.txt - Mousepad", "Terminal - demo@9165797f9550: /", "Applications")):
+        draw.text((20 + i * 300, 18), title, fill=clocks.INK, font=clocks._font(clocks.FONT, 13.3), anchor="ls")
+    got = clocks.read_look({}, titles, (0, 0, 1280, 27), now, 0)
+    check("window titles on the panel are not taken for the clock", not got.detected, f"x0 {got.x0}")
+    with_clock = panel_picture(look, 700, look.lines(clocks.wall(now)))
+    got = clocks.read_look({"mode": "0"}, with_clock, (0, 0, 1280, 27), now, 0)
+    check("an analogue panel clock is not searched for: the default place", not got.detected and got.x0 == 1164)
+    pic = Image.new("RGB", (1280, 27), clocks.BG)
+    got = clocks.read_look({}, pic, (0, 0, 1280, 27), now, 0, last=None)
+    check("a blank panel: not found, the default place", not got.detected and got.x0 == 1164)
+    found = clocks.read_look({}, panel_picture(look, 1000, look.lines(clocks.wall(now))), (0, 0, 1280, 27), now, 0)
+    got = clocks.read_look({}, pic, (0, 0, 1280, 27), now, 0, last=found)
+    check("a blank panel after a run: the last place found is kept", got.x0 == found.x0 and got.w == found.w)
+    custom = clocks.read_look({"digital-date-format": "%a %d %b %Y", "digital-time-format": "%T",
+                               "digital-layout": "1"}, None, (0, 0, 1280, 27), now, 0)
+    check("the panel's own formats and order are used",
+          custom.lines(clocks.wall(0)) == ("Thu 01 Jan 1970", "00:00:00") and not custom.date_first
+          and custom.w > look.w, str(custom.lines(clocks.wall(0))))
+    blank = clocks.read_look({"mode": "2", "digital-date-format": " ", "digital-time-format": " "}, None,
+                             (0, 0, 1280, 27), now, 0)
+    analogue = clocks.read_look({"mode": "0", "digital-time-format": "%H"}, None, (0, 0, 1280, 27), now, 0)
+    check("a blank or analogue panel clock: the default formats", blank.lines(clocks.wall(0)) ==
+          analogue.lines(clocks.wall(0)) == ("1970-01-01", "00:00"))
+
+    # The column: clock 0 where the panel clock was, every next one straight under it, touching.
+    bad = []
+    for n in range(2, 17):
+        spots = clocks.column(look, n, 1280, 720)
+        rects = [(x, y, look.w, look.h) for x, y in spots]
+        apart = not any(overlaps(a, b) for i, a in enumerate(rects) for b in rects[i + 1:])
+        on = all(0 <= x and x + w <= 1280 and 0 <= y and y + h <= 720 for x, y, w, h in rects)
+        if not (spots[0] == (look.x0, look.y0) and apart and on and len(spots) == n
+                and all(spots[i] == (look.x0, look.y0 + i * look.h) for i in range(n))):
+            bad.append(n)
+    check("2..16 clocks: one column under the panel clock, touching, apart, on screen", not bad, str(bad))
+    spots = clocks.column(look, 16, 1280, 300)
+    rects = [(x, y, look.w, look.h) for x, y in spots]
+    check("a short screen: the column carries on to the left, still apart and on screen",
+          not any(overlaps(a, b) for i, a in enumerate(rects) for b in rects[i + 1:])
+          and all(y + h <= 300 and x >= 0 for x, y, w, h in rects) and spots[0] == (look.x0, 0), str(spots[:12]))
+
 
 def overlaps(a, b, gap=0):
     ax, ay, aw, ah = a
     bx, by, bw, bh = b
     return ax < bx + bw + gap and bx < ax + aw + gap and ay < by + bh + gap and by < ay + ah + gap
-
-
-def layout_checks():
-    bad = []
-    for d in range(clocks.D_MIN, clocks.D_MAX + 1):
-        lay = clocks.layout(d)
-        px, py, pw, ph = lay["pill"]
-        rects = [r for digit in lay["segments"] for r in digit.values()] + lay["colons"]
-        inside = all(px <= x and x + w <= px + pw and py <= y and y + h <= py + ph and w >= 1 and h >= 1
-                     for x, y, w, h in rects)
-        apart = not any(overlaps(a, b) for i, a in enumerate(rects) for b in rects[i + 1:])
-        clear = py - d / 2 > 0.8 * d / 2 + 1          # the hands (0.8 r) never reach the readout
-        if not (inside and apart and clear and len(lay["segments"]) == 6 and (lay["w"], lay["h"]) == clocks.size(d)):
-            bad.append(d)
-    check("readout segments inside the readout, apart, clear of the hands", not bad, f"bad sizes {bad[:5]}")
-
-    worst = []
-    for n in range(2, 17):
-        for seed in range(20):
-            area = (6, 33, 1268, 632)                  # 1280x720 minus a 27 px panel and a 49 px dock
-            d, spots = clocks.plan(random.Random(seed), area, n)
-            w, h = clocks.size(d)
-            rects = [(x, y, w, h) for x, y in spots]
-            fits = all(area[0] <= x and x + w <= area[0] + area[2] and area[1] <= y and y + h <= area[1] + area[3]
-                       for x, y, w, h in rects)
-            apart = not any(overlaps(a, b, clocks.GAP - 1) for i, a in enumerate(rects) for b in rects[i + 1:])
-            if not (fits and apart and len(spots) == n):
-                worst.append((n, seed))
-        if n in (2, 10, 16):
-            check(f"{n} clocks on 1280x720: face diameter", clocks.D_MIN <= d <= clocks.D_MAX and (n > 10 or d >= 150),
-                  f"{d} px")
-    check("planned clocks never overlap, and stay off the panels and edges", not worst, f"bad {worst[:5]}")
 
 
 # --- the panel clock ---------------------------------------------------------------------------
@@ -305,28 +456,34 @@ def manifest_checks():
           and m["params"]["max_clocks"]["min"] == 2 and m["params"]["max_clocks"]["max"] == 16, str(m["params"]))
 
     # Nothing that ships sends params, and outside a round an effect gets at most 60 s: on the
-    # defaults the whole swarm must be up well inside that, already running minutes per second.
+    # defaults the whole swarm must be up well inside that, the fastest near 60 s/s.
     from oos_agent.core import GLOBAL_MAX_TTL_MS
     p = clocks.ClockSwarm.params
     interval, count = p["interval_s"].default, p["max_clocks"].default
     window = min(clocks.ClockSwarm.max_duration_ms, GLOBAL_MAX_TTL_MS) / 1000
-    last_birth = interval * (count - 2)
+    plan = clocks.births(count)
+    last_birth = interval * len(plan)
     fastest = []
     for seed in range(500):
         s = clocks.Swarm(count, random.Random(seed))
-        s.start(0.0)
-        for k in range(count - 2):
-            s.spawn(interval * (k + 1.0))
+        s.start(0.0, WALL)
+        k = 0
+        while s.spawn(interval * (k + 1.0)):
+            k += 1
         fastest.append(s.fastest())
+    check("births: one, then a pair, in turn; every count adds up",
+          plan == [1, 2, 1, 2, 1, 1] and all(sum(clocks.births(n)) == n - 2 for n in range(2, 17))
+          and clocks.births(5) == [1, 2], str(plan))
     check("defaults: every clock is up with 15 s to spare in 60 s", last_birth + 15 <= window,
           f"last birth at {last_birth} s of {window:.0f} s")
-    check("defaults: the fastest clock runs minutes per second", min(fastest) >= 120,
-          f"slowest run's fastest clock {min(fastest):.0f} s/s")
+    check("defaults: the fastest clock runs near 60 s/s", 45 <= min(fastest) and max(fastest) < 80,
+          f"fastest clock {min(fastest):.0f}..{max(fastest):.0f} s/s")
 
 
 if __name__ == "__main__":
     swarm_checks()
-    layout_checks()
+    date_checks()
+    look_checks()
     panel_checks()
     manifest_checks()
     print(f"\n{sum(results)}/{len(results)} checks passed")

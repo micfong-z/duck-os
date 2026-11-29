@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boot the Out of Sync guest: the Debian 13 desktop the volunteer uses, defined by vm/user-data.
+# Boot the DuckOS guest: the Debian 13 desktop the volunteer uses, defined by vm/user-data.
 #
 #   vm/up            boot it (the first run downloads or builds and provisions it, once)
 #   vm/up --fresh    throw the guest away and start again from the clean image
@@ -166,7 +166,7 @@ if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -n "${DISPLAY:-}" ] && [ -z "${GDK_BACKEND
   export GDK_BACKEND=x11
 fi
 exec qemu-system-x86_64 \
-  -name "Out of Sync guest" -enable-kvm -cpu host -smp 4 -m 4096 \
+  -name "DuckOS" -enable-kvm -cpu host -smp 4 -m 4096 \
   -drive file="$DISK",if=virtio,format=qcow2 \
   "${seed[@]}" \
   -device virtio-vga,xres=1280,yres=720 \

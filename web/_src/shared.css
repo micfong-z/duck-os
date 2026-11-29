@@ -1,4 +1,4 @@
-/* ---- OUT OF SYNC: shared tokens, the denim ground, and the duck motion (inlined into every page by build.py) ---- */
+/* ---- DuckOS: shared tokens, the denim ground, and the duck motion (inlined into every page by build.py) ---- */
 /* Fredoka, Latin subset, embedded: the server has no static route, so the page carries its own font. */
 @font-face { font-family: "Fredoka"; src: url("%%FREDOKA%%") format("woff2"); font-weight: 300 700; font-stretch: 75% 125%; font-display: block; }
 :root {
@@ -28,6 +28,8 @@ button { cursor:pointer; -webkit-tap-highlight-color:transparent; touch-action:m
 h1, h2, h3, p, ul { margin:0; padding:0; }
 ul { list-style:none; }
 .num { font-variant-numeric:tabular-nums; }
+/* the name: D<span class="uck">uck</span>OS. "uck" is tiny on the baseline, so at a glance it reads DOS. Works on an SVG <tspan> too. */
+.uck { font-size:.28em; letter-spacing:-.02em; vertical-align:baseline; }
 .mono { font-family:var(--mono); }
 svg.ic, svg.bread, svg.nki { display:inline-block; flex:none; }
 

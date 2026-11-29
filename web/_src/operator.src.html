@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1a2452">
-<title>Out of Sync: operator</title>
+<title>DuckOS: operator</title>
 <style>
 /*@shared.css*/
 
@@ -113,7 +113,7 @@ html { background:var(--denim-deep); }
   <p id="boot" class="boot" role="status" hidden>Connecting to the room...</p>
   <form id="login" class="login patch sewn" hidden>
     <span id="ldk"></span>
-    <h1>Out of Sync<br>operator panel</h1>
+    <h1>D<span class="uck">uck</span>OS<br>operator panel</h1>
     <p>Ask the team lead for the operator token.</p>
     <input id="token" type="password" placeholder="Operator token" autocomplete="off" aria-label="Operator token">
     <div id="err" class="err" role="alert" hidden>Wrong token. Try again.</div>
@@ -137,6 +137,10 @@ html { background:var(--denim-deep); }
             <div id="chinfo" class="info"></div>
             <button id="pause" class="btn soft wide" type="button"></button>
             <div class="field wide"><span>Max at once: <b id="maxv" class="num"></b><em id="maxans" role="status"></em></span><div id="max" class="seg"></div></div>
+            <div class="field wide"><span>Nuke unlocks after <b id="unlockv" class="num"></b><em id="unlockans" role="status"></em></span><div id="unlock" class="seg"></div></div>
+            <div class="field wide"><span>Resync recharge <b id="rechargev" class="num"></b><em id="rechargeans" role="status"></em></span><div id="recharge" class="seg"></div></div>
+            <div class="field wide"><span>Buy cooldowns <b id="coolscalev" class="num"></b><em id="coolscaleans" role="status"></em></span><div id="coolscale" class="seg"></div></div>
+            <div class="field wide"><span>Nuke rebuy wait <b id="rebuyv" class="num"></b><em id="rebuyans" role="status"></em></span><div id="rebuy" class="seg"></div></div>
             <button id="test" class="btn temp wide" type="button"></button>
             <button id="newround" class="btn reset wide" type="button">New round<small>resets every wallet and every cooldown</small></button>
           </div>
@@ -169,7 +173,7 @@ const LIVE = !IS_FIXTURE;
 let state = { snap:null, age:0 };
 // Everything that is not in the snapshot and that render reads: the link, and the server's last answer
 // per control (key: "stop", "state", "escalate", "challenge", "pause", "test", "newround", "step",
-// "max", "m:<effect>" for a Fire row, "a:<activation>" for a Stop row).
+// "max", "unlock", "recharge", "coolscale", "rebuy", "m:<effect>" for a Fire row, "a:<activation>" for a Stop row).
 // chReadyAt: when the challenge has recharged (performance.now() time), remembered from the last challenge
 // the snapshot showed, because the server drops room.challenge 6 s after a result but recharges for 20 s.
 const ui = { link:LIVE ? "connecting" : "ok", fails:0, flaps:0, nextAt:0, stopRefused:false, ans:new Map(), chReadyAt:0, auth:"unknown" };
@@ -191,7 +195,8 @@ function probeAuth() {
 //   POST /api/op/stop_all                        STOP ALL, plain HTTP, so it works while the socket is down
 //   GET  /ws?role=operator                       the socket; the HttpOnly cookie is the only credential
 //   over the socket, as {v:1, cid, t, ...}:      op.resume, op.pause {on}, op.reset_round, op.test_mode {on},
-//     op.config {max_concurrent}, op.config {round_step_s}, op.round {on} (Start round sends op.reset_round
+//     op.config {max_concurrent}, op.config {round_step_s}, op.config {unlock_after}, op.config {challenge_cooldown_s},
+//     op.config {cooldown_scale}, op.config {solo_rebuy_s}, op.round {on} (Start round sends op.reset_round
 //     first, then op.round on), op.challenge, op.fire {effect}, op.disable {activation}
 // The server answers each socket message with {t:"result", cid, ok, code}. Fixture mode sends nothing and
 // records what it would have sent in window.__sent.
@@ -299,6 +304,19 @@ function stopAnswered(st, msg) {                     // the answer to op.stop_al
 const STEPS = [10, 20, 30, 45, 60], MAXES = [1, 2, 3, 4, 5];
 $("step").innerHTML = STEPS.map(v => `<button type="button" data-v="${v}">${v}</button>`).join("");
 $("max").innerHTML = MAXES.map(v => `<button type="button" data-v="${v}">${v}</button>`).join("");
+// The console's settings (op.config, issue #115): they last until changed, through New round. 0 is a real value
+// for each, so a missing or non-number field (an older server, a fixture) shows "?" and selects nothing.
+const SETTINGS = [
+  { id:"unlock", key:"unlock_after", opts:[[0, "0"], [3, "3"], [5, "5"], [8, "8"]],
+    say:v => v ? v + " trolls" : "0 trolls: on phones from the start" },
+  { id:"recharge", key:"challenge_cooldown_s", opts:[[0, "0"], [10, "10"], [20, "20"], [30, "30"], [60, "60"]],
+    say:v => v ? v + " s" : "0 s: F9 is ready at once" },
+  { id:"coolscale", key:"cooldown_scale", opts:[[0, "off"], [0.5, "half"], [1, "normal"], [2, "double"]],
+    say:v => v === 0 ? "off: rebuy at once" : v === 0.5 ? "half" : v === 1 ? "normal" : v === 2 ? "double" : "x" + v },
+  { id:"rebuy", key:"solo_rebuy_s", opts:[[0, "off"], [60, "60"], [120, "120"], [180, "180"]],
+    say:v => v ? v + " s, in a round" : "off: only its own cooldown" }
+];
+for (const s of SETTINGS) $(s.id).innerHTML = s.opts.map(([v, label]) => `<button type="button" data-v="${v}" data-ans="${s.id}">${label}</button>`).join("");
 const pips = tier => { const t = Math.max(1, Math.min(3, tier | 0)); return `<span class="pips t${t}" role="img" aria-label="tier ${t} of 3"><i></i><i></i><i></i></span>`; };
 const rows = new Map();          // keyed rows: built once, updated in place, dropped when gone
 function row(key, effect, name, onclick) {
@@ -442,6 +460,12 @@ function render(snap, age) {
   $("maxv").textContent = maxc || "?";
   setHtml($("maxans"), an2 ? ansHtml(an2) : "");
   for (const b of $("max").children) b.className = Number(b.dataset.v) === maxc ? "sel" : "";
+  for (const s of SETTINGS) {
+    const v = room[s.key], has = typeof v === "number" && isFinite(v), an = ans(s.id);
+    $(s.id + "v").textContent = has ? s.say(v) : "?";
+    setHtml($(s.id + "ans"), an ? ansHtml(an) : "");
+    for (const b of $(s.id).children) b.className = has && Number(b.dataset.v) === v ? "sel" : "";
+  }
   if (ch && typeof ch.ready_in_ms === "number") ui.chReadyAt = now - age + ch.ready_in_ms;
   const chRun = ch && ch.state === "running", chWait = !chRun && ui.chReadyAt - now > 0 ? "ready in " + secs(ui.chReadyAt - now) + " s" : "";
   setHtml($("challenge"), "Resync challenge" + small("challenge", blocked || (chRun ? "one is running" : chWait || "same as the volunteer pressing F9")));
@@ -507,6 +531,7 @@ $("sbb").onclick = () => {
 const segVal = ev => { const b = ev.target.closest("button[data-v]"); return b ? Number(b.dataset.v) : null; };
 $("step").onclick = ev => { const v = segVal(ev); if (v != null) send({ t:"op.config", round_step_s:v }, "step"); };
 $("max").onclick = ev => { const v = segVal(ev); if (v != null) send({ t:"op.config", max_concurrent:v }, "max"); };
+for (const s of SETTINGS) $(s.id).onclick = ev => { const v = segVal(ev); if (v != null) send({ t:"op.config", [s.key]:v }, s.id); };
 $("pause").onclick = () => send({ t:"op.pause", on:!room().paused }, "pause");
 $("newround").onclick = () => send({ t:"op.reset_round" }, "newround");
 $("test").onclick = () => send({ t:"op.test_mode", on:!room().test_mode }, "test");

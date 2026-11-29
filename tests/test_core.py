@@ -48,7 +48,42 @@ async def duplicate_activation():
     check("  ... and STOP ALL still reaches it", not old.running and not rt.active)
 
 
+def emit_never_raises():
+    # Issue #110: effects tell the server things through core.emit (the joke). It must never delay or
+    # break a show: no link yet, a link that raises, or a bad event all return quietly.
+    from oos_agent import core
+    saved = core.EMIT
+    try:
+        core.EMIT = None
+        ok = True
+        try:
+            core.emit({"kind": "joke", "ms": 4000})
+            Dummy().emit({"kind": "joke", "ms": 4000})
+        except Exception:
+            ok = False
+        check("core.emit with no link set never raises", ok)
+        got = []
+        core.EMIT = got.append
+        ev = {"kind": "joke", "ms": 4000}
+        Dummy().emit(ev)
+        check("Effect.emit hands the event to the link (a copy)", got == [ev] and got[0] is not ev, str(got))
+
+        def broken(_ev):
+            raise RuntimeError("queue gone")
+        core.EMIT = broken
+        ok = True
+        try:
+            core.emit({"kind": "joke"})
+            core.emit(None)
+        except Exception:
+            ok = False
+        check("core.emit with a broken link never raises", ok)
+    finally:
+        core.EMIT = saved
+
+
 async def main():
+    emit_never_raises()
     await duplicate_activation()
     hour = 3_600_000
     # An agent started without OOS_ALLOW_TEST_MODE=1: the server cannot lift time limits.
