@@ -10,8 +10,12 @@ someone watching the VM in a browser would hear, from the outside in:
 - the stream says 48 kHz stereo 16-bit and delivers it at that rate, silence included;
 - a click an app plays in the VM (paplay, as the desktop user) arrives promptly, left and right
   intact; a wrong token gets nothing;
-- standalone only: headless Firefox opens the real oos.html, connects and plays the click. Its
-  output goes to a sink of its own, recorded here, never to "speakers" (that would loop back).
+- standalone only: headless Firefox, with autoplay blocked as in a normal browser and driven with
+  real clicks (Marionette), opens the real oos.html. Unclicked it stays silent and takes no stream;
+  a click starts it and it plays the click. With two pages only the last one clicked plays; a
+  stalled connection is replaced without a reload; the ScriptProcessor fallback plays; so does
+  the page inside another origin's frame. Firefox's output goes to a sink of its own, recorded
+  here, never to "speakers" (that would loop back).
 
 vm/up --check runs the stream checks (check.py imports this). The whole file runs inside the VM
 container as root, once vm/up --check has copied tests/ in:
@@ -27,6 +31,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -262,19 +267,23 @@ async def stream_checks(check=check):
     return stream
 
 
+
 # ---- standalone: the real page in headless Firefox --------------------------------------------
 
 FF_SINK = "oos_test_browser_out"
-FF_PREFS = """// test profile only: let the page start sound without a click; console.log to stdout
-user_pref("media.autoplay.default", 0);
+# A test profile with autoplay blocked, as in a normal browser: Web Audio waits for a click.
+FF_PREFS = """// test profile only
+user_pref("media.autoplay.default", 1);
 user_pref("media.autoplay.blocking_policy", 0);
-user_pref("media.autoplay.block-webaudio", false);
-user_pref("devtools.console.stdout.content", true);
+user_pref("media.autoplay.block-webaudio", true);
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("datareporting.policy.dataSubmissionEnabled", false);
 user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
 """
+AUDIO_PORT = 5903                              # oos-audio-stream
+FRAME_PORT = 8090                              # a page on another origin that embeds the desktop
 
 
 def firefox_sink():
@@ -291,9 +300,110 @@ def firefox_sink():
     return out
 
 
+def tcp_conns(port):
+    """Established TCP connections to 127.0.0.1:<port>: [(client side inode)], from /proc."""
+    out = []
+    with open("/proc/net/tcp") as f:
+        for line in list(f)[1:]:
+            p = line.split()
+            if p[3] == "01" and int(p[2].split(":")[1], 16) == port:   # remote end is the port
+                out.append(int(p[9]))
+    return out
+
+
+def stream_clients():
+    """How many pages (through websockify) are connected to oos-audio-stream now."""
+    return len(tcp_conns(AUDIO_PORT))
+
+
+def pids_holding(inodes):
+    """The processes that hold any of these sockets."""
+    want = {f"socket:[{i}]" for i in inodes}
+    pids = set()
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                if os.readlink(f"/proc/{pid}/fd/{fd}") in want:
+                    pids.add(int(pid))
+        except OSError:
+            pass
+    return pids
+
+
+class Marionette:
+    """Just enough of Firefox's Marionette protocol: real input events, and scripts in the page."""
+    def __init__(self, port=2828, timeout=30):
+        import socket
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.3)
+        self.f = self.sock.makefile("rb")
+        self.id = 0
+        self._recv()                           # the handshake
+        self.cmd("WebDriver:NewSession", {"capabilities": {}})
+
+    def _recv(self):
+        import json
+        n = b""
+        while (c := self.f.read(1)) != b":":
+            if not c:
+                raise ConnectionError("marionette closed")
+            n += c
+        return json.loads(self.f.read(int(n)))
+
+    def cmd(self, name, params=None):
+        import json
+        self.id += 1
+        body = json.dumps([0, self.id, name, params or {}]).encode()
+        self.sock.sendall(str(len(body)).encode() + b":" + body)
+        while True:
+            r = self._recv()
+            if r[0] == 1 and r[1] == self.id:
+                if r[2]:
+                    raise RuntimeError(f"{name}: {r[2]}")
+                return r[3]
+
+    def js(self, script):
+        """Run script in the current page or frame; a returned promise is awaited."""
+        res = self.cmd("WebDriver:ExecuteScript", {"script": script, "args": []})
+        return res.get("value") if isinstance(res, dict) else res
+
+    def click(self, x, y):
+        self.cmd("WebDriver:PerformActions", {"actions": [{
+            "type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"},
+            "actions": [{"type": "pointerMove", "x": x, "y": y, "origin": "viewport"},
+                        {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]})
+        self.cmd("WebDriver:ReleaseActions")
+
+
+STATS = "return window.oosAudio ? window.oosAudio.stats() : null"
+
+
+async def until(pred, timeout, step=0.25):
+    deadline = time.monotonic() + timeout
+    while True:
+        value = pred()
+        if value or time.monotonic() > deadline:
+            return value
+        await asyncio.sleep(step)
+
+
 async def browser_checks(check=check):
-    """Headless Firefox opens the real oos.html and plays the VM's sound. Its output goes to a sink
-    of its own (FF_SINK), recorded with parec; speakers must never get it, or it would loop."""
+    """Headless Firefox opens the real oos.html as a viewer would, with autoplay blocked, and plays
+    the VM's sound. Its output goes to a sink of its own (FF_SINK), recorded with parec; speakers
+    must never get it, or it would loop. It checks, through real input events (Marionette):
+    - before any click the page is silent and does not even take the stream;
+    - a click starts it, and a click played in the VM is heard, left and right intact;
+    - with two desktop pages open only the one last clicked plays (they would echo);
+    - a connection that stalls without closing is replaced by the page itself, no reload;
+    - the slower ScriptProcessor player (pages that are not a secure context) also plays;
+    - a page on another origin that embeds the desktop starts it with a click inside the frame."""
     if not shutil.which("firefox-esr"):
         print("SKIP  the page in a browser: no firefox-esr in this VM")
         return
@@ -301,64 +411,170 @@ async def browser_checks(check=check):
         print("SKIP  the page in a browser: an audio troll is on (Firefox's sound would go through it)")
         return
     token = audio_token()[: -len("-audio")]
+    page = f"{WEB}/oos.html?token={token}"
     home = tempfile.mkdtemp(prefix="oos-test-ff-")
     os.makedirs(f"{home}/profile")
     with open(f"{home}/profile/user.js", "w") as f:
         f.write(FF_PREFS)
+    with open(f"{home}/frame.html", "w") as f:
+        f.write(f'<!doctype html><title>frame</title><body style="margin:0">'
+                f'<iframe src="http://localhost:6080/oos.html?token={token}" width="800" height="450"></iframe>')
     subprocess.run(["chown", "-R", f"{USER}:{USER}", home])
     module = pactl("load-module", "module-null-sink", f"sink_name={FF_SINK}").strip()
-    ff = rec = None
+    ff = rec = web = stopped = None
     try:
         check("browser: the VM's default output is still speakers", pactl("get-default-sink").strip() == "speakers")
+        await until(lambda: stream_clients() == 0, 5)          # the stream checks' own client is gone
+        base = stream_clients()
         log = open(f"{home}/firefox.log", "w")
-        url = f"{WEB}/oos.html?token={token}&audio-debug=1"
         ff = subprocess.Popen(as_user(["env", f"HOME={home}", f"PULSE_SINK={FF_SINK}", "firefox-esr", "--headless",
-                                       "--no-remote", "--profile", f"{home}/profile", url]),
+                                       "--no-remote", "--marionette", "--profile", f"{home}/profile"]),
                               stdout=log, stderr=log, start_new_session=True)
-        running, lines = False, []
-        for _ in range(90):
-            await asyncio.sleep(0.5)
-            with open(f"{home}/firefox.log", errors="replace") as f:
-                lines = [line.strip() for line in f if line.strip()]
-            stats = [line for line in lines if "oos-audio {" in line]
-            if stats and "running" in stats[-1]:     # console.log escapes the JSON's quotes
-                running = True
-                break
-        check("browser: the real oos.html starts its player", running,
-              (stats[-1] if stats else "no stats; Firefox said: " + " | ".join(lines[-3:]))[:200])
-        if not running:
-            return
+        mn = await asyncio.to_thread(Marionette)
+        rec = subprocess.Popen(
+            as_user(["parec", "--raw", "--format=s16le", f"--rate={RATE}", f"--channels={CH}", "--latency-msec=10",
+                     f"--device={FF_SINK}.monitor", "--property=node.dont-move=true",
+                     "--property=node.dont-reconnect=true"]),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+        det = [Onsets()]
+
+        def record():                          # a thread: Marionette's calls block this loop
+            while chunk := os.read(rec.stdout.fileno(), 4096):
+                det[0].feed(time.monotonic(), chunk)
+        threading.Thread(target=record, daemon=True).start()
+
+        async def listen(clicks=4, period=0.8, window=0.7):
+            """Play clicks in the VM and time them in Firefox's output. Returns (delays, onsets)."""
+            det[0] = Onsets()
+            write_click()
+            starts = []
+            for _ in range(clicks):
+                starts.append(play_click())
+                await asyncio.sleep(period)
+            await asyncio.sleep(0.4)
+            return delays(starts, det[0].hits, window), det[0]
+
+        def stats():
+            try:
+                return mn.js(STATS) or {}
+            except RuntimeError as exc:
+                return {"error": str(exc)[:80]}
+
+        def state():
+            return stats().get("state")
+
+        # 1. Opened, nobody has clicked: silent, and no stream taken (its samples would pile up).
+        mn.cmd("WebDriver:Navigate", {"url": page})
+        await until(lambda: state(), 10)
+        await asyncio.sleep(1.5)
+        s = stats()
+        ds, _ = await listen(clicks=2)
+        quiet_heard = sum(d is not None for d in ds)
+        check("browser: before any click the page is silent", s.get("state") == "suspended" and quiet_heard == 0,
+              f"state {s.get('state')}, {quiet_heard}/2 heard")
+        check("browser: ... and takes no stream", stream_clients() == base, f"{stream_clients() - base} connected")
+
+        # 2. One click into the desktop: it plays.
+        mn.click(20, 360)
+        running = await until(lambda: state() == "running", 5)
+        await until(lambda: stream_clients() == base + 1, 5)
         await asyncio.sleep(1.0)
+        check("browser: a click starts the page's sound", running and stream_clients() == base + 1,
+              f"{stats()}"[:160])
         sink = firefox_sink()
         check("browser: Firefox plays into its own sink, not the VM's speakers", sink == FF_SINK, sink or "nothing")
         if sink != FF_SINK:
             return
-        rec = await asyncio.create_subprocess_exec(
-            *as_user(["parec", "--raw", "--format=s16le", f"--rate={RATE}", f"--channels={CH}", "--latency-msec=10",
-                      f"--device={FF_SINK}.monitor", "--property=node.dont-move=true",
-                      "--property=node.dont-reconnect=true"]),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
-        det = Onsets()
-
-        async def record():
-            while chunk := await rec.stdout.read(4096):
-                det.feed(time.monotonic(), chunk)
-        task = asyncio.create_task(record())
-        await asyncio.sleep(1.0)
-        write_click()
-        starts = []
-        for _ in range(5):
-            starts.append(play_click())
-            await asyncio.sleep(0.8)
-        await asyncio.sleep(0.5)
-        task.cancel()
-        ds = delays(starts, det.hits, 0.7)
+        ds, d = await listen(clicks=5)
         heard, text = summary(ds)
         check("browser: the page plays a click from the VM", len(heard) >= 4 and statistics.median(heard) < 0.4, text)
-        ratio = det.peak_r / det.peak_l if det.peak_l else 0
+        ratio = d.peak_r / d.peak_l if d.peak_l else 0
         check("browser: left and right as the VM played them", 0.4 <= ratio <= 0.6,
-              f"peaks L {det.peak_l / 32767:.2f} R {det.peak_r / 32767:.2f} (sent 0.80, 0.40)")
+              f"peaks L {d.peak_l / 32767:.2f} R {d.peak_r / 32767:.2f} (sent 0.80, 0.40)")
+
+        # 3. A second desktop page in the same browser (vm/up opened one, then the kiosk window):
+        #    only the page last clicked plays, else every sound echoes.
+        first = mn.cmd("WebDriver:GetWindowHandle")["value"]
+        second = mn.cmd("WebDriver:NewWindow", {"type": "tab"})["handle"]
+        mn.cmd("WebDriver:SwitchToWindow", {"handle": second})
+        mn.cmd("WebDriver:Navigate", {"url": page})
+        await until(lambda: state(), 10)
+        mn.click(20, 360)
+        await until(lambda: state() == "running", 5)
+        await asyncio.sleep(1.5)
+        b = stats()
+        mn.cmd("WebDriver:SwitchToWindow", {"handle": first})
+        a = stats()
+        check("browser: a second page clicked takes the sound, the first goes quiet",
+              b.get("state") == "running" and a.get("state") == "suspended" and a.get("quiet") is True,
+              f"new {b.get('state')}, old {a.get('state')} quiet={a.get('quiet')}")
+        check("browser: ... so only one page takes the stream", stream_clients() == base + 1,
+              f"{stream_clients() - base} connected")
+        mn.click(20, 360)                              # back to the first page
+        await until(lambda: state() == "running", 5)
+        await asyncio.sleep(1.5)
+        a = stats()
+        mn.cmd("WebDriver:SwitchToWindow", {"handle": second})
+        b = stats()
+        ds, _ = await listen(clicks=3)
+        heard, text = summary(ds)
+        check("browser: clicking the first page again gives it back the sound",
+              a.get("state") == "running" and b.get("state") == "suspended" and stream_clients() == base + 1
+              and len(heard) == 3, f"first {a.get('state')}, second {b.get('state')}, {text}")
+        mn.cmd("WebDriver:CloseWindow")
+        mn.cmd("WebDriver:SwitchToWindow", {"handle": first})
+
+        # 4. The connection stalls without closing (its websockify process frozen): the page
+        #    notices the silence on the wire, dials again, and plays on with no reload.
+        holders = pids_holding(tcp_conns(AUDIO_PORT)) - {os.getpid()}
+        stopped = [p for p in holders if "websockify" in open(f"/proc/{p}/cmdline").read()]
+        for p in stopped:
+            os.kill(p, signal.SIGSTOP)
+        await asyncio.sleep(4.5)
+        ds, _ = await listen(clicks=4)
+        heard, text = summary(ds)
+        check("browser: a stalled connection is replaced without a reload", len(stopped) == 1 and len(heard) >= 3,
+              f"froze {len(stopped)} websockify process(es); then {text}")
+        for p in stopped:
+            os.kill(p, signal.SIGCONT)
+        stopped = None
+
+        # 5. The fallback player, which pages that are not a secure context get (an http:// LAN
+        #    address): forced here with ?audio=sp.
+        mn.cmd("WebDriver:Navigate", {"url": page + "&audio=sp"})
+        await until(lambda: state(), 10)
+        mn.click(20, 360)
+        await until(lambda: state() == "running", 5)
+        await asyncio.sleep(1.0)
+        s = stats()
+        ds, _ = await listen(clicks=4)
+        heard, text = summary(ds)
+        check("browser: the ScriptProcessor player plays too", s.get("path") == "script-processor" and
+              len(heard) >= 3 and statistics.median(heard) < 0.45, f"{s.get('path')}, {text}")
+
+        # 6. Embedded in a page from another origin: a click inside the frame starts it.
+        web = subprocess.Popen(["python3", "-m", "http.server", str(FRAME_PORT), "--bind", "127.0.0.1",
+                                "--directory", home], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        await asyncio.sleep(0.5)
+        mn.cmd("WebDriver:Navigate", {"url": f"http://127.0.0.1:{FRAME_PORT}/frame.html"})
+        await asyncio.sleep(1.0)
+        mn.cmd("WebDriver:SwitchToFrame", {"id": 0})
+        await until(lambda: state(), 10)
+        await asyncio.sleep(1.0)
+        before = state()
+        mn.click(20, 200)
+        await until(lambda: state() == "running", 5)
+        await asyncio.sleep(1.0)
+        after = state()
+        ds, _ = await listen(clicks=3)
+        heard, text = summary(ds)
+        check("browser: embedded in another origin's page, a click in the frame starts it",
+              before == "suspended" and after == "running" and len(heard) >= 2, f"{before} -> {after}, {text}")
     finally:
+        for p in stopped or []:
+            os.kill(p, signal.SIGCONT)
+        if web is not None:
+            web.kill()
         # Whole process groups: killing runuser alone would leave its child running.
         for proc in (rec, ff):
             if proc is not None:
@@ -366,10 +582,9 @@ async def browser_checks(check=check):
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-        if rec is not None:
-            await rec.wait()
-        if ff is not None:
-            ff.wait()
+        for proc in (rec, ff):
+            if proc is not None:
+                proc.wait()
         # Firefox is gone before its sink is: it would fall back to speakers and loop.
         if module.isdigit():
             pactl("unload-module", module)

@@ -10,6 +10,8 @@
 // (default 80 ms): it drifts back to that by playing 1 % fast or slow, skips ahead if more than
 // 80 ms extra piles up (a stall, a backgrounded tab), and rebuffers if it runs dry.
 // Browsers start audio only after a click or key press in the page, so it resumes on the first one.
+// The stream is connected only while the page plays, and only one desktop page in the browser
+// plays at a time: the one last clicked into.
 //
 // ?audio=off  no sound        ?audio=sp  force the ScriptProcessor path
 // ?audio-rate=44100  ask for that AudioContext rate (resamples)        ?audio-debug=1  log stats
@@ -94,20 +96,51 @@ class Ring {
 // The Worker: WebSocket, 12-byte header ("OOSA", u32 rate, u16 channels, u16 bits), then s16le
 // PCM in pieces of any size. Posts {type:"format"}, {type:"pcm", data: Float32Array} and
 // {type:"reset"} to its port (the worklet's) or to the main thread. Reconnects with backoff.
+// It is connected only while the page tells it {on: true}, i.e. while the AudioContext runs: a
+// suspended context (no click yet, or another page has the sound) plays nothing, and the samples
+// would only pile up in the message queue. The stream never pauses (silence is sent too), so a
+// connection that brings nothing for 2.5 s is stuck without closing: it is dropped and dialled again.
 const WORKER = `
-let out = self, url = "", retry = 500;
-onmessage = (e) => { if (e.data.port) out = e.data.port; url = e.data.url; connect(); };
+let out = self, url = "", on = false, ws = null, timer = 0, retry = 500, last = 0;
+onmessage = (e) => {
+  const m = e.data;
+  if (m.port) out = m.port;
+  if (m.url) url = m.url;
+  if (m.on === true && !on) { on = true; retry = 500; connect(); }
+  else if (m.on === false && on) { on = false; drop(); }
+};
+setInterval(() => { if (ws && Date.now() - last > 2500) { drop(); later(); } }, 500);
+function drop() {                       // forget the socket: its late events must do nothing
+  clearTimeout(timer);
+  if (!ws) return;
+  const w = ws;
+  ws = null;
+  w.onmessage = w.onclose = w.onerror = null;
+  try { w.close(); } catch {}
+  out.postMessage({ type: "reset" });
+}
+function later() {
+  clearTimeout(timer);
+  if (on) timer = setTimeout(connect, retry);
+  retry = Math.min(retry * 2, 5000);
+}
 function connect() {
-  const ws = new WebSocket(url, ["binary"]);
-  ws.binaryType = "arraybuffer";
+  clearTimeout(timer);
+  if (!on || ws || !url) return;        // one socket at a time: two would play everything twice
+  let sock;
+  try { sock = new WebSocket(url, ["binary"]); } catch { later(); return; }
+  ws = sock;
+  last = Date.now();
+  sock.binaryType = "arraybuffer";
   let fmt = null, pend = new Uint8Array(0);
-  ws.onmessage = (e) => {
+  sock.onmessage = (e) => {
+    last = Date.now();
     let b = new Uint8Array(e.data);
     if (pend.length) { const j = new Uint8Array(pend.length + b.length); j.set(pend); j.set(b, pend.length); b = j; }
     if (!fmt) {
       if (b.length < 12) { pend = b; return; }
       const v = new DataView(b.buffer, b.byteOffset, 12);
-      if (v.getUint32(0) !== 0x4f4f5341 || v.getUint16(10, true) !== 16) { ws.close(); return; }
+      if (v.getUint32(0) !== 0x4f4f5341 || v.getUint16(10, true) !== 16) { drop(); later(); return; }
       fmt = { rate: v.getUint32(4, true), channels: v.getUint16(8, true) };
       out.postMessage({ type: "format", rate: fmt.rate, channels: fmt.channels });
       retry = 500;
@@ -120,11 +153,7 @@ function connect() {
     for (let i = 0; i < f.length; i++) f[i] = v.getInt16(2 * i, true) / 32768;
     out.postMessage({ type: "pcm", data: f }, [f.buffer]);
   };
-  ws.onclose = () => {
-    out.postMessage({ type: "reset" });
-    setTimeout(connect, retry);
-    retry = Math.min(retry * 2, 5000);
-  };
+  sock.onclose = () => { drop(); later(); };
 }`;
 
 const PROCESSOR = `${Ring.toString()}
@@ -208,19 +237,53 @@ async function start() {
     path = "script-processor";
   }
 
+  // One page plays at a time: two would echo, each about 0-40 ms apart from the other. The page
+  // that started playing last says so (same browser, same address only), and any older page that
+  // is playing goes quiet until it gets a click or key press of its own. So the page you last
+  // clicked into has the sound. (A newer page that the browser lets start without a click takes
+  // it too: that is the tab vm/up just opened, in front.)
+  const me = Math.random().toString(36).slice(2);
+  let since = 0, quiet = false, bc = null;
+  try { bc = new BroadcastChannel("oos-audio"); } catch {}
+  if (bc) {
+    bc.onmessage = (e) => {
+      const m = e.data || {};
+      if (ctx.state === "running" && m.id && m.id !== me && (m.since > since || (m.since === since && m.id > me))) {
+        quiet = true;
+        ctx.suspend().catch(() => {});
+      }
+    };
+  }
+  // The Worker connects only while the context runs (see WORKER). The poll is a backstop: a
+  // missed statechange must never leave a running page silent.
+  let wasRunning = false;
+  const sync = () => {
+    const running = ctx.state === "running";
+    if (running && !wasRunning) {
+      since = Date.now();
+      quiet = false;
+      if (bc) bc.postMessage({ id: me, since });
+    }
+    wasRunning = running;
+    worker.postMessage({ on: running });
+  };
+  ctx.addEventListener("statechange", sync);
+  setInterval(sync, 1000);
+
   // Autoplay policy: the context may start suspended until a click or key press in this page,
   // also when another page embeds it in an iframe (the click must land inside the frame).
   // Capture phase, so noVNC's own handlers can't hide them.
-  const resume = () => { if (ctx.state !== "running") ctx.resume().catch(() => {}); };
+  const resume = () => { if (ctx.state !== "running") ctx.resume().then(sync, () => {}); };
   for (const t of ["pointerdown", "mousedown", "touchend", "keydown"]) {
     window.addEventListener(t, resume, { capture: true, passive: true });
   }
   resume();
+  sync();
 
   window.oosAudio = {
     ctx, path,
     stats: async () => ({
-      path, state: ctx.state, rate: ctx.sampleRate, secure: window.isSecureContext,
+      path, state: ctx.state, quiet, rate: ctx.sampleRate, secure: window.isSecureContext,
       baseMs: Math.round((ctx.baseLatency || 0) * 1000), outputMs: Math.round((ctx.outputLatency || 0) * 1000),
       ...(await stats()),
     }),
