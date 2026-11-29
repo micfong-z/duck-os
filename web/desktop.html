@@ -35,6 +35,10 @@ function connect() {
   });
 }
 connect();
+// The volunteer types into this page, and some keys belong to the browser before the desktop sees them:
+// a stray Ctrl/Cmd+W or Ctrl+R would close or reload the stage. Ask first. (Run the page in kiosk or app
+// mode on stage too: see "On stage" in docs/MVP.md.)
+addEventListener("beforeunload", ev => { ev.preventDefault(); ev.returnValue = ""; });
 </script>
 </body>
 </html>
