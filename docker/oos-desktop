@@ -24,8 +24,12 @@ done
 # PipeWire with a null sink "speakers" and oos-audio-stream on :5903, which websockify serves to
 # the desktop page under "<token>-audio". If any part dies, all are started again. A desktop
 # without sound still works: the session starts anyway, and the page just stays silent.
+# It runs without DISPLAY on purpose. With one, PipeWire's parts would autolaunch a D-Bus session
+# bus of their own before the desktop's and leave its address on the X display, where every
+# client that has no address of its own looks: xfconf-query run from outside the session (the
+# tests, tools/demo) would then reach a second xfconfd that xfwm4 and the panel never hear.
 ( while true; do
-    as_demo env USER=demo LOGNAME=demo LANG=C.UTF-8 oos-audio
+    as_demo env -u DISPLAY USER=demo LOGNAME=demo LANG=C.UTF-8 oos-audio
     echo "oos-audio exited ($?), restarting"
     sleep 1
   done ) >/tmp/oos-audio.log 2>&1 &
