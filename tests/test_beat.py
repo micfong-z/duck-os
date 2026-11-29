@@ -173,14 +173,43 @@ def sink_choice():
         check("  ... never one of ours, even with nothing else", beatview.real_sink(None) == "")
         beatview.run_as = fake("", fail=True)
         check("  ... and no pactl means the server chooses", beatview.real_sink(None) == "")
+        beatview.run_as = fake("oos_audio_lag")
+        null = beatview.pick_sink(None)
+        beatview.run_as = fake("alsa_output.pci-0000_00_1b.0.analog-stereo")
+        card = beatview.pick_sink(None)
+        check("a null sink is known as one (only a stream after it is heard), a sound card is not",
+              null == ("speakers", True) and card == ("alsa_output.pci-0000_00_1b.0.analog-stereo", False),
+              f"{null} {card}")
     finally:
         beatview.run_as = real
+    saved = beatview.AUDIO_LEAD_S
+    try:
+        beatview.AUDIO_LEAD_S = None
+        auto = (beatview.lead_for(True), beatview.lead_for(False))
+        beatview.AUDIO_LEAD_S = 0.0
+        forced = (beatview.lead_for(True), beatview.lead_for(False))
+        check("the tick is played 100 ms early on a null sink (the Docker VM's stream), on time on a card",
+              auto == (0.1, 0.0), str(auto))
+        check("  ... unless OOS_BEAT_AUDIO_LEAD_MS says otherwise", forced == (0.0, 0.0), str(forced))
+    finally:
+        beatview.AUDIO_LEAD_S = saved
+    env = dict(os.environ)
+    try:
+        for raw, want in (("", None), ("0", 0.0), ("120", 0.12), ("9999", 0.3), ("-5", 0.0), ("x", None)):
+            os.environ["OOS_BEAT_AUDIO_LEAD_MS"] = raw
+            got = beatview._lead_from_env()
+            if got != want:
+                break
+        check("  ... read as whole ms, 0-300 (unset or junk: by the sink)", got == want, f"{raw!r}: {got}")
+    finally:
+        os.environ.clear()
+        os.environ.update(env)
 
 
 async def player():
     """The tick player, with paplay itself replaced: when it starts, with what, and what it leaves."""
     import pwd
-    saved = (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.real_sink,
+    saved = (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.pick_sink,
              beatview.spawn, beatview.write_ticks)
     spawned = []
 
@@ -191,24 +220,27 @@ async def player():
         beatview.shutil.which = lambda name: "/usr/bin/paplay"
         beatview.desktop_user = lambda: pwd.getpwuid(os.getuid())
         beatview.sound_server = lambda user: True
-        beatview.real_sink = lambda user: "speakers"
         beatview.spawn = lambda user, argv, **kw: (spawned.append((time.monotonic(), argv)), Proc())[1]
-        now = time.monotonic()
-        ticks = [(now + 0.3 + 0.6 * i, i >= 1) for i in range(3)]
-        t = beatview.Ticker()
-        await t.play(ticks)
-        at, argv = spawned[0] if spawned else (0, [])
-        early = ticks[0][0] - at
-        late = beatview.LAUNCH_S + beatview.AUDIO_LEAD_S - early      # it can only be late (a busy machine)
-        check("the player starts just ahead of the first tick", -0.003 < late < 0.1,
-              f"{early * 1000:.1f} ms ahead")
+        for null in (False, True):
+            beatview.pick_sink = lambda user: ("speakers", null)
+            spawned.clear()
+            now = time.monotonic()
+            ticks = [(now + 0.3 + 0.6 * i, i >= 1) for i in range(3)]
+            t = beatview.Ticker()
+            await t.play(ticks)
+            at, argv = spawned[0] if spawned else (0, [])
+            early = ticks[0][0] - at
+            want = beatview.LAUNCH_S + beatview.lead_for(null)
+            late = want - early                   # it can only be late (a busy machine)
+            check(f"the player starts just ahead of the first tick ({'null sink' if null else 'sound card'})",
+                  -0.003 < late < 0.1, f"{early * 1000:.1f} ms ahead, {want * 1000:.0f} wanted")
+            path = argv[-1] if argv else ""
+            t.proc = None                         # nothing real to kill: only the file is checked
+            t.stop()
+            await asyncio.sleep(0.2)
+            check("  ... and its file is gone after stop()", path and not os.path.exists(path))
         check("  ... pinned to the real sink", "--device=speakers" in argv and "--property=node.dont-reconnect=true" in argv
               and "--property=node.dont-move=true" in argv, " ".join(argv[1:6]))
-        path = argv[-1] if argv else ""
-        t.proc = None                             # nothing real to kill: only the file is checked
-        t.stop()
-        await asyncio.sleep(0.2)
-        check("  ... and its file is gone after stop()", path and not os.path.exists(path))
 
         written = []
 
@@ -225,7 +257,7 @@ async def player():
         check("a cancel while the tick file is written: no player, no file",
               not spawned and written and not os.path.exists(written[0]))
     finally:
-        (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.real_sink,
+        (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.pick_sink,
          beatview.spawn, beatview.write_ticks) = saved
 
 
@@ -257,7 +289,7 @@ async def failed_view_tick(runner):
     """With no X the view fails, but where there is sound the tick plays on. STOP ALL and the panic
     chord must still silence it. A real child process stands in for paplay."""
     import pwd
-    saved = (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.real_sink, beatview.spawn)
+    saved = (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.pick_sink, beatview.spawn)
     players = []
 
     def spawn(user, argv, **kw):
@@ -267,7 +299,7 @@ async def failed_view_tick(runner):
         beatview.shutil.which = lambda name: "/usr/bin/paplay"
         beatview.desktop_user = lambda: pwd.getpwuid(os.getuid())
         beatview.sound_server = lambda user: True
-        beatview.real_sink = lambda user: "speakers"
+        beatview.pick_sink = lambda user: ("speakers", False)
         beatview.spawn = spawn
         runner.start("c3", "x", bpm=200, beats=4, tolerance_ms=120, need=3)
         view = beatview._current
@@ -284,7 +316,7 @@ async def failed_view_tick(runner):
         check("with the view failed, the tick still plays", alive and view is not None)
         check("  ... and STOP ALL still silences it", gone, f"after {round((time.monotonic() - t0) * 1000)} ms")
     finally:
-        (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.real_sink,
+        (beatview.shutil.which, beatview.desktop_user, beatview.sound_server, beatview.pick_sink,
          beatview.spawn) = saved
         for p in players:
             if p.poll() is None:

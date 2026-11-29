@@ -11,6 +11,7 @@ Every check looks at what the volunteer would see or hear:
     desktop has none: that part prints SKIP.
 """
 import asyncio
+import json
 import os
 import pwd
 import subprocess
@@ -198,6 +199,32 @@ def as_user(user, *argv):
     return ["runuser", "-u", user.pw_name, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{user.pw_uid}", *argv]
 
 
+def expected_lead(user, sink):
+    """How early the agent means to play the tick at this sink (beatview.lead_for): the agent's
+    OOS_BEAT_AUDIO_LEAD_MS if it has one, otherwise 100 ms on a null sink (only a stream after it
+    is heard, the Docker VM's to the desktop page) and none on a sound card."""
+    pids = subprocess.run(["pgrep", "-f", "python3 -m oos_agent"], capture_output=True, text=True).stdout.split()
+    for pid in pids:
+        try:
+            env = dict(v.split("=", 1) for v in open(f"/proc/{pid}/environ").read().split("\0") if "=" in v)
+        except OSError:
+            continue
+        raw = env.get("OOS_BEAT_AUDIO_LEAD_MS", "").strip()
+        if raw:
+            try:
+                return max(0, min(300, int(raw))) / 1000
+            except ValueError:
+                pass
+        break
+    try:
+        listed = json.loads(subprocess.run(as_user(user, "pactl", "--format=json", "list", "sinks"),
+                                           capture_output=True, text=True).stdout or "[]")
+    except ValueError:
+        listed = []
+    props = next((s.get("properties") or {} for s in listed if s.get("name") == sink), {})
+    return 0.1 if props.get("factory.name") == "support.null-audio-sink" and "device.api" not in props else 0.0
+
+
 class Recorder:
     """The real sink's monitor, pinned there (an audio troll's delay cannot pull it in), with every
     sample placed on this machine's monotonic clock."""
@@ -273,8 +300,10 @@ async def sound_checks(op, snap):
     check("  ... evenly spaced at the tempo", bool(gaps) and all(abs(g - iv) < 0.006 for g in gaps),
           f"gaps {[round(g * 1000) for g in gaps]} ms")
     mean = sum(near) / len(near) if near else None
-    check("  ... and on the beat (within 40 ms)", mean is not None and abs(mean) < 0.04
-          and max(abs(d) for d in near) < 0.06, f"ticks {[round(d * 1000) for d in near]} ms from the beats")
+    lead = expected_lead(user, sink)
+    check(f"  ... and on the beat (within 40 ms), {round(lead * 1000)} ms early for any stream after the sink",
+          mean is not None and abs(mean + lead) < 0.04 and max(abs(d + lead) for d in near) < 0.06,
+          f"ticks {[round(d * 1000) for d in near]} ms from the beats")
     if lag:
         await op.clear()
     await settle(op)

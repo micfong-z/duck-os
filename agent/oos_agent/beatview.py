@@ -82,12 +82,25 @@ RATE = 48_000
 # From starting paplay to its first sample reaching the sink. With 25 ms, ticks recorded off the
 # sink's monitor (PipeWire 1.4, a null sink) landed 2-11 ms from the beat; a tap is allowed 120 ms.
 LAUNCH_S = 0.025
-# Play the ticks this much early, for a sound path after the sink the agent cannot see (the Docker
-# VM's stream to a browser adds about 120 ms). Default 0: the tick is on the beat at the sink.
-try:
-    AUDIO_LEAD_S = max(0, min(300, int(os.environ.get("OOS_BEAT_AUDIO_LEAD_MS", "0")))) / 1000
-except ValueError:
-    AUDIO_LEAD_S = 0.0
+# Play the ticks this much early, for a sound path after the sink that the agent cannot see.
+# OOS_BEAT_AUDIO_LEAD_MS (0-300) sets it. Unset, it depends on the sink: STREAM_LEAD_S on a null
+# sink, 0 on a real device. Nobody hears a null sink where it is; the only way its sound reaches
+# anyone is a stream after it. In the Docker VM (the stage on a Mac), that stream goes to the
+# desktop page and is 118-127 ms behind (spike-stream, Firefox, 80 ms buffer). 100 ms early puts
+# the tick about where the VNC picture of the pulse is. Without that lead, a volunteer tapping to
+# the tick lands at the edge of the 120 ms window.
+STREAM_LEAD_S = 0.100
+
+
+def _lead_from_env() -> Optional[float]:
+    raw = os.environ.get("OOS_BEAT_AUDIO_LEAD_MS", "").strip()
+    try:
+        return max(0, min(300, int(raw))) / 1000 if raw else None
+    except ValueError:
+        return None
+
+
+AUDIO_LEAD_S = _lead_from_env()     # None: chosen by the sink, as above
 OUR_SINKS = ("oos_", "troll_")     # an audio troll's delay sink is never the tick's target
 WAV_PREFIX = "oos-beat-"
 
@@ -305,25 +318,29 @@ def banner_picture(L: Layout, res: dict, target: str):
 
 # --- sound -------------------------------------------------------------------------------------
 
-def _tick(freq: float, amp: float, ms: int = 45) -> array.array:
-    """A short, soft blip: 2 ms attack, then it dies away."""
+def _tick(freq: float, amp: float, decay_s: float, ms: int = 200) -> array.array:
+    """A blip: a 2 ms attack (a sharp onset to tap against), then it dies away over decay_s, long
+    enough to be heard over a hall (loudness builds over the first 100 ms or so), with a short
+    fade at the end so the cut makes no click."""
     n = RATE * ms // 1000
+    fade = RATE // 50
     out = array.array("h", bytes(2 * n))
     for i in range(n):
         t = i / RATE
-        env = min(1.0, i / (0.002 * RATE)) * math.exp(-t / 0.012)
+        env = min(1.0, i / (0.002 * RATE), (n - i) / fade) * math.exp(-t / decay_s)
         out[i] = int(32767 * amp * env * (math.sin(2 * math.pi * freq * t)
                                           + 0.25 * math.sin(2 * math.pi * 2 * freq * t)) / 1.25)
     return out
 
 
-TICK_COUNT, TICK_BEAT = _tick(880, 0.35), _tick(1320, 0.5)
+# The beat: higher and louder. A count: lower, quieter and shorter, so it does not ask for a tap.
+TICK_COUNT, TICK_BEAT = _tick(880, 0.45, 0.018), _tick(1320, 0.85, 0.035)
 
 
 def write_ticks(offsets: List[float], beat: List[bool]) -> str:
     """A mono wav with a tick at each offset (seconds from its start). Returns its path, readable
     by the desktop user (the player runs as them)."""
-    n = int((offsets[-1] + 0.1) * RATE)
+    n = max(0, round(offsets[-1] * RATE)) + max(len(TICK_BEAT), len(TICK_COUNT))
     pcm = array.array("h", bytes(2 * n))
     for off, is_beat in zip(offsets, beat):
         tick = TICK_BEAT if is_beat else TICK_COUNT
@@ -348,21 +365,40 @@ def _is_device(sink: dict) -> bool:
     return ("device.api" in props or props.get("factory.name") == "support.null-audio-sink")
 
 
-def real_sink(user) -> str:
-    """The sink to tick on: the default output, unless that is one of ours (an audio troll's delay),
-    then the first real device. "" leaves the choice to the sound server. Blocking."""
+def _is_null(sink: dict) -> bool:
+    props = sink.get("properties") or {}
+    return props.get("factory.name") == "support.null-audio-sink" and "device.api" not in props
+
+
+def pick_sink(user) -> Tuple[str, bool]:
+    """The sink to tick on, and whether it is a null sink (see STREAM_LEAD_S). The sink is the
+    default output, unless that is one of ours (an audio troll's delay); then it is the first real
+    device. "" leaves the choice to the sound server. Blocking."""
     try:
         default = run_as(user, ["pactl", "get-default-sink"], timeout=2).stdout.strip()
         listed = json.loads(run_as(user, ["pactl", "--format=json", "list", "sinks"], timeout=2).stdout or "[]")
     except (OSError, subprocess.SubprocessError, ValueError):
-        return ""
-    real = [s.get("name", "") for s in listed if isinstance(s, dict) and _is_device(s)
-            and not str(s.get("name", "")).startswith(OUR_SINKS)]
+        return "", False
+    sinks = {str(s.get("name", "")): s for s in listed if isinstance(s, dict)}
+    real = [name for name, s in sinks.items() if _is_device(s) and not name.startswith(OUR_SINKS)]
     if default in real:
-        return default
-    if real:
-        return real[0]
-    return "" if default.startswith(OUR_SINKS) else default
+        name = default
+    elif real:
+        name = real[0]
+    else:
+        name = "" if default.startswith(OUR_SINKS) else default
+    return name, _is_null(sinks.get(name, {}))
+
+
+def real_sink(user) -> str:
+    return pick_sink(user)[0]
+
+
+def lead_for(null_sink: bool) -> float:
+    """How early the ticks are played, past the player's own start-up (LAUNCH_S)."""
+    if AUDIO_LEAD_S is not None:
+        return AUDIO_LEAD_S
+    return STREAM_LEAD_S if null_sink else 0.0
 
 
 def sound_server(user) -> bool:
@@ -385,8 +421,9 @@ class Ticker:
         user = desktop_user()
         if not SOUND or not player or not sound_server(user):
             return                                          # no sound here (the browser desktop): no tick
-        sink = await asyncio.to_thread(real_sink, user)
-        lead = LAUNCH_S + AUDIO_LEAD_S
+        sink, null_sink = await asyncio.to_thread(pick_sink, user)
+        early = lead_for(null_sink)
+        lead = LAUNCH_S + early
         now = time.monotonic()
         ticks = [t for t in ticks if t[0] - lead > now + 0.03]     # those a player started now can make
         if not ticks or self.stopped:
@@ -406,7 +443,8 @@ class Ticker:
         if sink:
             argv.append(f"--device={sink}")
         self.proc = spawn(user, argv + [self.path])    # on the loop thread: it dies with the agent
-        log.info("resync tick: %d ticks on %s", len(ticks), sink or "the default sink")
+        log.info("resync tick: %d ticks on %s, %d ms early", len(ticks), sink or "the default sink",
+                 round(early * 1000))
 
     def stop(self, kill: bool = True) -> None:
         """Silence it now (kill), or let it play out; either way it is reaped, and its file removed,
