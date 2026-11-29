@@ -28,6 +28,7 @@ BASE=$IMG/debian-13-generic-amd64.qcow2
 DISK=$IMG/oos.qcow2
 SEED=$IMG/seed.iso
 KEY=$IMG/id_ed25519
+SUM=$IMG/user-data.sha256        # the vm/user-data the guest was made from (a guest never rereads it)
 SSH_PORT=2222
 
 die() { echo "vm: $*" >&2; exit 1; }
@@ -35,7 +36,7 @@ ssh_guest() { ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKn
 
 case "${1:-}" in
   --ssh) shift; exec ssh -t -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR ops@127.0.0.1 "$@" ;;
-  --fresh) rm -f "$DISK" "$SEED" "$IMG/provisioned" ;;
+  --fresh) rm -f "$DISK" "$SEED" "$IMG/provisioned" "$SUM" ;;
   --stop)
     # The window ignores its close button (and so the volunteer's Alt+F4): shut the guest down from inside.
     if ssh_guest sudo systemctl poweroff </dev/null 2>/dev/null; then
@@ -75,17 +76,37 @@ if [ ! -f "$BASE" ]; then
 fi
 
 [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C "oos-vm" -f "$KEY"
+seed_user_data() { sed "s|@SSH_KEY@|$(cat "$KEY.pub")|" user-data; }      # as the seed CD carries it
+sha() { sha256sum | cut -d' ' -f1; }
 
 if [ ! -f "$DISK" ]; then
   echo "vm: creating the guest's disk (20 GB, copy-on-write over the base image)"
   # A relative backing path, so the disk works whether QEMU runs on the host or in the container.
   qemu-img create -q -f qcow2 -b "$(basename "$BASE")" -F qcow2 "$DISK" 20G
   seed_dir="$(mktemp -d)"
-  sed "s|@SSH_KEY@|$(cat "$KEY.pub")|" user-data > "$seed_dir/user-data"
+  seed_user_data > "$seed_dir/user-data"
   printf 'instance-id: oos-%s\nlocal-hostname: oos\n' "$(date +%s)" > "$seed_dir/meta-data"
   xorriso -as mkisofs -quiet -o "$SEED" -V cidata -J -r "$seed_dir" 2>/dev/null
+  sha < "$seed_dir/user-data" > "$SUM"
   rm -rf "$seed_dir"
   echo "vm: first boot installs the desktop (several minutes, the window shows the console), then reboots into XFCE"
+else
+  # cloud-init applies vm/user-data once, at the first boot, so a change to it never reaches this
+  # guest. Say so. A guest made before vm/up kept $SUM: read it back from the guest's seed CD.
+  if [ ! -s "$SUM" ] && [ -f "$SEED" ]; then
+    seed_dir="$(mktemp -d)"
+    xorriso -osirrox on -indev "$SEED" -extract /user-data "$seed_dir/user-data" >/dev/null 2>&1 &&
+      sha < "$seed_dir/user-data" > "$SUM"
+    rm -rf "$seed_dir"
+  fi
+  if [ ! -s "$SUM" ]; then
+    echo "vm: note: vm/up can't tell which vm/user-data this guest was made from. If that file has changed" >&2
+    echo "    since, the guest lacks the change: vm/up --fresh rebuilds it (about 10 minutes, then vm/agent)." >&2
+  elif [ "$(cat "$SUM")" != "$(seed_user_data | sha)" ]; then
+    echo "vm: WARNING: vm/user-data has changed since this guest was made, and a guest never rereads it:" >&2
+    echo "    it lacks whatever was added since (packages for new effects, say). vm/up --fresh rebuilds" >&2
+    echo "    it from the current file: about 10 minutes, then vm/agent again." >&2
+  fi
 fi
 if [ ! -f "$IMG/provisioned" ]; then
   # Mark the guest provisioned once its desktop session is up, so the next boot drops the seed CD.
