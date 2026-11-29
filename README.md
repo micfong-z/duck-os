@@ -7,6 +7,7 @@ Our CamHack 2026 build. A volunteer uses a Linux desktop on the projector while 
 - **[docs/PLAN.md](docs/PLAN.md)**: the plan, the decisions still open, and who builds what.
 - **[docs/EFFECTS.md](docs/EFFECTS.md)**: 151 effects, each with a mechanism and an undo.
 - **[docs/MVP.md](docs/MVP.md)**: a working slice. Run `tools/mvp up` (needs Docker), open the addresses it prints, and buy an effect from the phone page. `tools/mvp test` runs the end-to-end checks.
+- **[docs/DEMO.md](docs/DEMO.md)**: demo day. The 3-minute cue sheet, the checklists before and between judges, what to do when something breaks, and the 5-minute talk.
 - **[docs/ideas/](docs/ideas/)**: the team's idea lists.
 
 Team rules and the agent message board are in [AGENTS.md](AGENTS.md).
