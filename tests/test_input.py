@@ -311,11 +311,51 @@ def blocked():
     check("reset unblocks: keys arrive", tap(st, "k") == ord("k"))
 
 
+def after_key():
+    """InputState.after_key: keys tapped right after each typed character (Backwards typing)."""
+    XK_LEFT, SHIFT = 0xFF51, 0xFFE1
+    st = InputState()
+
+    def press(sym, down=True):
+        st.observe_raw_key(sym, down)
+        if st.intercept(sym, down):
+            return None, []
+        return st.map_key(sym, down), st.take_after()
+
+    check("after_key: off by default, nothing extra", press(ord("a"))[1] == [] and press(ord("a"), False)[1] == [])
+    st.after_key = [XK_LEFT]
+    out, extra = press(ord("b"))
+    check("after_key: a typed character is followed by a Left tap", out == ord("b") and
+          extra == [(XK_LEFT, True), (XK_LEFT, False)], str(extra))
+    check("after_key: its release sends nothing extra", press(ord("b"), False)[1] == [])
+    check("after_key: taken once", st.take_after() == [])
+    press(SHIFT)
+    out, extra = press(ord("C"))
+    check("after_key: Shift is let go around the tap and held again", extra ==
+          [(SHIFT, False), (XK_LEFT, True), (XK_LEFT, False), (SHIFT, True)], str(extra))
+    press(ord("C"), False)
+    press(SHIFT, False)
+    check("after_key: Enter is not a character, nothing extra", press(0xFF0D)[1] == [])
+    press(0xFF0D, False)
+    press(0xFFE3)                                       # Ctrl held: a shortcut, not typing
+    check("after_key: Ctrl+C gets nothing extra", press(ord("c"))[1] == [])
+    press(ord("c"), False)
+    press(0xFFE3, False)
+    st.key_shift = 1
+    out, extra = press(ord("a"))
+    check("after_key: combines with Off-by-one keys", out == ord("b") and len(extra) == 2, f"{out} {extra}")
+    press(ord("a"), False)
+    st.reset()
+    check("after_key: reset clears it", st.after_key == [] and press(ord("x"))[1] == [])
+    press(ord("x"), False)
+
+
 async def main():
     await keys()
     await pointer()
     shortcuts()
     blocked()
+    after_key()
 
 
 asyncio.run(main())
