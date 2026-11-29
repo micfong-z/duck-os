@@ -4,11 +4,15 @@ container under tools/mvp test, like e2e.py, and reuses its helpers.
 
 Every check observes the desktop:
   * the clocks are counted as mapped windows on the X server, against the schedule (a pair at
-    once, then one more every interval_s, up to max_clocks; the test asks for 3 s and 5);
+    once, then a birth every interval_s, one clock then a mirrored pair, up to max_clocks; the
+    test asks for 3 s and 5: 2, 3, 5);
   * each clock's HH:MM:SS is read back off the screen, segment by segment, and must be what the
     effect says it shows (its debug JSON) and visibly wrong;
-  * the average of what the clocks show must be the true time within 0.5 s on every sample, and
-    the time in the JSON must be the real time (this container's clock);
+  * the average of what the clocks show must be the true time within 0.5 s on every sample, even
+    with clocks decades and centuries out, and the time in the JSON must be the real time;
+  * the dates: one clock stuck at Thu 1 Jan 1970 00:00:00 (on screen too), some clock running
+    backwards, the years spanning centuries, every clock's date line drawn on screen and its text
+    the date of the time it shows;
   * the panel clock must be blank on screen and in xfconf while it runs, and every one of its
     xfconf properties exactly as before after stop, after STOP ALL (with a customised clock),
     after the panic chord, when the time limit runs out, and after the agent is killed
@@ -33,7 +37,8 @@ import time
 sys.path.insert(0, "/opt/oos/tests")
 sys.path.insert(0, "/opt/oos/agent")
 from e2e import ENV, XK, Rfb, check, keylog_window, operator, results, tap, x  # noqa: E402
-from oos_agent.effects.clocks import DEBUG_JSON, DIGITS, RESTORE_NOTE, layout  # noqa: E402
+from datetime import datetime, timedelta  # noqa: E402
+from oos_agent.effects.clocks import DEBUG_JSON, DIGITS, RESTORE_NOTE, births, layout  # noqa: E402
 
 EFFECT = "time.clock_swarm"
 INTERVAL, COUNT = 3, 5
@@ -133,8 +138,25 @@ def decode(img, c):
 
 
 def sod(t):
-    """Seconds of the local day at epoch time t."""
-    return (t + time.localtime(t).tm_gmtoff) % 86400
+    """Seconds of the local day at epoch time t, at today's UTC offset (as the clocks draw it)."""
+    return (t + time.localtime().tm_gmtoff) % 86400
+
+
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def date_of(t, off):
+    """The date line a clock showing epoch time t should carry, worked out here independently."""
+    dt = datetime(1970, 1, 1) + timedelta(seconds=t + off)
+    return f"{WEEKDAYS[dt.weekday()]} {dt.day} {MONTHS[dt.month - 1]} {dt.year}", dt.year
+
+
+def date_ink(img, c):
+    """Cream pixels on the clock's date line, on screen."""
+    tx, ty, tw, th = layout(c["d"])["date"]
+    return sum(1 for px in range(c["x"] + tx, c["x"] + tx + tw, 2) for py in range(c["y"] + ty, c["y"] + ty + th, 2)
+               if min(pixel(img, px, py)) > 190)
 
 
 def circ(a, b):
@@ -179,6 +201,11 @@ class Seen:
         self.shrank = []
         self.last_err = {}
         self.panel_not_hidden = []   # samples where the effect says it did not blank the panel clock
+        self.bad_dates = []          # a date line that is not the date of the time its clock shows
+        self.stuck_moved = []        # the stuck clock not at Thu 1 Jan 1970 00:00:00
+        self.stuck_seen = 0
+        self.backwards = set()       # clocks seen running backwards
+        self.years = set()
 
 
 async def run_and_watch(op, rfb, keylog, has_panel):
@@ -203,6 +230,16 @@ async def run_and_watch(op, rfb, keylog, has_panel):
             seen.worst_avg = max(seen.worst_avg, abs(avg - j["t"]))
             seen.worst_fresh = max(seen.worst_fresh, now - j["t"] if j["t"] <= now + 0.05 else 99.0)
             for c in j["clocks"]:
+                want, year = date_of(c["shown"], c["utc_off"])
+                if c["date"] != want:
+                    seen.bad_dates.append((round(rel, 1), c["date"], want))
+                seen.years.add(year)
+                if c["rate"] == -1.0:
+                    seen.stuck_seen += 1
+                    if not 0 <= c["shown"] < 1 or c["date"] != "Thu 1 Jan 1970":
+                        seen.stuck_moved.append((round(rel, 1), round(c["shown"], 3), c["date"]))
+                if 1 + c["rate"] < 0:
+                    seen.backwards.add(c["win"])
                 if c["age"] >= 2.5 and abs(c["error"]) < 2:
                     seen.not_wrong.append((round(rel, 1), c["win"], round(c["error"], 2)))
                 if abs(c["error"]) < seen.last_err.get(c["win"], 0) - 1e-6:
@@ -217,10 +254,12 @@ async def run_and_watch(op, rfb, keylog, has_panel):
             tapped = tap(rfb, "k")
         time.sleep(0.25)
 
-    for at, (ok_read, matched, wrong, detail, img) in sorted(reads.items()):
+    for at, (ok_read, matched, wrong, detail, img, stuck, inks) in sorted(reads.items()):
         check(f"{at:g} s in: every clock's readout is readable on screen", ok_read, detail)
         check(f"{at:g} s in: each readout is what the effect says it shows", matched, detail)
         check(f"{at:g} s in: each clock older than 2.5 s is visibly wrong", wrong, detail)
+        check(f"{at:g} s in: the stuck clock reads 00:00:00 on screen", stuck == [0], str(stuck))
+        check(f"{at:g} s in: every clock's date line is drawn", inks and min(inks) > 40, f"cream pixels {inks}")
         if has_panel:
             check(f"{at:g} s in: the panel clock is blank on screen", panel_clock_ink(img) == 0,
                   f"{panel_clock_ink(img)} dark pixels where it was")
@@ -242,11 +281,15 @@ def read_screen(rel):
     tb = time.time()
     j2 = read_json()
     if not j1 or not j2 or len(j1["clocks"]) != len(j2["clocks"]):
-        return False, False, False, "a clock was born mid-read", img
+        return False, False, False, "a clock was born mid-read", img, [], []
     readable = matched = wrong = True
-    notes = []
+    notes, stuck, inks = [], [], []
+    today = date_of((ta + tb) / 2, time.localtime().tm_gmtoff)[0]
     for c in j1["clocks"]:
         got = decode(img, c)
+        inks.append(date_ink(img, c))
+        if c["rate"] == -1.0:
+            stuck.append(got)
         if got is None:
             readable = matched = False
             notes.append(f"{c['win']}: unreadable")
@@ -260,21 +303,22 @@ def read_screen(rel):
             notes.append(f"{c['win']}: shows {got} want {sod(lo):.0f}..{sod(hi):.0f}")
         age = c["age"] + (ta - j1["t"])
         off = circ(got, sod((ta + tb) / 2))
-        if age >= 2.5 and off < 2:
+        if age >= 2.5 and off < 2 and c["date"] == today:
             wrong = False
             notes.append(f"{c['win']}: only {off:.0f} s off")
-        notes.append(f"{off:.0f}s")
-    return readable, matched, wrong, f"{len(j1['clocks'])} clocks; " + " ".join(notes), img
+        notes.append(f"{off:.0f}s {c['date']}")
+    return readable, matched, wrong, f"{len(j1['clocks'])} clocks; " + " ".join(notes), img, stuck, inks
 
 
 def schedule_ok(samples):
     """Counts against the schedule, away from the moments a clock is due (0.6 s either side)."""
     bad = []
+    plan = births(COUNT)
     for rel, wins, j in samples:
         due = rel / INTERVAL
         if abs(due - round(due)) * INTERVAL < 0.6:
             continue
-        want = min(COUNT, 2 + int(due))
+        want = 2 + sum(plan[:int(due)])
         if len(wins) != want or (j and len(j["clocks"]) != want):
             bad.append((round(rel, 1), len(wins), j and len(j["clocks"]), want))
     return not bad, bad
@@ -326,10 +370,17 @@ async def run():
         # --- one run, watched, then stopped -----------------------------------------------------
         seen = await run_and_watch(op, rfb, keylog, has_panel)
         ok, bad = schedule_ok(seen.samples)
-        check("clocks appear on schedule: 2, then +1 every 3 s, up to 5", ok and len(seen.samples) > 20,
+        check("clocks appear on schedule: 2, then 3 at 3 s, then 5 (a pair) at 6 s", ok and len(seen.samples) > 20,
               f"{len(seen.samples)} samples; off: {bad[:4]}")
         check("average of the clocks = true time, every sample (< 0.5 s)", seen.worst_avg < 0.5,
               f"worst {seen.worst_avg * 1000:.3f} ms")
+        check("every date line is the date of the time its clock shows", not seen.bad_dates, str(seen.bad_dates[:3]))
+        check("one clock stuck at Thu 1 Jan 1970 00:00:00, every sample",
+              seen.stuck_seen >= len(seen.samples) - 2 and not seen.stuck_moved, str(seen.stuck_moved[:3]))
+        check("some clock runs backwards", bool(seen.backwards), str(seen.backwards))
+        span = max(seen.years) - min(seen.years) if seen.years else 0
+        check("the years span centuries (1970, ~2083, the far pair)", span >= 500 and 1970 in seen.years,
+              str(sorted(seen.years)))
         check("the effect's true time is this machine's time (file <= 2.5 s old)", seen.worst_fresh < 2.5,
               f"oldest {seen.worst_fresh:.2f} s")
         check("every clock older than 2.5 s is wrong by 2 s or more", not seen.not_wrong, str(seen.not_wrong[:3]))
