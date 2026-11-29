@@ -22,8 +22,12 @@ calculator and Firefox, a half-typed command, workspace 2 is showing and Caps Lo
 
 --verify checks what the volunteer would see and use, and what the phones would see: only the
 notes and one terminal, where the start-up put them, the notes focused and back to the starting
-text, a key typed through the desktop's VNC path landing in the notes, nothing drifting or
-frozen, and a fresh round with every wallet at 50.
+text, a key typed through the desktop's VNC path landing at the top of the notes (then undone),
+nothing drifting or frozen, and a fresh round with every wallet at 50. --verify --paused expects
+the audience paused, after tools/demo reset --paused.
+
+tools/mvp test runs tools/demo reset after --mess even when --mess fails, because --mess wrecks
+the shared desktop whatever its checks say, and once more at the end.
 """
 import asyncio
 import json
@@ -37,7 +41,7 @@ import aiohttp
 from yarl import URL
 
 sys.path.insert(0, "/opt/oos/tests")
-from e2e import SERVER, Client, Rfb, check, operator, results, x  # noqa: E402
+from e2e import ENV, SERVER, Client, Rfb, check, operator, results, x  # noqa: E402
 
 BASELINE = "/tmp/oos-reset-baseline.json"
 NOTES = "/home/demo/notes.txt"
@@ -120,6 +124,15 @@ def type_into(wid, text):
     x("xdotool", "type", "--delay", "15", text)
 
 
+def clipboard():
+    """The CLIPBOARD selection, trailing newlines kept (x() strips them)."""
+    try:
+        return subprocess.run(["xclip", "-o", "-selection", "clipboard"], env=ENV, capture_output=True,
+                              text=True, timeout=3).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
 def gsettings(code):
     """Run Gio code as the desktop user, in the session (Mousepad keeps its state in dconf)."""
     return subprocess.run(["python3", "-c", "from gi.repository import Gio\n" + code], env=session_env(),
@@ -142,6 +155,7 @@ def mess_desktop():
         x("xdotool", "key", "ctrl+s")
         time.sleep(0.5)
         x("xdotool", "type", "--delay", "15", "and unsaved words")
+        x("xdotool", "key", "ctrl+End")                 # the cursor left at the end, not the top
         check("mess: notes.txt saved with other text, more typed unsaved",
               wait_for(lambda: open(NOTES).read() != START and any(w[3].startswith("*") for w in notes_windows()), 3))
         x("wmctrl", "-ir", hex(int(notes[0][0])), "-b", "add,maximized_vert,maximized_horz")
@@ -185,6 +199,7 @@ async def mess_game(held):
     await op.call(t="op.test_mode", on=False)
     await op.clear()
     await op.call(t="op.reset_round")
+    await op.call(t="op.pause", on=False)                # an operator may have left phones paused
     menu = {m["effect"]: m for m in snap["menu"]}
 
     phone = await Client("player").open()
@@ -255,18 +270,25 @@ def verify_desktop(base):
     frozen = wait_for(lambda: not frozen_demo_processes(), 1.5)
     check("no app of the volunteer's is frozen", frozen, str(frozen_demo_processes()))
     if notes:
-        # A key typed through the desktop's own VNC path, as the volunteer types, lands in the notes.
+        # A key typed through the desktop's own VNC path, as the volunteer types, lands in the notes,
+        # at the top of the text, where a fresh boot has the cursor (--mess left it at the end).
         rfb = Rfb()
         rfb.tap(XK_Z)
         typed = wait_for(lambda: any(w[3].startswith("*") for w in notes_windows()), 3)
         check("a key typed on the desktop lands in the notes", typed)
+        if typed:
+            x("xdotool", "key", "--clearmodifiers", "ctrl+a", "ctrl+c")
+            text = wait_for(lambda: clipboard().startswith("z") and clipboard(), 2) or clipboard()
+            check("the text cursor was at the top of the notes", text == "z" + START, repr(text[:50]))
         rfb.key(XK_CTRL, True)
         rfb.tap(XK_Z)
         rfb.key(XK_CTRL, False)                          # undo it, so the notes stay as they were
-        wait_for(lambda: not any(w[3].startswith("*") for w in notes_windows()), 2)
+        undone = wait_for(lambda: not any(w[3].startswith("*") for w in notes_windows()), 3)
+        x("xdotool", "key", "--clearmodifiers", "ctrl+Home")    # drop the selection; the cursor back on top
+        check("the typed key is undone (the notes unmodified again)", undone)
 
 
-async def verify_game(sid):
+async def verify_game(sid, paused):
     op = await operator()
     snap = await op.until(lambda s: s["room"]["agent_online"] and s["menu"], 10)
     check("agent online", bool(snap))
@@ -274,8 +296,8 @@ async def verify_game(sid):
         return
     room = snap["room"]
     cooling = [m["effect"] for m in snap["menu"] if m["cooldown_ms"] > 0]
-    check("not held, audience open, no round, nothing running",
-          not room["held"] and not room["paused"] and not room["round"]["on"] and not snap["active"],
+    check("not held, audience " + ("paused" if paused else "open") + ", no round, nothing running",
+          not room["held"] and room["paused"] == paused and not room["round"]["on"] and not snap["active"],
           f"held {room['held']}, paused {room['paused']}, round {room['round']['on']}, "
           f"running {[a['effect'] for a in snap['active']]}")
     check("test mode off", not room["test_mode"] and not room.get("no_expiry"))
@@ -306,7 +328,7 @@ async def main():
             base = {}
             check("--mess ran first", False, f"no {BASELINE}")
         verify_desktop(base)
-        await verify_game(base.get("sid"))
+        await verify_game(base.get("sid"), "--paused" in sys.argv)
     else:
         print("SKIP  e2e_reset.py: tools/demo reset runs on the host, so tools/mvp test runs this as\n"
               "      e2e_reset.py --mess, tools/demo reset --target browser, e2e_reset.py --verify")

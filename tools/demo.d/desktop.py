@@ -11,12 +11,14 @@ xdotool and xset, plus python3-gi for Mousepad's settings.
 
   mode=reset   close every app window except the panel and the desktop, put ~/notes.txt back,
                reopen the notes and one terminal where the desktop's start-up puts them, and
-               focus the notes
+               focus the notes with the text cursor at the top. It FAILs if this desktop's agent
+               is not the one connected to the game server (another desktop holds the game)
   mode=check   change nothing; report the session, the agent and the windows for tools/demo check
 
 Other arguments are key=value words, so nothing needs quoting through ssh, sudo and sh:
-notes=browser|vm picks the starting text, video=<base64 URL> also opens Firefox on that page, and
-port=8080 is the game server's port, used to tell the agent's link apart from viewers.
+notes=browser|vm picks the starting text, video=<base64 URL> also opens Firefox on that page
+(http, https, or file:///path on this desktop), and port=8080 is the game server's port when the
+agent's own OOS_SERVER can't be read, used to tell the agent's link apart from viewers.
 
 It must run as root or as the desktop user. As root it first switches to the user who owns the
 XFCE session, so everything it starts and every file it writes belongs to them. The last line it
@@ -32,6 +34,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.parse
 
 # The starting text of ~/notes.txt on each desktop. Change these together with their sources.
 NOTES = {
@@ -166,9 +169,28 @@ def session_owner(table):
     return None, None
 
 
-def agent_links(table, pids, port):
-    """{agent pid: ["ip:port", ...]} of its established TCP connections to the game server's port,
-    or None for a pid whose sockets we may not look at (another user's, without CAP_SYS_PTRACE)."""
+def server_port(pid):
+    """The port in the agent's own OOS_SERVER (ws://host:port/agent), or None if its environment
+    can't be read (another user's, without CAP_SYS_PTRACE) or names none."""
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as fh:
+            items = fh.read().split(b"\0")
+    except OSError:
+        return None
+    for item in items:
+        if item.startswith(b"OOS_SERVER="):
+            url = urllib.parse.urlsplit(item[len(b"OOS_SERVER="):].decode(errors="replace"))
+            try:
+                return url.port or (443 if url.scheme in ("wss", "https") else 80)
+            except ValueError:
+                return None
+    return None
+
+
+def agent_links(pids, ports, port):
+    """{agent pid: ["ip:port", ...]} of its established TCP connections to the game server's port
+    (its own OOS_SERVER's, from ports, else port), or None for a pid whose sockets we may not look
+    at (another user's, without CAP_SYS_PTRACE)."""
     rows = {}
     for path in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
@@ -187,7 +209,7 @@ def agent_links(table, pids, port):
         except OSError:
             out[pid] = None
             continue
-        peers = []
+        peers, want = [], ports.get(pid) or port
         for fd in fds:
             try:
                 target = os.readlink(f"/proc/{pid}/fd/{fd}")
@@ -195,7 +217,7 @@ def agent_links(table, pids, port):
                 continue
             if target.startswith("socket:[") and target[8:-1] in rows:
                 peer = decode_addr(rows[target[8:-1]])
-                if peer and peer.rsplit(":", 1)[1] == str(port):
+                if peer and peer.rsplit(":", 1)[1] == str(want):
                     peers.append(peer)
         out[pid] = peers
     return out
@@ -484,8 +506,11 @@ def reset(d, table, protected, uid, text, video):
     fox = None
     if video:
         browser = shutil.which("firefox-esr", path=d.env.get("PATH")) or shutil.which("firefox", path=d.env.get("PATH"))
+        local = urllib.parse.unquote(urllib.parse.urlsplit(video).path) if video.startswith("file:") else None
         if not browser:
             problem("Firefox is not installed, so the video cannot open")
+        elif local is not None and not os.path.isfile(local):
+            problem(f"the video {local} is not a file {d.user.pw_name} can open on this desktop")
         else:
             d.launch([browser, video])
             fox = wait_for(lambda: next((w for w in d.windows() if is_firefox(w)), None), 25.0, 0.25)
@@ -501,9 +526,15 @@ def reset(d, table, protected, uid, text, video):
             return d.active() == notes["id"]
         if not wait_for(focused, 3.0, 0.3):
             problem("could not focus the notes window")
+        else:
+            # Mousepad remembers where the cursor was in each file, so after a kill it can come
+            # back at the end. Put it at the top, where a fresh boot has it.
+            rc, out = d.run("xdotool", "key", "--clearmodifiers", "ctrl+Home")
+            if rc != 0:
+                problem("could not move the text cursor to the top of the notes: " + out.strip()[-200:])
     opened = (["notes.txt in Mousepad"] if notes else []) + (["a terminal"] if term else []) + \
              (["Firefox"] if fox else [])
-    say("opened " + ", ".join(opened) + ("; the notes have the focus" if notes else ""))
+    say("opened " + ", ".join(opened) + ("; the notes have the focus, the cursor at the top" if notes else ""))
     return closed
 
 
@@ -544,10 +575,10 @@ def inspect(d, protected, text, video=None):
             "notes_window": bool(notes), "terminals": len(terms), "firefox": len(foxes)}
 
 
-def report_agent(agents, port):
+def report_agent(agents):
     """Is the game's agent here, and is it this desktop that holds the game?"""
     if not agents:
-        problem("no agent is running on this desktop")
+        problem("no agent is running on this desktop, so another desktop holds the game")
     for entry in agents:
         who = f"pid {entry['pid']}, as {entry['user']}"
         if entry.get("server"):
@@ -556,8 +587,8 @@ def report_agent(agents, port):
         elif entry.get("server") is None:
             print(f"  ok    the agent runs here ({who}); its connection could not be inspected", flush=True)
         else:
-            problem(f"the agent runs here ({who}) but is not connected to the game server's port {port}: "
-                    "another desktop holds the game, or it is still reconnecting")
+            problem(f"the agent runs here ({who}) but is not connected to the game server's port "
+                    f"{entry['port']}: another desktop holds the game, or it is still reconnecting")
 
 
 def user_name(uid):
@@ -573,15 +604,16 @@ def main():
     text = NOTES.get(args.get("notes", "browser"), NOTES["browser"])
     port = int(args.get("port") or 8080)
     video = base64.b64decode(args["video"]).decode() if args.get("video") else ""
-    if video and not video.startswith(("http://", "https://")):
-        problem("--video needs an http:// or https:// address")
+    if video and not video.startswith(("http://", "https://", "file:///")):
+        problem("--video needs an http:// or https:// address, or file:///path")
         video = ""
     result = {"mode": mode, "ok": False}
 
     table = procs()
     wm_pid, uid = session_owner(table)
     agents = agent_pids(table)
-    links = agent_links(table, agents, port)              # as root first: a root agent's sockets
+    ports = {p: server_port(p) for p in agents}           # as root first: a root agent's
+    links = agent_links(agents, ports, port)
     result["agent"] = [{"pid": p, "user": user_name(table[p][0])} for p in agents]
     if wm_pid is None:
         problem("no XFCE session on this desktop (xfwm4 is not running)")
@@ -598,11 +630,14 @@ def main():
         print("RESULT " + json.dumps(result), flush=True)
         return 1
     os.chdir(user.pw_dir)
-    for pid, peers in agent_links(table, agents, port).items():   # and as the user: theirs
+    for pid in agents:                                    # and as the user: theirs
+        ports[pid] = ports[pid] or server_port(pid)
+    for pid, peers in agent_links(agents, ports, port).items():
         if peers is not None:
             links[pid] = peers
     for entry in result["agent"]:
         entry["server"] = links.get(entry["pid"])
+        entry["port"] = ports.get(entry["pid"]) or port
     try:
         d = Desktop(user, wm_pid)
     except (OSError, RuntimeError) as exc:
@@ -619,13 +654,16 @@ def main():
 
     try:
         if mode == "reset":
+            # A clean desktop is no use if another desktop's agent holds the game: the trolls
+            # would land there. This FAILs, and tools/demo then keeps the game held.
+            report_agent(result["agent"])
             result["closed"] = reset(d, procs(), descendants(procs(), agents), uid, text, video)
             time.sleep(0.3)
             seen = inspect(d, descendants(procs(), agents), text, bool(video))
             for issue in seen["issues"]:
                 problem(issue)
         else:
-            report_agent(result["agent"], port)
+            report_agent(result["agent"])
             seen = inspect(d, protected, text)
             for issue in seen["issues"]:
                 print("  WARN  desktop: " + issue + " (tools/demo reset)", flush=True)

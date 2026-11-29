@@ -9,12 +9,15 @@ from the container's own environment, so no token is passed around. It needs onl
 the server needs too. It does not import tests/e2e.py: the image may be older than this file.
 
   mode=stop    STOP ALL (which holds the game, so phones and the round can't start anything while
-               the desktop is reset), end the round, test mode off (unless test_mode=1), audience
-               open, then wait until nothing runs
+               the desktop is reset), end the round, test mode off (unless test_mode=1), then wait
+               until nothing runs
   mode=open    reset the round (wallets, cooldowns, the challenge's recharge, unlocks; again if
-               an effect's late end re-armed a cooldown), test mode on if test_mode=1, Resume,
-               then check every part from the snapshots
-  mode=check   change nothing; report the state for tools/demo check
+               an effect's late end re-armed a cooldown) and test mode on if test_mode=1, and
+               check every part from the snapshots while the game is still held, so a phone that
+               buys the moment it reopens can't fail the check. Only then open the audience
+               (or pause it, with paused=1) and Resume
+  mode=check   change nothing; report the state for tools/demo check (paused=1: a paused
+               audience is expected)
 
 Result codes are not trusted on their own: STOP ALL and Resume answer "ok" whether or not the agent
 heard them, so each step is checked against the snapshots the server sends.
@@ -122,8 +125,6 @@ async def stop(op, want_test_mode):
         await expect(op, "ending the round", {"t": "op.round", "on": False})
     if (before["test_mode"] or before["no_expiry"]) and not want_test_mode:
         await expect(op, "switching test mode off", {"t": "op.test_mode", "on": False})
-    if before["paused"]:
-        await expect(op, "opening the audience", {"t": "op.pause", "on": False})
     snap = await op.until(lambda s: not s["active"] and s["room"]["held"], 6)
     if snap is None:
         left = describe(op.snap)["active"] if op.snap else ["?"]
@@ -135,33 +136,33 @@ async def stop(op, want_test_mode):
         what.append("ended the round")
     if (before["test_mode"] or before["no_expiry"]) and not want_test_mode:
         what.append("test mode off")
-    if before["paused"]:
-        what.append("audience reopened")
     what.append("game held while the desktop resets")
     say("; ".join(what))
     return before
 
 
-async def open_game(op, want_test_mode):
+def fresh(s):
+    """Nothing running, nothing cooling down, unlocks locked again."""
+    return (not s["active"] and s["room"].get("trolls", 0) == 0
+            and all(m.get("cooldown_ms", 0) == 0 for m in s["menu"]))
+
+
+async def open_game(op, want_test_mode, want_paused):
     snap = await op.until(lambda s: s["room"]["agent_online"], 6)
     if snap is None:
         problem("the agent is offline: the game can't be resumed")
         return
+    # Reset and check while the game is still held: no phone can buy and the round loop fires
+    # nothing, so what is checked here is what the reset did.
     await expect(op, "resetting the round", {"t": "op.reset_round"})
     if want_test_mode and not snap["room"]["test_mode"]:
         await expect(op, "switching test mode on", {"t": "op.test_mode", "on": True})
-    await expect(op, "resuming", {"t": "op.resume"})
-    ready = lambda s: (not s["room"]["held"] and not s["active"]          # noqa: E731
-                       and all(m.get("cooldown_ms", 0) == 0 for m in s["menu"]))
-    snap = await op.until(ready, 4)
+    snap = await op.until(fresh, 4)
     if snap is None and op.snap is not None and any(m.get("cooldown_ms", 0) for m in op.snap["menu"]):
         await op.call(t="op.reset_round")                 # an effect's end arrived after the reset
-        snap = await op.until(ready, 3)
-    snap = snap or op.snap
-    state = describe(snap)
+        snap = await op.until(fresh, 3)
+    state = describe(snap or op.snap)
     for bad, text in ((not state["agent_online"], "the agent is offline"),
-                      (state["held"], "the game is still held (STOP ALL)"),
-                      (state["paused"], "the audience is still paused"),
                       (state["round"], "a round is still running"),
                       (bool(state["active"]), "trolls are still running: " + ", ".join(state["active"])),
                       (state["test_mode"] != want_test_mode,
@@ -172,11 +173,31 @@ async def open_game(op, want_test_mode):
                       (state["menu"] == 0, "the agent offers no trolls")):
         if bad:
             problem(text)
+    if problems:
+        say("the game stays held (STOP ALL): run tools/demo reset again, or Resume in the operator panel")
+        return state
+
+    if state["paused"] != want_paused:
+        await expect(op, "pausing the audience" if want_paused else "opening the audience",
+                     {"t": "op.pause", "on": want_paused})
+    await expect(op, "resuming", {"t": "op.resume"})
+    # A phone may buy the moment the game reopens, so from here only the hold and the audience count.
+    snap = await op.until(lambda s: s["room"]["agent_online"] and not s["room"]["held"]
+                          and s["room"]["paused"] == want_paused, 3) or op.snap
+    after = describe(snap)
+    for bad, text in ((not after["agent_online"], "the agent went offline"),
+                      (after["held"], "the game is still held (STOP ALL)"),
+                      (after["paused"] != want_paused,
+                       "the audience is " + ("still paused" if after["paused"] else "open, not paused"))):
+        if bad:
+            problem(text)
     if not problems:
+        audience = ("audience PAUSED: Open audience in the operator panel when the judge is ready"
+                    if want_paused else "open to phones")
         say(f"fresh round: every wallet back to {WALLET_START}, no cooldowns, unlocks locked again, "
-            f"test mode {'ON' if want_test_mode else 'off'}, open to phones "
+            f"test mode {'ON' if want_test_mode else 'off'}, {audience} "
             f"({state['menu']} trolls on the menu, {state['players']} phone(s) connected)")
-    return state
+    return after
 
 
 def report(ok, good, bad, level="FAIL"):
@@ -188,7 +209,7 @@ def report(ok, good, bad, level="FAIL"):
         print(f"  {level:<5} " + bad, flush=True)
 
 
-async def check(op, want_test_mode):
+async def check(op, want_test_mode, want_paused=False):
     snap = await op.until(lambda s: s["room"]["agent_online"], 3) or op.snap
     s = describe(snap)
     report(True, "the game server answers", "")
@@ -197,7 +218,11 @@ async def check(op, want_test_mode):
     report(s["test_mode"] == want_test_mode, "test mode " + ("on, as asked" if want_test_mode else "off"),
            "test mode is " + ("off" if want_test_mode else "ON: everything is free and nothing times out"))
     report(not s["held"], "not held", "the game is held (STOP ALL or the panic keys): Resume, or tools/demo reset")
-    report(not s["paused"], "the audience is open", "the audience is paused: phones can't buy")
+    if want_paused:
+        report(s["paused"], "the audience is paused, as asked: Open audience in the operator panel when the judge is ready",
+               "the audience is open: phones can troll the desktop before the judge starts", "WARN")
+    else:
+        report(not s["paused"], "the audience is open", "the audience is paused: phones can't buy")
     report(not s["round"], "no round running", "a round is already running")
     report(not s["active"], "no troll running", f"{len(s['active'])} troll(s) running: " + ", ".join(s["active"]))
     report(not s["trolls"] and not s["cooling"], "the round is fresh (no unlocks, no cooldowns)",
@@ -216,6 +241,7 @@ async def check(op, want_test_mode):
 async def main():
     args = dict(word.partition("=")[::2] for word in sys.argv[1:])
     mode, want_test_mode = args.get("mode", "check"), args.get("test_mode") == "1"
+    want_paused = args.get("paused") == "1"
     result = {"mode": mode, "public_url": os.environ.get("OOS_PUBLIC_URL", "")}
     if not TOKEN:
         problem("OOS_OPERATOR_TOKEN is not set in the control server's container")
@@ -231,9 +257,9 @@ async def main():
                 if mode == "stop":
                     result["before"] = await stop(op, want_test_mode)
                 elif mode == "open":
-                    result["after"] = await open_game(op, want_test_mode)
+                    result["after"] = await open_game(op, want_test_mode, want_paused)
                 else:
-                    result["state"] = await check(op, want_test_mode)
+                    result["state"] = await check(op, want_test_mode, want_paused)
             except (OSError, aiohttp.ClientError, asyncio.TimeoutError, ConnectionError) as exc:
                 problem(f"lost the game server: {exc}")
             finally:
