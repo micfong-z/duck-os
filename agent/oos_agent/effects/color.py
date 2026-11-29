@@ -91,6 +91,55 @@ def _painted(before: Optional[list], now: Optional[list]) -> bool:
     return moved >= 0.9 * len(colourful)
 
 
+def _live(timeout: float = 0.6) -> bool:
+    """Does the compositor show a window's contents changing? picom's glx backend draws a window
+    once but never refreshes it on some X servers (the Mac's Docker VM: a dummy screen and software
+    GL), so typing, the clocks and everything else froze; xrender keeps up there. The test: map a
+    tiny window in the bottom-right corner, wait for it to show, change its colour, and look for the
+    change. If the screen cannot be read, the answer is yes: never hold a start."""
+    try:
+        from Xlib import X, display as xdisplay
+        d = xdisplay.Display()
+        try:
+            scr = d.screen()
+            root = scr.root
+            g = root.get_geometry()
+            n = 8
+            x, y = g.width - n - 4, g.height - n - 4
+
+            def grab():
+                return root.get_image(x, y, n, n, X.ZPixmap, 0x00FFFFFF).data
+
+            def changes(old) -> Optional[bytes]:
+                end = time.monotonic() + timeout
+                while time.monotonic() < end:
+                    now = grab()
+                    if now != old:
+                        return now
+                    time.sleep(0.04)
+                return None
+            before = grab()
+            win = root.create_window(x, y, n, n, 0, scr.root_depth, X.InputOutput, X.CopyFromParent,
+                                     background_pixel=0xFF00FF, override_redirect=True)
+            try:
+                win.map()
+                d.sync()
+                shown = changes(before)
+                if shown is None:                       # not even drawn once (or the corner was magenta)
+                    return False
+                win.change_attributes(background_pixel=0x00FF00)
+                win.clear_area()                        # new contents in the same window: a refresh
+                d.sync()
+                return changes(shown) is not None
+            finally:
+                win.destroy()
+                d.sync()
+        finally:
+            d.close()
+    except Exception:
+        return True
+
+
 async def _until(predicate, timeout: float) -> bool:
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -109,6 +158,7 @@ class Compositor:
         self.user = None
         self.was_on: Optional[str] = None       # xfwm4's use_compositing before we changed it
         self.files: list = []
+        self.backend = ""                       # "glx" (the shader) or "xrender" (inverted colours)
 
     def _xfwm(self, *args: str) -> subprocess.CompletedProcess:
         return run_as(self.user, XFWM_COMPOSITING + list(args))
@@ -171,21 +221,35 @@ class Compositor:
                                                     # keyword falls back to the swap shader instead)
             os.chmod(plain, 0o644)
             self.files = [path, logpath, plain]
-            before = await asyncio.to_thread(_sample)
-            self.proc = spawn(self.user, ["picom", "--config", "/dev/null", "--backend", "glx",
-                                          "--window-shader-fg", path,
-                                          "--window-shader-fg-rule", f"{plain}:class_i = 'oos-{SHADED_COPY}'",
-                                          "--no-fading-openclose",
-                                          "--log-file", logpath, "--log-level", "warn"])
-            if not await _until(lambda: _cm_owner() != 0 or self.proc.poll() is not None, 5.0) \
-                    or self.proc.poll() is not None:
-                raise RuntimeError("picom did not start: " + self._last_log())
-            # picom takes the screen before it has painted it. With no shader cache yet (the first
-            # start on a fresh machine) the old picture, then black, stays up for about 0.15 s, and a
-            # frozen screen copied then keeps it. Wait for the recoloured frame; nothing when warm.
-            if not await _until(lambda: self.proc.poll() is not None or _painted(before, _sample()),
-                                FIRST_FRAME_S):
-                log.warning("picom has not painted its first frame after %.1f s; going on", FIRST_FRAME_S)
+            # glx runs the shader. Where glx stops repainting after its first frame (the Mac's Docker
+            # VM froze), xrender takes over: it cannot run a shader, so it inverts every colour instead.
+            for backend in ("glx", "xrender"):
+                before = await asyncio.to_thread(_sample)
+                argv = ["picom", "--config", "/dev/null", "--backend", backend]
+                if backend == "glx":
+                    argv += ["--window-shader-fg", path,
+                             "--window-shader-fg-rule", f"{plain}:class_i = 'oos-{SHADED_COPY}'"]
+                else:
+                    argv += ["--invert-color-include", f"class_i != 'oos-{SHADED_COPY}'"]
+                argv += ["--no-fading-openclose", "--log-file", logpath, "--log-level", "warn"]
+                self.proc = spawn(self.user, argv)
+                if not await _until(lambda: _cm_owner() != 0 or self.proc.poll() is not None, 5.0) \
+                        or self.proc.poll() is not None:
+                    raise RuntimeError("picom did not start: " + self._last_log())
+                # picom takes the screen before it has painted it. With no shader cache yet (the first
+                # start on a fresh machine) the old picture, then black, stays up for about 0.15 s, and a
+                # frozen screen copied then keeps it. Wait for the recoloured frame; nothing when warm.
+                if not await _until(lambda: self.proc.poll() is not None or _painted(before, _sample()),
+                                    FIRST_FRAME_S):
+                    log.warning("picom has not painted its first frame after %.1f s; going on", FIRST_FRAME_S)
+                if backend == "xrender" or await asyncio.to_thread(_live):
+                    self.backend = backend
+                    if backend == "xrender":
+                        log.warning("picom's glx backend froze the screen here; colours are inverted (xrender)")
+                    break
+                proc, self.proc = self.proc, None
+                await asyncio.to_thread(kill_group, proc)
+                await _until(lambda: _cm_owner() == 0, 2.0)
         except Exception:
             await self.stop()
             raise
