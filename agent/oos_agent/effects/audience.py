@@ -14,24 +14,23 @@ can; Xvnc and the dummy driver cannot), a fact fixed for the agent's life. A mar
 while the screen is turned, so an agent that died with it on is put right by the next one.
 
 Backwards typing sends a Left arrow after every character typed, so the next one lands in front of
-it: type "hello", read "olleh". It watches InputState.map_key (wrapped on the instance while the
-effect is on, and put back by stop) and sends the arrow through XTEST with xdotool, a little after
-the character itself, key lag included. Shortcuts are left alone, as map_key leaves them, and so
-are the resync challenge's keys, which never reach map_key.
+it: type "hello", read "olleh". It only sets InputState.after_key (Kkabir's hook, #107): the input
+source sends the arrow through the same queue as the character, key lag included, so it can never
+overtake it, lets Shift go around it (Shift+Left would select), and adds nothing after a
+shortcut, Enter or an arrow. reset() clears the field, so STOP ALL and panic undo it too.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import re
 import shutil
 import subprocess
 import tempfile
-from typing import Callable, List, Optional
+from typing import List
 
 from ..core import Effect
-from ..inputpipe import SHORTCUT_MODIFIERS, InputState
+from ..inputpipe import InputState
 from ._util import sh
 
 log = logging.getLogger("oos.audience")
@@ -39,7 +38,6 @@ log = logging.getLogger("oos.audience")
 MARKER = os.path.join(tempfile.gettempdir(), "oos-display-flip")
 # "Virtual-1 connected primary 1280x720+0+0 (normal left inverted right x axis y axis) 308mm x 185mm"
 OUTPUT = re.compile(r"^(\S+) connected\b[^(]*\(([^)]*)\)", re.M)
-LEFT_AFTER_S = 0.015            # the arrow follows its character by this much, past any key lag
 
 
 def rotatable(xrandr_q: str) -> List[str]:
@@ -68,11 +66,9 @@ def repair() -> None:
 
 
 def effects(state: InputState) -> list:
-    """What build() lists. Backwards typing wherever xdotool is; Upside down only where the X
-    server can rotate its screen, which it either can or cannot for as long as it runs."""
-    out: list = []
-    if shutil.which("xdotool"):
-        out.append(ReverseTyping(state))
+    """What build() lists. Backwards typing everywhere; Upside down only where the X server can
+    rotate its screen, which it either can or cannot for as long as it runs."""
+    out: list = [ReverseTyping(state)]
     if shutil.which("xrandr"):
         repair()
         if rotatable(_xrandr("-q")):
@@ -110,9 +106,7 @@ class ScreenFlip(Effect):
                 pass
 
 
-def typed(keysym: int) -> bool:
-    """A key that puts one character at the cursor: printable ASCII or Latin-1."""
-    return 0x20 <= keysym <= 0x7E or 0xA0 <= keysym <= 0xFF
+XK_LEFT = 0xFF51
 
 
 class ReverseTyping(Effect):
@@ -123,37 +117,9 @@ class ReverseTyping(Effect):
 
     def __init__(self, state: InputState):
         self.state = state
-        self._wrapped: Optional[Callable[[int, bool], int]] = None
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._tasks: set = set()
 
     async def start(self, params):
-        if self._wrapped:
-            return
-        self._loop = asyncio.get_running_loop()
-        inner = self.state.map_key                  # the bound method, or another wrapper
-
-        def map_key(keysym: int, down: bool) -> int:
-            shortcut = bool((self.state._raw_down - self.state._swallowed) & SHORTCUT_MODIFIERS)
-            out = inner(keysym, down)
-            if down and typed(out) and not shortcut:
-                delay = self.state.key_delay_ms / 1000 + LEFT_AFTER_S
-                self._loop.call_soon_threadsafe(self._loop.call_later, delay, self._left)
-            return out
-
-        self._inner, self._wrapped = inner, map_key
-        self.state.map_key = map_key                # on the instance: the class is untouched
-
-    def _left(self) -> None:
-        if not self._wrapped:
-            return                                  # stopped while this arrow was waiting
-        task = self._loop.create_task(sh("xdotool", "key", "--clearmodifiers", "Left"))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self.state.after_key = [XK_LEFT]
 
     async def stop(self):
-        wrapped, self._wrapped = self._wrapped, None
-        if wrapped and self.state.__dict__.get("map_key") is wrapped:
-            del self.state.__dict__["map_key"]      # back to the class's own map_key
-        elif wrapped:
-            log.warning("map_key was wrapped again over ours; leaving that wrapper in place")
+        self.state.after_key = []
