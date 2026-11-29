@@ -436,3 +436,16 @@ Don't:
 - **Font.** The pages carry Fredoka as a data URI, which keeps them single files (the structure spec allows data URIs) and costs about 85 KB a page. The structure spec's shared rule still says "no web fonts": the team lead has to agree to amend that line to "no fonts fetched from the network; an embedded font is allowed". If the lead says no, delete the `@font-face` rule in `shared.css`; the pages then use the system stack and nothing clips (checked with the font removed).
 - **Fixtures.** `loadFixture` and the board's QR image use `FIXTURE_BASE = "fixtures/"`, relative to the page. Nothing changes when the files move to `web/`.
 - **Still to check on real hardware:** the Cyrillic labels in DejaVu Sans on the Linux stage browser (open `board.html?fixture=challenge_failed` there once; `textLength` pins the widths, the letter shapes will differ from macOS), 320 px in a phone emulator after `pinPageWidth` is gone, and the 20 s Join switch and 3 s announcement against a running server. None of these could be run from the design workspace.
+
+## Added during the build
+
+These came in after the design was signed off; the pages implement them.
+
+- **Colour swap duck** (`display.color_swap`): magenta head, sky body, green bill, holding up a six-slice colour wheel that turns once every 7 s (off under reduced motion). Short copy "Colours go wrong".
+- **Room cap.** The snapshot's `room.cap` is the number of effects that may run at once right now (`max_concurrent`, or 8 during a round). Fullness is shown against it: "3 of 8" during a round, never a false "full 3 of 3".
+- **The nuke is locked until 5 trolls have run** (server issue 59): until then the console card is not in the menu. When it appears after being absent, it slides in under a "NUKE UNLOCKED" stamp for about 2 s (a still stamp under reduced motion). Fixture still: `&nuke=unlock`.
+- **The nuke has the screen** (issue 60): while `terminal.fake_rm` runs, the desktop refuses anything new, so every phone card reads "wait / after the nuke" and a tap explains instead of sending. The other running trolls carry `paused: true`: the board greys their duck and adds a "paused for the nuke" tag beside the by-line (their timers keep running), the phone card reads "ON / paused", and the operator row gets the same tag. Fixture: `nuke_paused`.
+- **Link states on the phone:** "Room full" (the server refused a join with 429: retrying with backoff) and "Cookies off" (a phone that blocks cookies cannot keep a session: it stops after 3 failed joins and says so) join connecting and reconnecting.
+- **STOP ALL fallback.** If `POST /api/op/stop_all` fails or returns 401 while the operator's socket is open, the same tap also sends `op.stop_all` over the socket. The operator cookie lasts a day and is renewed on every operator socket handshake.
+- **The board's `?desktop=` stage view is gone**: the board is a standalone full-screen page on its own display; the desktop has its own address.
+

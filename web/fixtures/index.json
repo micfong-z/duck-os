@@ -83,5 +83,10 @@
   "name": "crowded",
   "title": "Full house, long text",
   "notes": "287 phones, the longest names and feed lines, cooldowns and a full cap at once."
+ },
+ {
+  "name": "nuke_paused",
+  "title": "rm -rf / playing, others paused",
+  "notes": "The nuke has the screen: the other trolls are paused (timers still run) and every buy waits until it ends."
  }
 ]

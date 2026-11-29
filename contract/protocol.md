@@ -63,7 +63,7 @@ Times in a `snapshot` are relative (`remaining_ms`, `cooldown_ms`), measured whe
 
 ## Operator (`POST /api/op/login`, then `GET /ws?role=operator`; or a bearer token)
 
-`op.stop_all`, `op.resume`, `op.pause {on}`, `op.fire {effect, params?, ttl_ms?}`, `op.disable {activation}`, `op.reset_round` (wallets, cooldowns, the challenge cooldown and the troll count that unlocks locked trolls), `op.config {max_concurrent?, round_step_s?}`, `op.round {on}`, `op.challenge` (the same as the volunteer pressing F9), and the temporary `op.test_mode {on}` (free purchases and re-syncs; effects stay on if the agent allows it). A `snapshot`'s `room` carries `test_mode` and `no_expiry`. `POST /api/op/stop_all` does the same as `op.stop_all` over plain HTTP.
+`op.stop_all`, `op.resume`, `op.pause {on}`, `op.fire {effect, params?, ttl_ms?}`, `op.disable {activation}`, `op.reset_round` (wallets, cooldowns, the challenge cooldown and the troll count that unlocks locked trolls), `op.config {max_concurrent?, round_step_s?}`, `op.round {on}`, `op.challenge` (the same as the volunteer pressing F9), and the temporary `op.test_mode {on}` (free purchases and re-syncs; effects stay on if the agent allows it). A `snapshot`'s `room` carries `test_mode` and `no_expiry`, and `cap`: the number of effects that may run at once right now (`max_concurrent`, or 8 during a round). Pages should show fullness against `cap`, not `max_concurrent`. `POST /api/op/stop_all` does the same as `op.stop_all` over plain HTTP.
 
 ## Rounds and the resync challenge
 

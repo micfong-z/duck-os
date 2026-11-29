@@ -197,6 +197,18 @@ feed(s, "Patient Dugong unleashed BACKSPACE BETRAYAL (15 s)", "Mellow Quokka unl
      "Dead-man switch ended Stuttering app")
 add("crowded", "Full house, long text", "287 phones, the longest names and feed lines, cooldowns and a full cap at once.", s)
 
+# --- rm -rf / has the screen ---------------------------------------------------------------
+s = base("busy")
+s["room"]["players"] = 96
+s["room"]["trolls"] = 7
+s["you"] = {"nick": "Giddy Quokka", "credits": 64}
+active_from_menu(s, [("input.key_lag", "Calm Heron", 9_000), ("window.drift", "Brave Ibis", 14_000), ("terminal.fake_rm", "Sleepy Walrus", 41_000)])
+for a in s["active"]:
+    a["paused"] = a["effect"] != "terminal.fake_rm"
+s["room"]["cap"] = s["room"]["max_concurrent"]
+feed(s, "Calm Heron unleashed KEYBOARD LAG (15 s)", "Brave Ibis unleashed DRIFTING WINDOW (20 s)", "Sleepy Walrus unleashed RM -RF / (50 s)")
+add("nuke_paused", "rm -rf / playing, others paused", "The nuke has the screen: the other trolls are paused (timers still run) and every buy waits until it ends.", s)
+
 for fx in fixtures:
     (HERE / f"{fx['name']}.json").write_text(json.dumps(fx, indent=1) + "\n")
 (HERE / "index.json").write_text(json.dumps([{"name": f["name"], "title": f["title"], "notes": f["notes"]} for f in fixtures], indent=1) + "\n")

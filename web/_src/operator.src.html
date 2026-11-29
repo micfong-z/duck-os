@@ -104,6 +104,7 @@ html { background:var(--denim-deep); }
 .ans.no { background:var(--coral-soft); } .ans.ok { background:var(--mint); } .ans.wait { padding:0; font-weight:600; color:inherit; }
 .field .ans { margin-left:6px; font-size:14px; }
 #stop small .no { display:inline-block; padding:1px 8px; border-radius:6px; background:var(--linen); color:var(--red-deep); font-weight:700; }
+.pz { display:inline-block; padding:0 .4em; border-radius:.35em; background:#17170f; color:#f7c61d; font-weight:700; white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -399,7 +400,7 @@ function render(snap, age) {
     const el = row(key, a.effect, a.name || a.effect, () => send({ t:"op.disable", activation:a.activation }, ak));
     el.querySelector("button").dataset.ans = ak;
     const m = menu.find(x => x.effect === a.effect), left = Math.max(0, (Number(a.remaining_ms) || 0) - age), an = ans(ak);
-    setHtml(el.querySelector(".m"), `<span>by ${esc(a.by == null ? "?" : a.by)}</span><span class="hot num">${isEndless(a) ? "until stopped" : secs(left) + " s left"}</span>` + (an ? ansHtml(an) : ""));
+    setHtml(el.querySelector(".m"), `<span>by ${esc(a.by == null ? "?" : a.by)}</span><span class="hot num">${isEndless(a) ? "until stopped" : secs(left) + " s left"}</span>` + (a.paused === true ? `<span class="pz">paused for the nuke</span>` : "") + (an ? ansHtml(an) : ""));
     let th = el.querySelector(".thread");
     if (!th) { th = document.createElement("div"); th.className = "thread"; th.innerHTML = "<i></i>"; el.children[1].appendChild(th); }
     th.style.setProperty("--frac", isEndless(a) ? 1 : clamp01(left / ((m && Number(m.duration_ms)) || Number(a.remaining_ms) || 1)));

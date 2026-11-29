@@ -255,7 +255,9 @@ const WHY = {
 // Codes outside the documented list that the server can pass on from the desktop's answer.
 const WHY_MORE = { agent_error:"The desktop could not do that", plugin_error:"The desktop could not start that one",
   stale_epoch:"Everything was just stopped. Try again", unknown_effect:WHY.not_available, unknown_type:"That did not work" };
-const why = code => ownKey(WHY, code) ? WHY[code] : ownKey(WHY_MORE, code) ? WHY_MORE[code] : "That did not work. Try again";
+const NUKE_BUSY = "The nuke has the screen: wait for it to finish";
+const nukeRunning = () => !!(state.snap && state.snap.active && state.snap.active.some(a => a.effect === NUKE));
+const why = code => code === "busy" && nukeRunning() ? NUKE_BUSY : ownKey(WHY, code) ? WHY[code] : ownKey(WHY_MORE, code) ? WHY_MORE[code] : "That did not work. Try again";
 const FIX_OK = "Back in sync: the oldest effect is gone.";
 // "nocookie": joins that work but whose socket is refused before it opens, again and again. The usual cause
 // is a browser that blocks cookies (the socket is let in by the session cookie the join sets).
@@ -321,7 +323,7 @@ function normalise(s) {
       price:Math.max(0, numOr(m.price, TIER_PRICE[tier])), duration_ms:Math.max(0, numOr(m.duration_ms, 0)), cooldown_ms:Math.max(0, numOr(m.cooldown_ms, 0)) }));
   }
   const active = (Array.isArray(s.active) ? s.active : []).filter(a => a && typeof a.effect === "string")
-    .map(a => Object.assign({}, a, { name:String(a.name || a.effect), by:String(a.by || ""), remaining_ms:numOr(a.remaining_ms, 0) }));
+    .map(a => Object.assign({}, a, { name:String(a.name || a.effect), by:String(a.by || ""), remaining_ms:numOr(a.remaining_ms, 0), paused:a.paused === true }));
   const feed = (Array.isArray(s.feed) ? s.feed : []).filter(f => f && f.text != null);
   const you = s.you && typeof s.you === "object" ? { nick:String(s.you.nick || ""), credits:Math.max(0, numOr(s.you.credits, 0)) } : null;
   return { room, menu, active, feed, you };
@@ -330,8 +332,10 @@ function normalise(s) {
 // One button state per effect: the structure spec's table, in priority order. Ducks and the console share it.
 function buyState(m, ctx) {
   const run = ctx.snap.active.find(a => a.effect === m.effect);
-  if (run) return { cls:"on", main:"ON", sub:isEndless(run) ? "until stopped" : secs(run.remaining_ms - ctx.age) + " s left", run };
+  if (run) return { cls:"on", main:"ON", sub:run.paused ? "paused" : isEndless(run) ? "until stopped" : secs(run.remaining_ms - ctx.age) + " s left", run };
   if (ctx.block) return { cls:"room", main:ROOM_WORD[ctx.block], sub:"hold on" };
+  // While rm -rf / plays, the desktop refuses everything new (busy): say so on every card instead of letting taps fail.
+  if (ctx.nukeOn) return { cls:"room", main:"wait", sub:"after the nuke", nuke:true };
   const cool = m.cooldown_ms - ctx.age;
   if (cool > 0) return { cls:"cool", main:secs(cool) + " s", sub:"cooling" };
   if (ctx.full) return { cls:"full", main:"full", sub:ctx.n + " of " + ctx.max };
@@ -355,7 +359,8 @@ function context() {
   // this snapshot does not say (max 0: unknown), so then nothing is refused as "full" here: the server's "busy" answers.
   const n = snap.active.length, max = room.cap != null ? room.cap : room.round && room.round.on ? 0 : room.max_concurrent;
   const block = state.link !== "ok" ? state.link : !room.agent_online ? "offline" : room.held ? "held" : room.paused ? "paused" : "";
-  return { snap, age:state.age, room, you, credits, free:!!room.test_mode, n, max, full:max > 0 && n >= max, block };
+  const nukeOn = snap.active.some(a => a.effect === NUKE);
+  return { snap, age:state.age, room, you, credits, free:!!room.test_mode, n, max, full:max > 0 && n >= max, block, nukeOn };
 }
 
 const cards = new Map();          // effect id -> element: cards are built once, so a repaint never restarts a duck
@@ -601,6 +606,7 @@ const inFlight = effect => [...ui.pending.values()].some(p => p.kind === "buy" &
 const fixPending = now => [...ui.pending.values()].some(p => p.kind === "fix" && now - p.at < RESULT_WAIT_MS);
 const justBought = effect => performance.now() - (ui.bought.get(effect) || -Infinity) < 1500;
 function refuse(m, st, ctx) {                                  // a tap on something that cannot be bought: explain, never send
+  if (st.nuke) { toast(NUKE_BUSY); return; }
   const code = ctx.block ? ROOM_CODE[ctx.block] : REFUSAL[st.cls];
   toast(LINK_TEXT[ctx.block] || why(code));
   if (st.cls === "poor") wobble(m.price);

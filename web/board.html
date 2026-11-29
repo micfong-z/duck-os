@@ -243,6 +243,10 @@ html, body { height:100%; overflow:hidden; }
 .time.endless { display:flex; align-items:center; gap:14px; font-size:clamp(36px, 20cqh, 46px); line-height:1.02; text-align:left; min-width:0; }
 .time.endless .ic { width:2.1em; height:1.6em; color:var(--crust); }
 .row.forever .ndl { display:none; }
+/* rm -rf / has the screen: the other trolls are paused (their timers keep running) */
+.row.paused .rart { filter:grayscale(.9) brightness(.9); } .row.paused .rart .dk, .row.paused .rart * { animation-play-state:paused !important; }
+.row.paused .name, .row.paused .time { opacity:.55; }
+.row .pz { display:inline-block; margin-left:.35em; padding:.02em .45em .06em; border-radius:.35em; background:var(--soot, #17170f); color:var(--hazard, #f7c61d); font-size:.82em; font-weight:700; white-space:nowrap; vertical-align:.06em; }
 .row.enter .row-in { animation:row-in .5s cubic-bezier(.2, 1.3, .4, 1) backwards; }
 .row.enter .rart .dk { animation:leap-in 1s cubic-bezier(.3, 1.5, .5, 1) backwards; }            /* a new purchase: the duck leaps in */
 @keyframes row-in { from { transform:translateY(26px) scale(.97); opacity:0; } }
@@ -1269,7 +1273,8 @@ function render(snap, age) {
     }
     const want = shown.map((a, i) => {
       const el = rowFor(a, i), m = effs.find(x => x.effect === a.effect), left = Math.max(0, bNum(a.remaining_ms) - age);
-      setHtml(el.querySelector(".by"), "by <b>" + esc(a.by) + "</b>");
+      setHtml(el.querySelector(".by"), "by <b>" + esc(a.by) + "</b>" + (a.paused === true ? ' <span class="pz">paused for the nuke</span>' : ""));
+      el.classList.toggle("paused", a.paused === true);
       const time = el.querySelector(".time"), th = el.querySelector(".thread");
       el.classList.toggle("forever", isEndless(a));
       if (isEndless(a)) { time.className = "time endless"; setHtml(time, icon("loop") + "<div>until<br>stopped</div>", "e"); th.style.setProperty("--frac", 1); }

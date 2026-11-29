@@ -430,7 +430,7 @@ class Room:
         } for a in self.active]
         snap = {"v": 1, "t": "snapshot",
                 "room": {"agent_online": self.online(), "paused": self.paused, "held": self.held,
-                         "max_concurrent": self.max_concurrent, "fix_price": FIX_PRICE,
+                         "max_concurrent": self.max_concurrent, "cap": self.concurrency_cap(), "fix_price": FIX_PRICE,
                          "test_mode": self.test_mode, "trolls": self.trolls, "no_expiry": self.test_mode and self.agent_test_mode,
                          "players": sum(1 for s in self.sockets.values() if s["role"] == "player"),
                          "round": {"on": self.round_on, "step_s": self.round_step_s,
@@ -481,6 +481,13 @@ def is_operator(request: web.Request) -> bool:
     return unsign(request.cookies.get("oos_op")) == "operator"
 
 
+OP_COOKIE_MAX_AGE = 86_400     # a day; renewed on every operator socket handshake, so an open panel never ages out
+
+
+def set_operator_cookie(response: web.StreamResponse) -> None:
+    response.set_cookie("oos_op", sign("operator"), httponly=True, samesite="Strict", max_age=OP_COOKIE_MAX_AGE)
+
+
 def join_url(request: web.Request) -> str:
     return PUBLIC_URL or f"{request.scheme}://{request.host}"
 
@@ -529,7 +536,7 @@ async def api_op_login(request: web.Request) -> web.Response:
         await asyncio.sleep(0.5)
         return web.json_response({"ok": False}, status=401)
     response = web.json_response({"ok": True})
-    response.set_cookie("oos_op", sign("operator"), httponly=True, samesite="Strict", max_age=14400)
+    set_operator_cookie(response)
     return response
 
 
@@ -559,6 +566,8 @@ async def ws_client(request: web.Request) -> web.StreamResponse:
     elif role != "board":
         return web.Response(status=400)
     ws = web.WebSocketResponse(heartbeat=20, max_msg_size=4096)
+    if role == "operator" and request.cookies.get("oos_op"):
+        set_operator_cookie(ws)            # renew the login while the panel is open (STOP ALL over HTTP needs it)
     await ws.prepare(request)
     room.sockets[ws] = {"role": role, "sid": sid}
     await ws.send_json(room.snapshot(role, sid))
