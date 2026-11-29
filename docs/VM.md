@@ -43,7 +43,7 @@ vm/up --check     # Docker backend: about a minute, ends with "all VM checks pas
 
 It types and moves the pointer through the same path a browser uses, and reads back what arrived. It checks the agent's kernel grab, key lag, off-by-one keys, Shift handling, a burst of fast typing, the mirrored pointer, that a hidden pointer stays hidden, the sound as the desktop page gets it (48 kHz stereo at the full rate, a click played in the VM arriving within a few tens of ms and, if the agent has `audio.lag`, arriving that much later while it is on), that all the trolls start, the panic keys, and that input carries on when the agent stops. It first waits for a freshly started desktop to finish opening its apps. If anything fails, the last line names it.
 
-Keep your mouse off the VM's browser tab while it runs, or close the tab: the tab's mouse reaches the VM too, and moving it can fail the pointer checks. The check warns you when a tab is connected.
+Keep your mouse off the VM's browser tab while it runs, or close the tab: the tab's mouse reaches the VM too, and moving it can fail the pointer checks. The check warns you when a tab is connected. An open tab also plays the check's test clicks, which are loud: turn the volume down.
 
 ## Commands
 
@@ -151,7 +151,7 @@ So test anything that depends on systemd, LightDM, a real sound card or x86 on t
 | Port 6081 is taken | `OOS_VM_PORT=6091 vm/up --fresh`. The VM keeps that port, and later `vm/up` runs print it |
 | `vm/user-data or vm/docker/ changed` | `vm/up --fresh`, then `vm/agent` |
 | Trolls don't show up on the VM | `vm/agent` (the browser desktop may hold the game), then `vm/agent logs`: it should say `grabbed … oos-vm-keyboard`, `grabbed … oos-vm-tablet` and `connected` |
-| No sound from the VM | Click once into the desktop page: browsers start sound only after a click there. A VM made before the sound was added needs `vm/up --fresh` (then `vm/agent`). Then `await oosAudio.stats()` in the browser console (`state` should be `running`), and `docker exec oos-vm-docker tail /var/log/oos-audio.log` |
+| No sound from the VM | Click once into the desktop page: browsers start sound only after a click there. Still nothing: reload the page and click again. A VM made before the sound was added needs `vm/up --fresh` (then `vm/agent`). Then `await oosAudio.stats()` in the browser console (`state` should be `running`), and `docker exec oos-vm-docker tail /var/log/oos-audio.log` |
 | The sound echoes | Two desktop pages are open and both play it. Close one, or add `&audio=off` to its address |
 | A character doesn't arrive | The VM has a US layout. Each character you type is sent as the US key that makes it, so anything a US keyboard has arrives as typed. Characters it lacks (Option-key symbols, accents) are dropped, and `£` arrives as `#` |
 | `refusing: this Docker shares this machine's kernel` | You're on Linux: use the QEMU guest (`vm/up` with KVM) |
