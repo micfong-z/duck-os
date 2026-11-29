@@ -65,6 +65,9 @@ log "Xorg is up on :0"
 # 5. The volunteer's session: XFCE as demo, as LightDM's autologin does in the VM. Its autostart
 #    (oos-apps, from vm/user-data) opens the notes and a terminal. A logout starts a new session.
 uid=$(id -u "$DEMO")
+# A fresh runtime dir, as logind gives each boot: /run here is the container's own layer, so it
+# keeps the last run's sockets across docker stop/start, and the waits below would pass on them.
+rm -rf "/run/user/$uid"
 mkdir -p "/run/user/$uid" && chown "$DEMO:$DEMO" "/run/user/$uid" && chmod 700 "/run/user/$uid"
 # 5a. Sound, before the session, so its apps (and the agent's audio trolls) find pipewire-pulse:
 #     there is no systemd here to start it. oos-audio runs PipeWire, WirePlumber, pipewire-pulse and

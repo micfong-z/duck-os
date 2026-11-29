@@ -1,4 +1,5 @@
-// oos-audio.js: the VM's sound in the desktop page (vm/docker only; no dependencies).
+// oos-audio.js: the VM's sound in the desktop page (vm/docker only; no dependencies; issue #68).
+// vm/docker/Dockerfile adds it to oos.html (web/desktop.html) at image build.
 //
 // The VM container has no sound card: oos-audio-stream sends what its "speakers" play as raw PCM,
 // and websockify carries it here under the token "<page token>-audio". A Worker owns the
@@ -204,8 +205,9 @@ async function start() {
     path = "script-processor";
   }
 
-  // Autoplay policy: the context may start suspended until a click or key press in this page
-  // (inside the board's iframe too). Capture phase, so noVNC's own handlers can't hide them.
+  // Autoplay policy: the context may start suspended until a click or key press in this page,
+  // also when another page embeds it in an iframe (the click must land inside the frame).
+  // Capture phase, so noVNC's own handlers can't hide them.
   const resume = () => { if (ctx.state !== "running") ctx.resume().catch(() => {}); };
   for (const t of ["pointerdown", "mousedown", "touchend", "keydown"]) {
     window.addEventListener(t, resume, { capture: true, passive: true });
