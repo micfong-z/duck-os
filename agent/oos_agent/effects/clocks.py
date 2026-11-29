@@ -81,6 +81,11 @@ ACCENTS = [(255, 176, 0), (46, 230, 166), (51, 204, 255), (255, 92, 138), (182, 
 DIGITS = {0: "abcdef", 1: "bc", 2: "abdeg", 3: "abcdg", 4: "bcfg", 5: "acdfg", 6: "acdefg", 7: "abc",
           8: "abcdefg", 9: "abcdfg"}
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+# Tried in turn if FONT is missing (the VM guest gets its fonts through dependencies), then
+# Pillow's own scalable face, so the dates and numerals never silently vanish.
+FONTS = (FONT, "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+         "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf")
 
 # Calendar arithmetic by hand (datetime covers years 1 to 9999; time.localtime and strftime differ
 # between platforms outside 1900-2038, and strftime follows the locale).
@@ -484,8 +489,8 @@ def _mix(a, b, share: float):
 def face_image(d: int, accent):
     """The parts of a clock that never move, as a Pillow RGB image: the rim in the clock's own
     colour, the dial, and the readout with every segment unlit. Drawn three times over and scaled
-    down, so the edges are smooth. A missing font only loses the numerals."""
-    from PIL import Image, ImageDraw, ImageFont
+    down, so the edges are smooth. With no font at all (see _font), only the numerals go."""
+    from PIL import Image, ImageDraw
     s = 3
     lay = layout(d)
     w, h = lay["w"], lay["h"]
@@ -503,9 +508,9 @@ def face_image(d: int, accent):
         width = round(d * s * (0.028 if long else 0.01))
         draw.line([(r + r_in * math.sin(a), r - r_in * math.cos(a)),
                    (r + r_out * math.sin(a), r - r_out * math.cos(a))], fill=INK, width=max(1, width))
+    font = _font(round(d * s * 0.13))
     try:
-        font = ImageFont.truetype(FONT, round(d * s * 0.13))
-        for n, a in ((12, 0), (3, 90), (6, 180), (9, 270)):
+        for n, a in ((12, 0), (3, 90), (6, 180), (9, 270)) if font is not None else ():
             rad = math.radians(a)
             cx, cy = r + r * 0.54 * math.sin(rad), r - r * 0.54 * math.cos(rad)
             draw.text((cx, cy), str(n), fill=INK, font=font, anchor="mm")
@@ -527,18 +532,30 @@ def face_image(d: int, accent):
 
 
 @functools.lru_cache(maxsize=8)
-def _font(px: int):
+def _font(px: int, paths=FONTS):
+    """The first of paths that loads at px pixels, else Pillow's built-in scalable face (Pillow
+    10.1 or later), else None (logged once per size)."""
     from PIL import ImageFont
+    for path in paths:
+        try:
+            return ImageFont.truetype(path, px)
+        except (OSError, ValueError):
+            pass
     try:
-        return ImageFont.truetype(FONT, px)
-    except (OSError, ValueError):
-        return None
+        font = ImageFont.load_default(px)
+        if hasattr(font, "getbbox"):
+            log.warning("clock font %s missing: using Pillow's built-in face", FONT)
+            return font
+    except (TypeError, OSError, ValueError, AttributeError):
+        pass
+    log.warning("no clock font: dates and numerals left blank")
+    return None
 
 
 def date_image(tag, text: str):
     """The date line: text in the dial's cream on the tag (a Pillow crop of the face), as tall as
     the tag allows and squeezed sideways if it is too long, so the year reads from the back of a
-    hall. A missing font leaves the tag empty."""
+    hall. With no font at all (see _font), the tag stays empty."""
     from PIL import Image, ImageDraw
     w, h = tag.size
     img = tag.copy()

@@ -187,6 +187,21 @@ def date_checks():
                 and max(ink) <= tw - th * 0.3
         check(f"date picture at d={d}: cream text, clear of the rounded ends", clear and min(inked) > 40,
               f"ink {inked}")
+        # e2e_clocks counts cream inside the tag to see a date is drawn: with the near-white accent
+        # the empty tag must count nothing there, so only the text can pass that check.
+        white = clocks.face_image(d, (232, 232, 232)).crop((tx, ty, tx + tw, ty + th))
+        inner = [(x, y) for x in range(th // 2, tw - th // 2, 2) for y in range(4, th - 4, 2)]
+        empty = white.load()
+        blank_ink = sum(min(empty[p]) > 190 for p in inner)
+        text_ink = []
+        for text in ("Thu 1 Jan 1970", "Tue 4 Jun 52"):
+            drawn = clocks.date_image(white, text).load()
+            text_ink.append(sum(min(drawn[p]) > 190 for p in inner))
+        check(f"near-white accent at d={d}: only the text is cream inside the tag",
+              blank_ink == 0 and min(text_ink) > 20, f"empty {blank_ink}, with dates {text_ink}")
+    fallback = clocks._font(20, ("/nonexistent/font.ttf",))
+    check("font: a missing font file falls back to Pillow's own face", fallback is not None
+          and fallback.getbbox("Thu 1 Jan 1970")[2] > 40, repr(fallback))
 
 
 # --- the layout --------------------------------------------------------------------------------

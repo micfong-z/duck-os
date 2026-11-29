@@ -153,10 +153,12 @@ def date_of(t, off):
 
 
 def date_ink(img, c):
-    """Cream pixels on the clock's date line, on screen."""
+    """Cream pixels inside the clock's date tag, on screen. Only the inside counts: the tag's
+    outline and rounded ends are in the clock's accent, which can be near-white (232, 232, 232)."""
     tx, ty, tw, th = layout(c["d"])["date"]
-    return sum(1 for px in range(c["x"] + tx, c["x"] + tx + tw, 2) for py in range(c["y"] + ty, c["y"] + ty + th, 2)
-               if min(pixel(img, px, py)) > 190)
+    ix, iy = th // 2, 4
+    return sum(1 for px in range(c["x"] + tx + ix, c["x"] + tx + tw - ix, 2)
+               for py in range(c["y"] + ty + iy, c["y"] + ty + th - iy, 2) if min(pixel(img, px, py)) > 190)
 
 
 def circ(a, b):
@@ -259,7 +261,7 @@ async def run_and_watch(op, rfb, keylog, has_panel):
         check(f"{at:g} s in: each readout is what the effect says it shows", matched, detail)
         check(f"{at:g} s in: each clock older than 2.5 s is visibly wrong", wrong, detail)
         check(f"{at:g} s in: the stuck clock reads 00:00:00 on screen", stuck == [0], str(stuck))
-        check(f"{at:g} s in: every clock's date line is drawn", inks and min(inks) > 40, f"cream pixels {inks}")
+        check(f"{at:g} s in: every clock's date line is drawn", inks and min(inks) > 20, f"cream pixels {inks}")
         if has_panel:
             check(f"{at:g} s in: the panel clock is blank on screen", panel_clock_ink(img) == 0,
                   f"{panel_clock_ink(img)} dark pixels where it was")
