@@ -65,6 +65,7 @@ public="$(env_get OOS_PUBLIC_URL)"; public="${public:-http://localhost:8080}"
 ctx="$(mktemp -d)"
 trap 'rm -rf "$ctx"' EXIT
 cp Dockerfile apply-user-data oos-vm-init oos-vnc-hw xorg.conf ../user-data "$ctx/"
+cp oos-audio oos-audio-stream oos-speakers.conf oos-audio.js "$ctx/"     # sound (#68)
 cp "$ROOT/web/desktop.html" "$ctx/"
 # A hash of what goes into the image, kept as a label on the image and on the VM made from it.
 # (Image IDs can't be compared: Docker Desktop's builder makes a new one on every build.)
@@ -107,7 +108,9 @@ esac
 PORT="${published##*:}"                      # the port this VM really has, whatever OOS_VM_PORT says now
 
 # Only someone with the desktop token gets in (as for the browser desktop). websockify rereads it.
-printf '%s: 127.0.0.1:5901\n' "$token" | docker exec -i "$NAME" sh -c 'umask 077; cat > /etc/oos/vnc-tokens'
+# "<token>-audio" is the VM's sound, which the viewer page plays (oos-audio-stream, :5903).
+printf '%s: 127.0.0.1:5901\n%s-audio: 127.0.0.1:5903\n' "$token" "$token" |
+  docker exec -i "$NAME" sh -c 'umask 077; cat > /etc/oos/vnc-tokens'
 
 i=0
 until docker exec "$NAME" pgrep -x xfwm4 >/dev/null 2>&1; do
@@ -117,15 +120,15 @@ done
 
 host="${public#http://}"; host="${host%%:*}"
 desktop="http://$host:$PORT/oos.html?token=$token"
-desktop_q="$(printf '%s' "$desktop" | sed 's/?/%3F/; s/=/%3D/')"
 agent_on="off"
 docker exec "$NAME" test -f /etc/oos/agent.enabled 2>/dev/null && agent_on="on (it holds the game while the game server runs)"
 cat <<EOF
 
-  The VM is up (Docker backend). Open the desktop in a browser and click into it:
+  The VM is up (Docker backend). Open the desktop in a browser and click into it (the click also
+  starts its sound; keep one desktop page open, or add &audio=off to the others):
 
-  Desktop only      $desktop
-  Stage             $public/board?desktop=$desktop_q
+  Desktop           $desktop
+  Board             $public/board   (on its own screen: it no longer shows the desktop)
 
   The agent in the VM: $agent_on
   vm/agent          give it the game (copies agent/ in; stops the browser desktop)

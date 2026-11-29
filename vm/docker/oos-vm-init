@@ -2,8 +2,9 @@
 # The VM container's "boot" (vm/up starts it; docs/VM.md). It does what the VM's own boot does:
 # device nodes and udev, Xorg, the volunteer's XFCE session (autologin as demo), and the agent
 # service once vm/agent has installed it. It also does QEMU's part: the screen over VNC (noVNC on
-# :6080, token-gated) and the USB keyboard and tablet, which here are uinput devices fed from the
-# viewer (oos-vnc-hw). Logs are in /var/log/ (vm/agent logs follows the agent's).
+# :6080, token-gated), the USB keyboard and tablet, which here are uinput devices fed from the
+# viewer (oos-vnc-hw), and the sound card, which here is a PipeWire null sink whose sound goes to
+# the viewer page (oos-audio). Logs are in /var/log/ (vm/agent logs follows the agent's).
 set -u
 log() { echo "oos-vm: $*"; }
 DEMO=demo
@@ -65,6 +66,16 @@ log "Xorg is up on :0"
 #    (oos-apps, from vm/user-data) opens the notes and a terminal. A logout starts a new session.
 uid=$(id -u "$DEMO")
 mkdir -p "/run/user/$uid" && chown "$DEMO:$DEMO" "/run/user/$uid" && chmod 700 "/run/user/$uid"
+# 5a. Sound, before the session, so its apps (and the agent's audio trolls) find pipewire-pulse:
+#     there is no systemd here to start it. oos-audio runs PipeWire, WirePlumber, pipewire-pulse and
+#     oos-audio-stream (:5903, which websockify serves to "<token>-audio"); if one dies, all restart.
+( while true; do
+    runuser -u "$DEMO" -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="/home/$DEMO" USER="$DEMO" \
+      LOGNAME="$DEMO" LANG=C.UTF-8 XDG_RUNTIME_DIR="/run/user/$uid" oos-audio
+    sleep 1
+  done ) >>/var/log/oos-audio.log 2>&1 &
+i=0; until [ -S "/run/user/$uid/pulse/native" ] || [ "$i" -gt 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ -S "/run/user/$uid/pulse/native" ] || log "no sound yet (see /var/log/oos-audio.log); starting the desktop anyway"
 ( cd "/home/$DEMO" && while true; do
     runuser -u "$DEMO" -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="/home/$DEMO" USER="$DEMO" \
       LOGNAME="$DEMO" SHELL=/bin/bash LANG=C.UTF-8 DISPLAY=:0 XAUTHORITY="$XAUTH" \

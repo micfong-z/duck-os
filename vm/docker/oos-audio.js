@@ -1,0 +1,228 @@
+// oos-audio.js: the VM's sound in the desktop page (vm/docker only; no dependencies).
+//
+// The VM container has no sound card: oos-audio-stream sends what its "speakers" play as raw PCM,
+// and websockify carries it here under the token "<page token>-audio". A Worker owns the
+// WebSocket and hands the samples straight to an AudioWorklet (ScriptProcessor where there is
+// none: AudioWorklet needs a secure context, so a plain http://<LAN address> page gets the
+// fallback). (Firefox still delays the Worker's messages while the main thread is frozen for
+// longer than the buffer; 60 ms freezes are absorbed.) The jitter buffer holds ?audio-ms=
+// (default 80 ms): it drifts back to that by playing 1 % fast or slow, skips ahead if more than
+// 80 ms extra piles up (a stall, a backgrounded tab), and rebuffers if it runs dry.
+// Browsers start audio only after a click or key press in the page, so it resumes on the first one.
+//
+// ?audio=off  no sound        ?audio=sp  force the ScriptProcessor path
+// ?audio-rate=44100  ask for that AudioContext rate (resamples)        ?audio-debug=1  log stats
+
+const params = new URLSearchParams(location.search);
+const TOKEN = params.get("token") || "";
+const MODE = params.get("audio") || "";
+const TARGET_MS = Number(params.get("audio-ms")) || 80;
+const MAX_MS = TARGET_MS + 80;
+
+// The jitter buffer: one ring per channel at the stream's rate, read at the context's rate with
+// linear interpolation (an exact copy when the rates match). Used in the worklet (by its source,
+// see PROCESSOR) and on the main thread for ScriptProcessor.
+class Ring {
+  constructor(channels, srcRate, outRate, targetMs, maxMs) {
+    this.ch = channels;
+    this.rate = srcRate;
+    this.size = 1 << Math.ceil(Math.log2(srcRate * 2));
+    this.mask = this.size - 1;
+    this.data = Array.from({ length: channels }, () => new Float32Array(this.size));
+    this.step = srcRate / outRate;
+    this.target = (srcRate * targetMs) / 1000;
+    this.max = (srcRate * maxMs) / 1000;
+    this.slack = srcRate * 0.02;                     // 20 ms either side of the target
+    this.adj = 1;                                    // 1.01: catching up, 0.99: falling back
+    this.w = 0;
+    this.r = 0;
+    this.waiting = true;
+    this.underruns = 0;
+    this.skips = 0;
+  }
+  push(f) {
+    const ch = this.ch, n = f.length / ch;
+    for (let i = 0; i < n; i++) {
+      const k = (this.w + i) & this.mask;
+      for (let c = 0; c < ch; c++) this.data[c][k] = f[i * ch + c];
+    }
+    this.w += n;
+    if (this.w - this.r > this.size - 4) this.r = this.w - this.target;  // overflowed (suspended)
+  }
+  reset() {
+    this.w = this.r = 0;
+    this.waiting = true;
+  }
+  render(out) {
+    const n = out[0].length;
+    if (this.w - this.r > this.max) {                // too much buffered: skip to the target
+      this.r = this.w - this.target;
+      this.skips++;
+    }
+    let i = 0;
+    if (this.waiting && this.w - this.r >= this.target) this.waiting = false;
+    if (!this.waiting) {
+      // Drift back to the target by playing 1 % fast or slow (a jitter burst, or two clocks).
+      const err = this.w - this.r - this.target;
+      if (Math.abs(err) > this.slack) this.adj = err > 0 ? 1.01 : 0.99;
+      else if (Math.abs(err) < this.slack / 4) this.adj = 1;
+      const step = this.step * this.adj;
+      for (; i < n; i++) {
+        if (this.w - this.r < 2) {                    // ran dry: silence until refilled
+          this.waiting = true;
+          this.underruns++;
+          break;
+        }
+        const i0 = Math.floor(this.r), f = this.r - i0;
+        const a = i0 & this.mask, b = (i0 + 1) & this.mask;
+        for (let o = 0; o < out.length; o++) {
+          const d = this.data[Math.min(o, this.ch - 1)];
+          out[o][i] = d[a] + (d[b] - d[a]) * f;
+        }
+        this.r += step;
+      }
+    }
+    for (; i < n; i++) for (let o = 0; o < out.length; o++) out[o][i] = 0;
+  }
+  stats() {
+    return { fillMs: Math.round(((this.w - this.r) * 1000) / this.rate), adj: this.adj,
+      underruns: this.underruns, skips: this.skips };
+  }
+}
+
+// The Worker: WebSocket, 12-byte header ("OOSA", u32 rate, u16 channels, u16 bits), then s16le
+// PCM in pieces of any size. Posts {type:"format"}, {type:"pcm", data: Float32Array} and
+// {type:"reset"} to its port (the worklet's) or to the main thread. Reconnects with backoff.
+const WORKER = `
+let out = self, url = "", retry = 500;
+onmessage = (e) => { if (e.data.port) out = e.data.port; url = e.data.url; connect(); };
+function connect() {
+  const ws = new WebSocket(url, ["binary"]);
+  ws.binaryType = "arraybuffer";
+  let fmt = null, pend = new Uint8Array(0);
+  ws.onmessage = (e) => {
+    let b = new Uint8Array(e.data);
+    if (pend.length) { const j = new Uint8Array(pend.length + b.length); j.set(pend); j.set(b, pend.length); b = j; }
+    if (!fmt) {
+      if (b.length < 12) { pend = b; return; }
+      const v = new DataView(b.buffer, b.byteOffset, 12);
+      if (v.getUint32(0) !== 0x4f4f5341 || v.getUint16(10, true) !== 16) { ws.close(); return; }
+      fmt = { rate: v.getUint32(4, true), channels: v.getUint16(8, true) };
+      out.postMessage({ type: "format", rate: fmt.rate, channels: fmt.channels });
+      retry = 500;
+      b = b.subarray(12);
+    }
+    const n = b.length - (b.length % (2 * fmt.channels));
+    pend = b.slice(n);
+    if (!n) return;
+    const v = new DataView(b.buffer, b.byteOffset, n), f = new Float32Array(n / 2);
+    for (let i = 0; i < f.length; i++) f[i] = v.getInt16(2 * i, true) / 32768;
+    out.postMessage({ type: "pcm", data: f }, [f.buffer]);
+  };
+  ws.onclose = () => {
+    out.postMessage({ type: "reset" });
+    setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 5000);
+  };
+}`;
+
+const PROCESSOR = `${Ring.toString()}
+registerProcessor("oos-pcm", class extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    this.opt = options.processorOptions;
+    this.ring = null;
+    this.port.onmessage = (e) => {
+      if (e.data.port) e.data.port.onmessage = (m) => this.on(m.data);
+      else this.on(e.data);
+    };
+  }
+  on(m) {
+    if (m.type === "format") this.ring = new Ring(m.channels, m.rate, sampleRate, this.opt.target, this.opt.max);
+    else if (m.type === "pcm") { if (this.ring) this.ring.push(m.data); }
+    else if (m.type === "reset") { if (this.ring) this.ring.reset(); }
+    else if (m.type === "stats") this.port.postMessage(this.ring ? this.ring.stats() : {});
+  }
+  process(inputs, outputs) {
+    if (this.ring) this.ring.render(outputs[0]);
+    return true;
+  }
+});`;
+
+const blobURL = (src) => URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+
+async function start() {
+  if (MODE === "off" || !TOKEN) return;
+  const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host +
+    "/websockify?token=" + encodeURIComponent(TOKEN + "-audio");
+  let ctx;
+  try {
+    ctx = new AudioContext({ sampleRate: Number(params.get("audio-rate")) || 48000, latencyHint: "interactive" });
+  } catch {
+    ctx = new AudioContext({ latencyHint: "interactive" });   // the Ring resamples
+  }
+  const worker = new Worker(blobURL(WORKER));
+  let path = "", stats = async () => ({});
+
+  if (MODE !== "sp" && ctx.audioWorklet) {
+    try {
+      await ctx.audioWorklet.addModule(blobURL(PROCESSOR));
+      const node = new AudioWorkletNode(ctx, "oos-pcm", {
+        numberOfInputs: 0, outputChannelCount: [2],
+        processorOptions: { target: TARGET_MS, max: MAX_MS },
+      });
+      node.connect(ctx.destination);
+      const ch = new MessageChannel();
+      node.port.postMessage({ port: ch.port1 }, [ch.port1]);
+      worker.postMessage({ url, port: ch.port2 }, [ch.port2]);
+      stats = () => new Promise((resolve) => {
+        node.port.onmessage = (e) => resolve(e.data);
+        node.port.postMessage({ type: "stats" });
+      });
+      path = "worklet";
+    } catch (e) {
+      console.warn("oos-audio: no AudioWorklet, using ScriptProcessor:", e);
+    }
+  }
+  if (!path) {
+    let ring = null;
+    worker.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "format") ring = new Ring(m.channels, m.rate, ctx.sampleRate, TARGET_MS, MAX_MS);
+      else if (m.type === "pcm") { if (ring) ring.push(m.data); }
+      else if (m.type === "reset") { if (ring) ring.reset(); }
+    };
+    worker.postMessage({ url });
+    const sp = ctx.createScriptProcessor(1024, 0, 2);
+    sp.onaudioprocess = (e) => {
+      const out = [e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)];
+      if (ring) ring.render(out);
+      else out.forEach((o) => o.fill(0));
+    };
+    sp.connect(ctx.destination);
+    stats = async () => (ring ? ring.stats() : {});
+    path = "script-processor";
+  }
+
+  // Autoplay policy: the context may start suspended until a click or key press in this page
+  // (inside the board's iframe too). Capture phase, so noVNC's own handlers can't hide them.
+  const resume = () => { if (ctx.state !== "running") ctx.resume().catch(() => {}); };
+  for (const t of ["pointerdown", "mousedown", "touchend", "keydown"]) {
+    window.addEventListener(t, resume, { capture: true, passive: true });
+  }
+  resume();
+
+  window.oosAudio = {
+    ctx, path,
+    stats: async () => ({
+      path, state: ctx.state, rate: ctx.sampleRate, secure: window.isSecureContext,
+      baseMs: Math.round((ctx.baseLatency || 0) * 1000), outputMs: Math.round((ctx.outputLatency || 0) * 1000),
+      ...(await stats()),
+    }),
+  };
+  if (params.get("audio-debug")) {
+    setInterval(async () => console.log("oos-audio " + JSON.stringify(await window.oosAudio.stats())), 2000);
+  }
+}
+
+start().catch((e) => console.warn("oos-audio: no sound:", e));
