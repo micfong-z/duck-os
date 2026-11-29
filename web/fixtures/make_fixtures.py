@@ -228,6 +228,7 @@ add("nuke_paused", "rm -rf / playing, others paused", "The nuke has the screen: 
 NEW_EFFECTS = {
     "display.color_swap": ("Colour swap", "Every colour on screen swaps around.", "display", 2),
     "display.flip": ("Upside down", "The whole screen turns upside down.", "display", 2),
+    "time.clock_swarm": ("Clock swarm", "Clocks everywhere, all wrong. On average, exactly right.", "time", 2),
     "input.reverse_typing": ("Backwards typing", "Everything you type comes out backwards.", "input", 2),
     "display.window_trail": ("Laggy windows", "Windows leave a trail of ghost copies behind them.", "display", 1),
 }
@@ -249,6 +250,8 @@ for name, title, notes, rows in (
          [("display.flip", "Sneaky Lynx", 13_000)]),
         ("fx_backwards", "Backwards typing on the phones", "input.reverse_typing runs: the phone's text reads backwards (html.fx-backwards); "
          "the board does not.", [("input.reverse_typing", "Jolly Finch", 11_000)]),
+        ("fx_clocks", "Clock swarm on the phones", "time.clock_swarm runs: wrong clocks pile up under the phone's header, "
+         "a mirrored pair every 2 s (1970 and its mirror first), until it leaves active[].", [("time.clock_swarm", "The OS", 20_000)]),
         ("fx_all", "Every page effect at once", "Colour swap, upside down and backwards typing together, plus Laggy windows (no page effect).",
          [("display.color_swap", "Calm Heron", 12_000), ("display.flip", "Sneaky Lynx", 13_000), ("input.reverse_typing", "Jolly Finch", 11_000),
           ("display.window_trail", "Brave Ibis", 8_000)])):
