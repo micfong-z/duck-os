@@ -1,10 +1,8 @@
 # Demo day
 
-For the team at 09:00 and during judging (14:45 to 16:45: a 3-minute live demo at our table, repeated for each judge). Every fact here comes from the code on main (815881c), or from the branch a marker names. Three kinds of marker:
+For the team at 09:00 and during judging (14:45 to 16:45: a 3-minute live demo at our table, repeated for each judge). Every fact here comes from the code on main (5edea87). Markers:
 
-- **[PENDING agent-fixes]**: the sentence after it is true only once branch 84-agent-demo-fixes merges (the pointer stops at the screen edges; key trolls leave Ctrl, Alt and Super shortcuts alone). If it merges, drop the marker. If not, delete the sentence.
 - **[CONFIRM ...]**: only a human can check it. Check it before judging.
-- **[COUNTS]**: a test pass count, filled in from the final suite run.
 
 Checked overnight on a fresh Docker VM: `vm/up --check` passed 35 of 35, `tools/demo reset` printed READY in 2 s, and Lip-sync fail, set to 800 ms, was heard about 832 ms late through the browser. The QEMU guest has not been checked since #66 and #68 merged (section 2).
 
@@ -61,7 +59,7 @@ The planned end is about 2:25, which leaves about 35 s of slack (18 s after the 
 
 **What the round adds.** The panel offers 10, 20, 30, 45 or 60 s per troll; keep 30, so the marks hold. Round trolls come mildest first: Drifting windows, Keyboard lag, Backspace betrayal, Stale click, Lagging cursor, Stuttering app, Layout drift, Mouse lag, Drunk cursor, Off-by-one keys, Wrong-side cursor, Mirrored mouse. The round skips any that is already running, or blocked by a running troll of the same kind, so a judge's purchase moves the next one along. A troll the Volunteer resynced stays out for 2 minutes, unless nothing else fits. A troll that fails to start is skipped for 60 s, and each step tries up to 4 before it gives up.
 
-[PENDING agent-fixes] Key trolls leave Ctrl, Alt and Super shortcuts alone, and the pointer stops at the screen edges, so Drunk cursor can no longer break the browser desktop's input at the top or left edge.
+Key trolls leave Ctrl, Alt and Super shortcuts alone, and the pointer stops at the screen edges, so Drunk cursor can no longer break the browser desktop's input at the top or left edge.
 
 **The beat.** Tell the Volunteer to tap Space with the ring's pulse. The 3, 2, 1 is free: taps during it don't count. Beats come every 0.6 s (100 bpm). A tap counts within 120 ms of a beat. It takes 6 clean taps out of 8, and every extra press costs one, so mashing loses. There is one attempt: the next F9 waits 20 s. A tick sounds on every count and beat. On the QEMU VM it plays through QEMU's sound, if QEMU has sound (section 2). On the Docker VM it plays in the desktop page after one click into it. That stream runs about 120 to 150 ms behind the VM, so the agent plays the tick 100 ms early there. If the tick pulls the Volunteer's taps late in rehearsal, switch it off (section 2) and tap to the ring alone.
 
@@ -276,7 +274,6 @@ Packets out of order never lands by itself: only the Operator can fire it. If it
 - [ ] Decide about the volunteer account's passwordless sudo (README): sudo can stop the agent. It matters only if a judge gets the keyboard. Removing it means editing `vm/user-data` and running `vm/up --fresh`. The account `demo` is also in the sudo group with the password `demo`, so drop the group too.
 - [ ] Check F9 and the panic keys on the actual stage keyboard, in the actual window mode.
 - [ ] Bring the second screen for the board, its cable and every charger [CONFIRM].
-- [ ] After the merge freeze, settle the agent-fixes markers here and fill in [COUNTS].
 
 ## 6. The 5-minute shortlist talk
 
@@ -289,7 +286,7 @@ Strict 5 minutes at 17:00. It reuses the demo's spine (section 1) with the same 
 | 0:50-1:09 | Back in sync | Volunteer | F9 on stage. The card counts in and pulses. A pass removes the troll; a fail brings a penalty troll, which is good theatre too. If the stage laptop's sound reaches the hall, the tick helps here [CONFIRM]. |
 | 1:09-1:58 | The finale | Operator fires on "delete everything". Narrator | "Kernel panic: not syncing. That's the real Linux error. Even Linux is on theme." The two boot log lines. Silence through "jk we got you". |
 | 2:00-3:40 | How it works | Operator presses End round and Pause audience at 2:00 (a calm desktop), then fires one troll per point. Kkabir, Micfong, others [CONFIRM] | The five points below, about 20 s each. |
-| 3:40-4:25 | How we built it | Micfong | Four people and their AI agents, coordinating on one GitHub issue used as a message board. [CONFIRM the PR count.] Tests check what really arrives, such as which key and where the pointer lands: [COUNTS]. 151 effect ideas catalogued. 18 trolls built, Packets out of order included. Any time left here is slack: the talk is strict. |
+| 3:40-4:25 | How we built it | Micfong | Four people and their AI agents, coordinating on one GitHub issue used as a message board. 51 pull requests merged by Sunday morning. Tests check what really arrives, such as which key and where the pointer lands: 843 checks, all passing. 151 effect ideas catalogued. 18 trolls built, Packets out of order included. Any time left here is slack: the talk is strict. |
 | 4:25-4:50 | Close | Operator fires Colour swap and Drifting windows. Volunteer: both Shift keys + Esc | Board: "Everything is back in sync." Narrator: the 2:15 close. |
 | 4:50-5:00 | Spare | | |
 

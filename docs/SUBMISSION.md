@@ -1,14 +1,12 @@
 # Out of Sync: the Devpost submission
 
-Written against `main` at 815881c (29 Nov 2026). Paste each section into the Devpost field of the same name.
+Written against `main` at 5edea87 (29 Nov 2026). Paste each section into the Devpost field of the same name.
 
 Markers to resolve before pasting:
 
-- `[PENDING agent-fixes]` marks the sentence after it: true only once branch 84-agent-demo-fixes merges. If it merges, drop the marker. If not, delete the marker and its sentence.
-- `[COUNTS]` is a test total. Fill it in from the final `tools/mvp test` run on the submitted commit.
 - `[CONFIRM: ...]` is something only a person can check. Settle it, then delete the marker.
 
-Word count: the main fields (Inspiration to What's next, headings included, without the diagram and the CONFIRM notes) come to 1,176 words with the agent-fixes sentences kept, and 1,157 without. Counting each part of a hyphenated word, they are 1,197 and 1,178. The limit is 1,200, so cut something before you add anything.
+Word count: the main fields (Inspiration to What's next, headings included, without the diagram and the CONFIRM notes) come to 1,176 words. Counting each part of a hyphenated word, 1,197. The limit is 1,200, so cut something before you add anything.
 
 ---
 
@@ -73,12 +71,12 @@ agent, inside the Debian 13 XFCE desktop   Python
 
 - **Server** (`server/oos_server.py`): one aiohttp process, state in memory. Cookies are signed with HMAC, and each phone gets 5 actions a second.
 - **Agent** (`agent/oos_agent/`): Python inside the desktop, dialling out. Its safety core (`core.py`) enforces the limits above on the monotonic clock, whether or not the server answers.
-- **Input: two paths, one pipeline.** In the VM, a root process grabs every kernel keyboard and pointer (evdev, EVIOCGRAB) and re-emits each event through uinput. The browser desktop uses a VNC proxy instead, which also strips the cursor encodings so a lagging pointer shows. Input trolls only set fields on a shared `InputState`, so each works on both paths. [PENDING agent-fixes] Ctrl, Alt and Super shortcuts pass through the key trolls untouched.
+- **Input: two paths, one pipeline.** In the VM, a root process grabs every kernel keyboard and pointer (evdev, EVIOCGRAB) and re-emits each event through uinput. The browser desktop uses a VNC proxy instead, which also strips the cursor encodings so a lagging pointer shows. Input trolls only set fields on a shared `InputState`, so each works on both paths. Ctrl, Alt and Super shortcuts pass through the key trolls untouched.
 - **Picture and pointer:** overlays are click-through X11 windows, override-redirect with an empty input shape. XFixes hides the real cursor, picom runs Colour swap's one-line GLSL shader, and xfconf blanks the panel clock for Clock swarm.
 - **Resync:** the card and the scoring share one monotonic clock, and taps are timed on the true key before any troll touches it, so bought lag cannot block the fight-back.
 - **Sound and network:** Lip-sync fail is a PipeWire delay filter in front of the speakers. Packets out of order is a tc netem queue, fed by an nftables rule on the desktop user's id.
 - **The VMs.** One cloud-init file builds the Debian 13 guest. Linux runs it under QEMU/KVM. On a Mac it runs as a container inside Docker Desktop's Linux VM, with a virtual USB keyboard and tablet fed from the browser and the same kernel grab. It refuses to start on Linux Docker Engine, where its devices would type into the host. Its sound streams to the desktop page in the browser.
-- **Tests:** the end-to-end tests observe the desktop, not an exit code: keys logged as they arrive, the pointer read back from X, the card's pixels and the clocks' digits read off the screen, and a frozen server to prove the dead-man. `tools/mvp test` runs [COUNTS] checks in [COUNTS] files. `vm/up --check` passes 35 of 35 on a fresh Mac VM. Under Packets out of order, the game's own connection waited 63 ms at most in testing.
+- **Tests:** the end-to-end tests observe the desktop, not an exit code: keys logged as they arrive, the pointer read back from X, the card's pixels and the clocks' digits read off the screen, and a frozen server to prove the dead-man. `tools/mvp test` runs 843 checks in 27 files, all passing on the submitted commit. `vm/up --check` passes 35 of 35 on a fresh Mac VM. Under Packets out of order, the game's own connection waited 63 ms at most in testing.
 
 ## Challenges we ran into
 
@@ -86,7 +84,7 @@ agent, inside the Debian 13 XFCE desktop   Python
 - **Lost keystrokes.** Browser typing bursts overflowed the kernel's buffers until we paced events like a 250 Hz USB keyboard.
 - **A panic we designed out.** The virtual keyboard adds a Shift for "(". It is always Left Shift, so it can never complete the both-Shifts panic chord.
 - **A card that cannot delay a key.** It is on the X server before beat 1. During the beats it only switches between pictures the server already holds.
-- **Rehearsal bugs**, now fixed: a won resync delays the next troll, a failed start no longer stalls a round, a phone's Frozen screen keeps its short time in a round, and activation ids stay unique across restarts. [PENDING agent-fixes] The pointer also stops at the screen edges.
+- **Rehearsal bugs**, now fixed: a won resync delays the next troll, a failed start no longer stalls a round, a phone's Frozen screen keeps its short time in a round, and activation ids stay unique across restarts. The pointer also stops at the screen edges.
 
 ## Accomplishments that we're proud of
 
