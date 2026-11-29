@@ -237,20 +237,31 @@ async function start() {
     path = "script-processor";
   }
 
-  // One page plays at a time: two would echo, each about 0-40 ms apart from the other. The page
-  // that started playing last says so (same browser, same address only), and any older page that
-  // is playing goes quiet until it gets a click or key press of its own. So the page you last
-  // clicked into has the sound. (A newer page that the browser lets start without a click takes
-  // it too: that is the tab vm/up just opened, in front.)
+  // One page plays at a time: two would echo, each about 0-40 ms apart from the other. Pages in
+  // the same browser at the same address talk over a BroadcastChannel:
+  // - A click or key press in a page that plays claims the sound, and every other page that
+  //   plays goes quiet until it gets a click or key press of its own. So the page you last
+  //   clicked into has the sound.
+  // - A page that starts by itself (a browser that allows sound without a click) asks first, and
+  //   goes quiet if a clicked page is playing: vm/up's new tab after a restart must not silence
+  //   the stage window. With no clicked page about it plays: it fails open, never silent.
+  // Only clicks claim, and only the asker acts on an answer, so two pages never silence each other.
   const me = Math.random().toString(36).slice(2);
-  let since = 0, quiet = false, bc = null;
+  let holder = false, quiet = false, gestureAt = -1e9, bc = null;
+  const gestured = () => performance.now() - gestureAt < 1500;
+  const hush = () => { holder = false; quiet = true; ctx.suspend().catch(() => {}); };
   try { bc = new BroadcastChannel("oos-audio"); } catch {}
   if (bc) {
     bc.onmessage = (e) => {
       const m = e.data || {};
-      if (ctx.state === "running" && m.id && m.id !== me && (m.since > since || (m.since === since && m.id > me))) {
-        quiet = true;
-        ctx.suspend().catch(() => {});
+      if (!m.id || m.id === me) return;
+      if (m.t === "claim") {
+        holder = false;
+        if (ctx.state === "running") hush();
+      } else if (m.t === "who") {
+        if (holder && ctx.state === "running") bc.postMessage({ t: "held", id: me, to: m.id });
+      } else if (m.t === "held") {
+        if (m.to === me && !holder && !gestured() && ctx.state === "running") hush();
       }
     };
   }
@@ -260,9 +271,8 @@ async function start() {
   const sync = () => {
     const running = ctx.state === "running";
     if (running && !wasRunning) {
-      since = Date.now();
       quiet = false;
-      if (bc) bc.postMessage({ id: me, since });
+      if (bc && !holder && !gestured()) bc.postMessage({ t: "who", id: me });
     }
     wasRunning = running;
     worker.postMessage({ on: running });
@@ -272,18 +282,29 @@ async function start() {
 
   // Autoplay policy: the context may start suspended until a click or key press in this page,
   // also when another page embeds it in an iframe (the click must land inside the frame).
-  // Capture phase, so noVNC's own handlers can't hide them.
-  const resume = () => { if (ctx.state !== "running") ctx.resume().then(sync, () => {}); };
+  // Capture phase, so noVNC's own handlers can't hide them. The claim waits until the page
+  // really plays: a press that does not count for autoplay must not silence the others.
+  const gesture = () => {
+    gestureAt = performance.now();
+    ctx.resume().then(() => {
+      if (ctx.state === "running" && !holder) {
+        holder = true;
+        quiet = false;
+        if (bc) bc.postMessage({ t: "claim", id: me });
+      }
+      sync();
+    }, () => {});
+  };
   for (const t of ["pointerdown", "mousedown", "touchend", "keydown"]) {
-    window.addEventListener(t, resume, { capture: true, passive: true });
+    window.addEventListener(t, gesture, { capture: true, passive: true });
   }
-  resume();
+  if (ctx.state !== "running") ctx.resume().then(sync, () => {});   // allowed without a click?
   sync();
 
   window.oosAudio = {
     ctx, path,
     stats: async () => ({
-      path, state: ctx.state, quiet, rate: ctx.sampleRate, secure: window.isSecureContext,
+      path, state: ctx.state, quiet, holder, rate: ctx.sampleRate, secure: window.isSecureContext,
       baseMs: Math.round((ctx.baseLatency || 0) * 1000), outputMs: Math.round((ctx.outputLatency || 0) * 1000),
       ...(await stats()),
     }),
