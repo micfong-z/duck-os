@@ -1,7 +1,7 @@
 """Time effects: the clock swarm. Owner: Micfong's seat (assigned overnight, issue #67).
 
-The real clock in the panel goes blank, and clocks start to appear all over the screen: first a
-pair, then one more every few seconds. Every one of them is wrong, and they keep getting more
+The real clock in the panel goes blank, and in its place the system clock seems to multiply: a
+column of clocks hangs from the panel where it was, first a pair, then one more every few seconds. Every one of them is wrong, and they keep getting more
 wrong, some running fast, some backwards. But the errors always add up to zero, so the average of
 the clocks on screen is exactly the true time, at every instant.
 
@@ -12,17 +12,22 @@ RESTORE_NOTE before anything changes. stop() puts every value back exactly and d
 properties that were not there before. xfconf keeps settings on disk, so if the agent dies with
 the clock blank, the next agent puts it back from the note (when it starts, and before each start).
 
-How the clocks are drawn: each clock is an overlay layer (overlay.py: an override-redirect window
-with an empty input shape, so it never takes focus and every click goes through it), shaped to a
-round face with a digital readout underneath. The face is drawn once with Pillow and kept on the X
-server; each frame copies it into a back buffer, draws the hands and the lit segments with plain X
-requests, and copies the result to the window. No pixels travel per frame, which keeps it cheap on
-a software-rendered VM. The layers belong to the overlay's X connection, so if the agent dies the X
-server removes them.
+How the clocks are drawn: exactly like the panel's own clock, so they pass for it. Before the panel
+clock goes blank, its xfconf settings (digital-date-format, digital-time-format, digital-layout and
+the two fonts) are read and the top panel's pixels are grabbed: the panel's background, its bottom
+border, the text's colour and where the clock text sits are taken from them (the text the clock must
+be showing is rendered here and slid along the panel until it matches). Clock 0 sits exactly where
+the panel clock was, the same size, and each further clock straight under the one before: a stack of
+panel-coloured tiles, each with the panel's bottom border, the date over the time in the panel's
+font. Whatever the panel showed, every clock shows the date line and the time line, because the
+dates are the joke. If the clock cannot be found on the panel, the last look found is reused, or the
+default panel's measurements. Each clock is an overlay layer (overlay.py: an override-redirect
+window with an empty input shape, so it never takes focus and every click goes through it); its
+picture is drawn with Pillow only when its text changes (once a shown minute) and kept on the X
+server. The layers belong to the overlay's X connection, so if the agent dies the X server removes
+them.
 
-Every clock shows a date under its HH:MM:SS, and the dates are outrageous: decades and centuries
-apart. The date line is drawn with Pillow only when its text changes (rarely: about once a day of
-shown time) and kept on the X server like the face.
+The dates are outrageous: decades and centuries apart.
 
 The maths: clock i shows true time + e_i(t), and every e_i is a straight line between births, so
 it is continuous. The opening pair: one clock stuck at the Unix epoch (Thu 1 Jan 1970 00:00:00 UTC:
@@ -43,7 +48,6 @@ import asyncio
 import functools
 import json
 import logging
-import math
 import os
 import random
 import re
@@ -53,7 +57,6 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 
 from Xlib import X
-from Xlib.ext import shape
 
 from ..core import Effect, Param
 from ..overlay import Layer, Overlay
@@ -69,23 +72,6 @@ RESTORE_NOTE = "/var/tmp/oos-clock-swarm-restore.json"
 
 FPS = 6
 Z = 5                       # below the frozen screen (10) and the fake cursor (20)
-D_MAX, D_MIN = 176, 96      # a clock face's diameter in pixels
-GAP = 14                    # at least this much empty space between two clocks
-EDGE = 6                    # and between a clock and the screen edge or a panel
-
-FACE, INK, PILL, SECOND = (251, 246, 234), (34, 34, 38), (20, 21, 25), (214, 40, 40)
-ACCENTS = [(255, 176, 0), (46, 230, 166), (51, 204, 255), (255, 92, 138), (182, 240, 60),
-           (255, 122, 26), (180, 140, 255), (255, 77, 77), (255, 225, 77), (106, 176, 255),
-           (255, 143, 112), (61, 242, 230), (240, 92, 255), (92, 255, 122), (255, 209, 102),
-           (232, 232, 232)]
-DIGITS = {0: "abcdef", 1: "bc", 2: "abdeg", 3: "abcdg", 4: "bcfg", 5: "acdfg", 6: "acdefg", 7: "abc",
-          8: "abcdefg", 9: "abcdfg"}
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-# Tried in turn if FONT is missing (the VM guest gets its fonts through dependencies), then
-# Pillow's own scalable face, so the dates and numerals never silently vanish.
-FONTS = (FONT, "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-         "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf")
 
 # Calendar arithmetic by hand (datetime covers years 1 to 9999; time.localtime and strftime differ
 # between platforms outside 1900-2038, and strftime follows the locale).
@@ -265,6 +251,18 @@ class PanelClock:
         except OSError as exc:
             log.warning("panel clock: cannot remove %s: %s", self.note, exc)
 
+    def props(self, user) -> Dict[str, str]:
+        """The first clock plugin's settings as listed ({name: value}, e.g. "digital-date-format"),
+        to draw the swarm like it. {} if there is no clock or xfconf cannot be read."""
+        listing = self._listing(user) or {}
+        plugins = sorted((p for p, v in listing.items()
+                          if re.fullmatch(r"/plugins/plugin-\d+", p) and v == "clock"),
+                         key=lambda p: int(p.rsplit("-", 1)[1]))
+        if not plugins:
+            return {}
+        pre = plugins[0] + "/"
+        return {p[len(pre):]: v for p, v in listing.items() if p.startswith(pre)}
+
     def restore(self) -> bool:
         """Undo hide(). Safe to call twice. If xfconf fails, the note stays for recover()."""
         saved, self.saved = self.saved, None
@@ -428,337 +426,360 @@ class Swarm:
 
 # --- what a clock looks like -------------------------------------------------------------------
 
-def _rows(d: int) -> Tuple[int, int, int, int]:
-    """Heights: how far the readout overlaps the face, the readout, the gap under it, the date."""
-    return round(d * 0.07), round(d * 0.27), max(2, round(d * 0.02)), round(d * 0.2)
+# The panel clock as this desktop draws it by default (xfce4-panel's digital clock: "Sans 8", the
+# date "%Y-%m-%d" over the time "%R", on the light Xfce panel, which is 26 px plus a 1 px border).
+# Measured off the live panel; used whenever the live panel cannot be read.
+DATE_FMT, TIME_FMT = "%Y-%m-%d", "%R"
+FONT_PT = 8.0
+DPI = 96.0
+BG, INK, EDGE = (246, 245, 244), (46, 52, 54), (178, 172, 166)
+PANEL_H = 27                # the top panel, its bottom border included
+TEXT_RIGHT = 81             # the clock text's centre, this far left of the panel's right end
+BASES = (11 / 27, 22 / 27)  # the two lines' baselines, as a share of the panel's height
+PAD = 4                     # empty panel either side of the widest line
+FONT_FILES = {(False, False): "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+              (True, False): "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+              (False, True): "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+              (True, True): "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf"}
+FONT = FONT_FILES[(False, False)]
+FULL_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+FULL_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
+               "October", "November", "December")
 
 
-def size(d: int) -> Tuple[int, int]:
-    """A clock's window: the face's diameter wide; the face, the readout tucked under it and the
-    date line under that, tall."""
-    ov, ph, gap, th = _rows(d)
-    return d, d - ov + ph + gap + th
-
-
-def layout(d: int) -> dict:
-    """Where everything goes in a clock of diameter d, in window coordinates. Tests use segments
-    to read the digital readout back off the screen; date is the date line's tag (x, y, w, h)."""
-    w, h = size(d)
-    _ov, _ph, gap, th = _rows(d)
-    ph, ov, pw = round(d * 0.27), round(d * 0.07), round(d * 0.92)
-    px, py = (d - pw) // 2, d - ov
-    pad = round(ph * 0.2)
-    dh = ph - 2 * pad
-    avail = pw - round(ph * 0.6)
-    while True:
-        t = max(2, round(dh / 7))
-        dw = round(dh * 0.56)
-        g = max(2, round(dw * 0.25))
-        total = 6 * dw + 2 * t + 7 * g
-        if total <= avail or dh <= 8:
-            break
-        dh -= 1
-    x, y0 = px + (pw - total) // 2, py + (ph - dh) // 2
-    segments, colons = [], []
-    for slot in range(8):
-        if slot in (2, 5):
-            colons += [(x, y0 + round(dh * 0.3) - t // 2, t, t), (x, y0 + round(dh * 0.7) - t // 2, t, t)]
-            x += t + g
-            continue
-        h2 = dh // 2
-        upper = (y0 + t, h2 - t // 2 - t)
-        lower = (y0 + h2 - t // 2 + t, dh - t - (h2 - t // 2 + t))
-        segments.append({
-            "a": (x + t, y0, dw - 2 * t, t),
-            "b": (x + dw - t, upper[0], t, upper[1]),
-            "c": (x + dw - t, lower[0], t, lower[1]),
-            "d": (x + t, y0 + dh - t, dw - 2 * t, t),
-            "e": (x, lower[0], t, lower[1]),
-            "f": (x, upper[0], t, upper[1]),
-            "g": (x + t, y0 + h2 - t // 2, dw - 2 * t, t),
-        })
-        x += dw + g
-    return {"d": d, "w": w, "h": h, "r": d / 2, "pill": (px, py, pw, ph),
-            "segments": segments, "colons": colons, "date": (0, py + ph + gap, d, th)}
-
-
-def _mix(a, b, share: float):
-    return tuple(round(x * share + y * (1 - share)) for x, y in zip(a, b))
-
-
-def face_image(d: int, accent):
-    """The parts of a clock that never move, as a Pillow RGB image: the rim in the clock's own
-    colour, the dial, and the readout with every segment unlit. Drawn three times over and scaled
-    down, so the edges are smooth. With no font at all (see _font), only the numerals go."""
-    from PIL import Image, ImageDraw
-    s = 3
-    lay = layout(d)
-    w, h = lay["w"], lay["h"]
-    img = Image.new("RGB", (w * s, h * s), accent)
-    draw = ImageDraw.Draw(img)
-    r = d * s / 2
-    rim = max(3, round(d * 0.045)) * s
-    draw.ellipse([0, 0, d * s - 1, d * s - 1], fill=accent)
-    draw.ellipse([rim, rim, d * s - 1 - rim, d * s - 1 - rim], fill=FACE)
-    for i in range(60):
-        a = i * math.pi / 30
-        long = i % 5 == 0
-        r_out = r - rim - d * s * 0.025
-        r_in = r_out - d * s * (0.085 if long else 0.035)
-        width = round(d * s * (0.028 if long else 0.01))
-        draw.line([(r + r_in * math.sin(a), r - r_in * math.cos(a)),
-                   (r + r_out * math.sin(a), r - r_out * math.cos(a))], fill=INK, width=max(1, width))
-    font = _font(round(d * s * 0.13))
+def strftime(spec: str, dt: datetime) -> str:
+    """The panel's format applied to dt, by hand (any year 1..9999, no locale), Pango markup
+    dropped. Unknown directives come out empty rather than raise: draw() must never fail."""
+    def one(m: "re.Match") -> str:
+        flag, c = m.group(1), m.group(2)
+        h12 = dt.hour % 12 or 12
+        v = {"Y": "%04d" % dt.year, "C": "%02d" % (dt.year // 100), "y": "%02d" % (dt.year % 100),
+             "m": "%02d" % dt.month, "d": "%02d" % dt.day, "e": "%2d" % dt.day,
+             "H": "%02d" % dt.hour, "k": "%2d" % dt.hour, "I": "%02d" % h12, "l": "%2d" % h12,
+             "M": "%02d" % dt.minute, "S": "%02d" % dt.second, "p": "AM" if dt.hour < 12 else "PM",
+             "P": "am" if dt.hour < 12 else "pm", "a": WEEKDAYS[dt.weekday()], "A": FULL_DAYS[dt.weekday()],
+             "b": MONTHS[dt.month - 1], "h": MONTHS[dt.month - 1], "B": FULL_MONTHS[dt.month - 1],
+             "j": "%03d" % dt.timetuple().tm_yday, "u": str(dt.isoweekday()), "w": str(dt.isoweekday() % 7),
+             "R": "%02d:%02d" % (dt.hour, dt.minute), "T": "%02d:%02d:%02d" % (dt.hour, dt.minute, dt.second),
+             "F": "%04d-%02d-%02d" % (dt.year, dt.month, dt.day),
+             "D": "%02d/%02d/%02d" % (dt.month, dt.day, dt.year % 100), "%": "%", "n": " ", "t": " "}.get(c, "")
+        if flag == "-":
+            v = v.lstrip("0 ") or "0"
+        elif flag == "_":
+            v = re.sub(r"^0", " ", v)
+        elif flag == "^":
+            v = v.upper()
+        return v
     try:
-        for n, a in ((12, 0), (3, 90), (6, 180), (9, 270)) if font is not None else ():
-            rad = math.radians(a)
-            cx, cy = r + r * 0.54 * math.sin(rad), r - r * 0.54 * math.cos(rad)
-            draw.text((cx, cy), str(n), fill=INK, font=font, anchor="mm")
-    except (OSError, ValueError):
-        pass
-    px, py, pw, ph = (v * s for v in lay["pill"])
-    draw.rounded_rectangle([px, py, px + pw - 1, py + ph - 1], radius=ph // 2, fill=PILL,
-                           outline=accent, width=max(2, round(d * 0.012)) * s)
-    ghost = _mix(accent, PILL, 0.08)
-    for digit in lay["segments"]:
-        for (x, y, sw, sh) in digit.values():
-            draw.rectangle([x * s, y * s, (x + sw) * s - 1, (y + sh) * s - 1], fill=ghost)
-    for (x, y, sw, sh) in lay["colons"]:
-        draw.rectangle([x * s, y * s, (x + sw) * s - 1, (y + sh) * s - 1], fill=accent)
-    tx, ty, tw, th = (v * s for v in lay["date"])
-    draw.rounded_rectangle([tx, ty, tx + tw - 1, ty + th - 1], radius=th // 2, fill=PILL,
-                           outline=accent, width=max(2, round(d * 0.012)) * s)
-    return img.resize((w, h), Image.LANCZOS)
+        text = re.sub(r"<[^>]*>", "", spec)
+        text = re.sub(r"%([-_0^#]?)([a-zA-Z%])", one, text)
+        return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").strip()
+    except Exception:                       # noqa: BLE001
+        return ""
 
 
-@functools.lru_cache(maxsize=8)
-def _font(px: int, paths=FONTS):
-    """The first of paths that loads at px pixels, else Pillow's built-in scalable face (Pillow
-    10.1 or later), else None (logged once per size)."""
-    from PIL import ImageFont
-    for path in paths:
+def font_file(desc: Optional[str], fc=None) -> Tuple[str, float]:
+    """A Pango font name ("Sans 8", "DejaVu Sans Bold 9") as a font file and a size in pixels."""
+    words = (desc or "").split()
+    pt = FONT_PT
+    if words and re.fullmatch(r"\d+(\.\d+)?", words[-1]):
+        pt = float(words.pop())
+    pt = min(max(pt, 5.0), 24.0)
+    bold = any(w.lower() in ("bold", "heavy", "black", "semi-bold", "semibold", "extrabold") for w in words)
+    italic = any(w.lower() in ("italic", "oblique") for w in words)
+    family = " ".join(w for w in words if w.lower() not in (
+        "bold", "heavy", "black", "semi-bold", "semibold", "extrabold", "italic", "oblique", "regular",
+        "normal", "book", "medium", "light", "condensed")) or "Sans"
+    path = FONT_FILES[(bold, italic)]
+    if fc is not None and family.lower() not in ("sans", "dejavu sans", "sans-serif"):
         try:
-            return ImageFont.truetype(path, px)
-        except (OSError, ValueError):
+            got = fc(family + (":bold" if bold else "") + (":italic" if italic else ""))
+            if got and os.path.exists(got):
+                path = got
+        except Exception:                   # noqa: BLE001
             pass
+    return path, pt * DPI / 72
+
+
+def _fc_match(pattern: str) -> str:
+    r = subprocess.run(["fc-match", "-f", "%{file}", pattern], capture_output=True, text=True, timeout=2)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+@functools.lru_cache(maxsize=16)
+def _font(path: str, px: float):
+    from PIL import ImageFont
     try:
-        font = ImageFont.load_default(px)
-        if hasattr(font, "getbbox"):
-            log.warning("clock font %s missing: using Pillow's built-in face", FONT)
-            return font
-    except (TypeError, OSError, ValueError, AttributeError):
-        pass
-    log.warning("no clock font: dates and numerals left blank")
-    return None
+        return ImageFont.truetype(path, px)
+    except (OSError, ValueError):
+        try:
+            return ImageFont.truetype(FONT, px)
+        except (OSError, ValueError):
+            return ImageFont.load_default()
 
 
-def date_image(tag, text: str):
-    """The date line: text in the dial's cream on the tag (a Pillow crop of the face), as tall as
-    the tag allows and squeezed sideways if it is too long, so the year reads from the back of a
-    hall. With no font at all (see _font), the tag stays empty."""
-    from PIL import Image, ImageDraw
-    w, h = tag.size
-    img = tag.copy()
-    font = _font(max(8, round(h * 0.58)))
-    if font is None:
+class Look:
+    """How the panel's clock looks, and where it sits: formats, fonts, colours, and every clock's
+    tile size. Read off the live desktop before the panel clock goes blank (see read_look)."""
+
+    def __init__(self, **kw):
+        self.date_fmt, self.time_fmt, self.date_first = DATE_FMT, TIME_FMT, True
+        self.date_font = self.time_font = FONT
+        self.date_px = self.time_px = FONT_PT * DPI / 72
+        self.bg, self.ink, self.edge = BG, INK, EDGE
+        self.x0, self.y0, self.w, self.h = 0, 0, 72, PANEL_H     # tile 0, where the panel clock was
+        self.bases = (11, 22)                                     # baselines of line 1 and line 2
+        self.detected = False                                     # found on the panel, not assumed
+        self.__dict__.update(kw)
+        self._cache: Dict[Tuple[str, str], bytes] = {}
+
+    def to_dict(self) -> dict:
+        return {k: v for k, v in self.__dict__.items() if not k.startswith("_")}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Look":
+        d = dict(d)
+        for k in ("bg", "ink", "edge", "bases"):
+            if isinstance(d.get(k), list):
+                d[k] = tuple(d[k])
+        return cls(**d)
+
+    def lines(self, tm: datetime) -> Tuple[str, str]:
+        """(date, time) as the panel would print them for this calendar time."""
+        return strftime(self.date_fmt, tm), strftime(self.time_fmt, tm)
+
+    def text_width(self, date: str, tim: str) -> int:
+        return max(round(_font(self.date_font, self.date_px).getlength(date)),
+                   round(_font(self.time_font, self.time_px).getlength(tim)))
+
+    def image(self, date: str, tim: str):
+        """One clock: the panel's background, its bottom border, and the two lines centred, the
+        date over the time (or the other way round, as the panel has it). A Pillow RGB image."""
+        from PIL import Image, ImageDraw
+        img = Image.new("RGB", (self.w, self.h), self.bg)
+        draw = ImageDraw.Draw(img)
+        if self.edge is not None:
+            draw.line([(0, self.h - 1), (self.w - 1, self.h - 1)], fill=self.edge)
+        rows = [(date, self.date_font, self.date_px), (tim, self.time_font, self.time_px)]
+        if not self.date_first:
+            rows.reverse()
+        for (text, path, px), base in zip(rows, self.bases):
+            if text:
+                draw.text((self.w / 2, base), text, fill=self.ink, font=_font(path, px), anchor="ms")
         return img
-    left, top, right, bottom = font.getbbox(text)
-    tw, th = max(1, right - left), max(1, bottom - top)
-    ink = Image.new("L", (tw, th), 0)
-    ImageDraw.Draw(ink).text((-left, -top), text, fill=255, font=font)
-    room = w - round(h * 0.6)               # clear of the rounded ends
-    if tw > room:
-        ink = ink.resize((room, th), Image.LANCZOS)
-        tw = room
-    img.paste(FACE, ((w - tw) // 2, (h - th) // 2), ink)
-    return img
+
+    def pixels(self, date: str, tim: str) -> bytes:
+        """image() as BGRX bytes for put_image, cached: the dates change rarely, the times once a
+        shown minute (60 a second at most, across a few clocks)."""
+        key = (date, tim)
+        data = self._cache.get(key)
+        if data is None:
+            if len(self._cache) > 256:
+                self._cache.clear()
+            data = self._cache[key] = self.image(date, tim).tobytes("raw", "BGRX")
+        return data
 
 
-def plan(rng: random.Random, area: Tuple[int, int, int, int], n: int) -> Tuple[int, List[Tuple[int, int]]]:
-    """A face diameter and n spots (top-left corners) in area that never overlap: the area is cut
-    into a grid with at least n cells, as big as the clocks can be, and each clock sits somewhere
-    random inside its own randomly chosen cell."""
-    ax, ay, aw, ah = area
-    best = None
-    for cols in range(1, n + 1):
-        rows = -(-n // cols)
-        cw, ch = aw / cols, ah / rows
-        d = D_MAX
-        while d > D_MIN and (size(d)[0] + GAP > cw or size(d)[1] + GAP > ch):
-            d -= 2
-        key = (d, cols * rows)
-        if best is None or key > best[0]:
-            best = (key, cols, rows, cw, ch)
-    (d, _), cols, rows, cw, ch = best
-    w, h = size(d)
-    cells = [(c, r) for r in range(rows) for c in range(cols)]
-    rng.shuffle(cells)
+def _profile(mask, w: int, h: int) -> List[int]:
+    """How many ink pixels each column of a 1-bit-ish mask (a list of rows of bools) holds."""
+    return [sum(1 for y in range(h) if mask[y][x]) for x in range(w)]
+
+
+def find_clock(strip, look: Look, tm: datetime) -> Optional[Tuple[float, int, int, tuple]]:
+    """Where the panel clock's text is in a picture of the panel (a Pillow RGB image), found by
+    sliding the text it must be showing now (rendered here) along the panel's ink, column by
+    column. Returns (text centre x, top ink row, bottom ink row, darkest ink colour), or None."""
+    from PIL import Image, ImageDraw
+    pw, ph = strip.size
+    px = strip.load()
+    bg = look.bg
+
+    def inked(c):
+        return abs(c[0] - bg[0]) + abs(c[1] - bg[1]) + abs(c[2] - bg[2]) > 150
+    rows = range(0, max(1, ph - 1))         # not the border row
+    have = [sum(1 for y in rows if inked(px[x, y])) for x in range(pw)]
+    date, tim = look.lines(tm)
+    tw = look.text_width(date, tim) + 2
+    th = ph
+    tpl = Image.new("L", (tw, th), 0)
+    draw = ImageDraw.Draw(tpl)
+    lines = [(date, look.date_font, look.date_px), (tim, look.time_font, look.time_px)]
+    if not look.date_first:
+        lines.reverse()
+    for (text, path, size_px), base in zip(lines, look.bases):
+        if text:
+            draw.text((tw / 2, base), text, fill=255, font=_font(path, size_px), anchor="ms")
+    tp = tpl.load()
+    want = [sum(1 for y in rows if y < th and tp[x, y] > 70) for x in range(tw)]
+
+    def blur(p):                            # Pango and Pillow space glyphs a pixel apart here and there
+        return [sum(p[max(0, i - 2):i + 3]) for i in range(len(p))]
+    have, want = blur(have), blur(want)
+    total = sum(want)
+    if total < 50 or tw >= pw:
+        return None
+    best, bx = None, 0
+    for x in range(0, pw - tw + 1):
+        score = 0
+        for i in range(tw):
+            score += abs(have[x + i] - want[i])
+            if best is not None and score >= best:
+                break
+        if best is None or score < best:
+            best, bx = score, x
+    # The clock itself scores about 0.16 on the default panel; other panel text (window titles)
+    # about 0.3 at best.
+    if best is None or best > 0.24 * total:
+        return None
+    ink_rows = [y for y in rows for x in range(bx, bx + tw) if inked(px[x, y])]
+    if not ink_rows:
+        return None
+    # Centre on the ink, not on the match: the two renderers' glyph spacing differ by a pixel or two.
+    lo, hi = max(0, bx - 3), min(pw, bx + tw + 3)
+    cols = [x for x in range(lo, hi) if any(inked(px[x, y]) for y in rows)]
+    tcols = [x for x in range(tw) if any(tp[x, y] > 70 for y in rows if y < th)]
+    darkest = max((px[x, y] for y in rows for x in range(bx, bx + tw) if inked(px[x, y])),
+                  key=lambda c: abs(c[0] - bg[0]) + abs(c[1] - bg[1]) + abs(c[2] - bg[2]))
+    centre = bx + tw / 2
+    if cols and tcols:
+        centre += ((cols[0] + cols[-1]) - (bx + tcols[0] + bx + tcols[-1])) / 2
+    return centre, min(ink_rows), max(ink_rows), tuple(darkest)
+
+
+def read_look(props: Dict[str, str], strip, geom: Tuple[int, int, int, int], now: float,
+              utc_off: float, last: Optional[Look] = None, fc=None) -> Look:
+    """The panel clock's look, from its xfconf properties (props: name -> value, for the clock
+    plugin) and a picture of the top panel (strip, a Pillow image or None, at geom: x, y, w, h).
+    Where the clock cannot be found on the panel (it is blank, analogue, or the panel is not
+    there), the last look found is kept, or else the default panel's measurements."""
+    gx, gy, gw, gh = geom
+    look = Look()
+
+    def fmt(name, default):
+        v = props.get(name)
+        return v if v is not None and v.strip() and props.get("mode", "2") == "2" else default
+    look.date_fmt, look.time_fmt = fmt("digital-date-format", DATE_FMT), fmt("digital-time-format", TIME_FMT)
+    look.date_first = props.get("digital-layout", "0") != "1"
+    look.date_font, look.date_px = font_file(props.get("digital-date-font"), fc)
+    look.time_font, look.time_px = font_file(props.get("digital-time-font"), fc)
+    look.h = gh
+    look.bases = (round(gh * BASES[0]), round(gh * BASES[1]))
+    cx = gw - TEXT_RIGHT
+    found = None
+    if strip is not None:
+        try:
+            colours = strip.getcolors(gw * gh) or []
+            look.bg = tuple(max(colours)[1]) if colours else BG
+            border = strip.crop((0, gh - 1, gw, gh)).getcolors(gw) or []
+            edge = tuple(max(border)[1]) if border else None
+            look.edge = None if edge == look.bg else edge
+            if props.get("mode", "2") == "2":       # an analogue (binary, fuzzy...) clock shows no text
+                found = find_clock(strip, look, wall(now, utc_off))
+        except Exception:                   # noqa: BLE001
+            log.exception("could not read the panel clock's place; using the default")
+            found = None
+    if found is None and last is not None and last.h == gh and last.w > 0:
+        last = Look.from_dict(last.to_dict())
+        last.date_fmt, last.time_fmt, last.date_first = look.date_fmt, look.time_fmt, look.date_first
+        last.detected = False
+        return last
+    if found is not None:
+        cx, top, bottom, look.ink = found
+        date, tim = look.lines(wall(now, utc_off))
+        d1 = _font(look.date_font, look.date_px).getbbox(date or "0", anchor="ls")[1]
+        t2 = _font(look.time_font, look.time_px).getbbox(tim or "0", anchor="ls")[3]
+        first, second = (d1, t2) if look.date_first else (
+            _font(look.time_font, look.time_px).getbbox(tim or "0", anchor="ls")[1],
+            _font(look.date_font, look.date_px).getbbox(date or "0", anchor="ls")[3])
+        bases = (top - first, bottom + 1 - second)
+        if 0 < bases[0] < bases[1] <= gh:
+            look.bases = bases
+        look.detected = True
+    # As wide as the widest line it will ever print, so every clock in the column is the same.
+    samples = [datetime(2000, m, 20 + m % 7, 23 if m % 2 else 0, 58, 58) for m in range(1, 13)]
+    samples.append(wall(now, utc_off))
+    look.w = max(look.text_width(*look.lines(dt)) for dt in samples) + 2 * PAD
+    look.x0 = gx + round(cx - look.w / 2)
+    look.y0 = gy
+    return look
+
+
+def column(look: Look, n: int, sw: int, sh: int) -> List[Tuple[int, int]]:
+    """Top-left corners: clock 0 exactly where the panel clock was, every next one straight under
+    the one before, touching (each tile has the panel's bottom border, so they read as a stack of
+    panel clocks). A column that would leave the screen carries on in the next column to its left."""
+    per = max(1, (sh - look.y0) // look.h)
     spots = []
-    for c, r in cells[:n]:
-        x = ax + c * cw + GAP / 2 + rng.uniform(0, max(0.0, cw - w - GAP))
-        y = ay + r * ch + GAP / 2 + rng.uniform(0, max(0.0, ch - h - GAP))
-        spots.append((int(x), int(y)))
-    return d, spots
+    for i in range(n):
+        col, row = divmod(i, per)
+        x = max(0, min(look.x0 - col * look.w, sw - look.w))
+        spots.append((x, look.y0 + row * look.h))
+    return spots
 
 
 # --- one clock on screen -----------------------------------------------------------------------
 
 class Clock:
-    """One clock: a shaped, click-through layer, its face on the X server, and a back buffer."""
+    """One clock: a click-through layer the size of the panel clock, and a back buffer on the X
+    server that holds what it shows (also the window's background, for repaints)."""
 
-    def __init__(self, overlay: Overlay, x: int, y: int, d: int, face, accent, pens: "Pens"):
-        self.overlay, self.x, self.y, self.d, self.accent, self.pens = overlay, x, y, d, accent, pens
-        self.lay = layout(d)
-        self.w, self.h = self.lay["w"], self.lay["h"]
+    def __init__(self, overlay: Overlay, x: int, y: int, look: Look, gc):
+        self.overlay, self.x, self.y, self.look, self.gc = overlay, x, y, look, gc
+        self.w, self.h = look.w, look.h
         self.last = None
+        self.lines: Tuple[str, str] = ("", "")
         self.layer: Optional[Layer] = None
-        self.face = self.back = self.lit = self.date_pix = None
-        tx, ty, tw, th = self.lay["date"]
-        self.tag = face.crop((tx, ty, tx + tw, ty + th))      # the empty date tag, to draw dates on
-        self.date = None                                        # the date line now on date_pix
+        self.back = None
         self.wid = 0
         try:
-            self._create(face)
+            self._create()
         except Exception:
             self.destroy()
             raise
 
-    def _create(self, face) -> None:
-        overlay, pens, d = self.overlay, self.pens, self.d
-        root, depth = overlay.root, overlay.screen.root_depth
-        self.face = _upload(root, face)
-        self.back = root.create_pixmap(self.w, self.h, depth)
-        self.back.copy_area(pens.copy, self.face, 0, 0, self.w, self.h, 0, 0)
-        self.lit = self.back.create_gc(foreground=pens.pixel(self.accent), graphics_exposures=False)
-        mask = root.create_pixmap(self.w, self.h, 1)
-        m = mask.create_gc(foreground=0)
-        mask.fill_rectangle(m, 0, 0, self.w, self.h)
-        m.change(foreground=1)
-        mask.fill_arc(m, 0, 0, d, d, 0, 360 * 64)
-        px, py, pw, ph = self.lay["pill"]
-        mask.fill_arc(m, px, py, ph, ph, 0, 360 * 64)
-        mask.fill_arc(m, px + pw - ph, py, ph, ph, 0, 360 * 64)
-        mask.fill_rectangle(m, px + ph // 2, py, pw - ph, ph)
-        tx, ty, tw, th = self.lay["date"]
-        mask.fill_arc(m, tx, ty, th, th, 0, 360 * 64)
-        mask.fill_arc(m, tx + tw - th, ty, th, th, 0, 360 * 64)
-        mask.fill_rectangle(m, tx + th // 2, ty, tw - th, th)
-        m.free()
-        # The same two steps overlay.sprite() takes: a click-through window, shaped, then shown.
-        # Its background is the back buffer, not the bare face: when something that covered the
-        # clock goes away (a frozen screen ending, a menu it is raised above) and no compositor
-        # keeps the window's pixels, the X server repaints from the background, which then still
-        # has the hands and the lit digits of the last frame. (The server keeps a reference to the
-        # pixmap; draw() copies to the window as well, so nothing relies on that for normal frames.)
-        layer = overlay._window(self.x, self.y, self.w, self.h, "clock", Z, background_pixmap=self.back)
-        layer.win.shape_mask(shape.SO.Set, shape.SK.Bounding, 0, 0, mask)
-        mask.free()
-        self.layer = overlay._show(layer)
+    def _create(self) -> None:
+        root = self.overlay.root
+        self.back = root.create_pixmap(self.w, self.h, 24)
+        self._put(self.look.pixels("", ""))
+        # Its background is the back buffer: when something that covered the clock goes away and
+        # no compositor keeps the window's pixels, the X server repaints the last frame from it.
+        layer = self.overlay._window(self.x, self.y, self.w, self.h, "clock", Z, background_pixmap=self.back)
+        self.layer = self.overlay._show(layer)
         self.wid = layer.win.id
 
+    def _put(self, data: bytes) -> None:
+        rows = max(1, 200_000 // (self.w * 4))
+        for top in range(0, self.h, rows):
+            n = min(rows, self.h - top)
+            self.back.put_image(self.gc, 0, top, self.w, n, X.ZPixmap, 24, 0,
+                                data[top * self.w * 4:(top + n) * self.w * 4])
+
     def draw(self, shown: float, utc_off: float = 0.0) -> None:
-        """Show this time (epoch seconds) at this UTC offset: hands, HH:MM:SS and the date. Skips
-        the X requests when nothing visible changed since the last frame."""
-        tm = wall(shown, utc_off)
-        sec = tm.second + tm.microsecond / 1e6
-        mins = tm.minute + sec / 60
-        hours = tm.hour % 12 + mins / 60
-        r, c = self.lay["r"], self.d // 2
-
-        def at(turn: float, length: float) -> Tuple[int, int]:
-            a = turn * 2 * math.pi
-            return round(c + length * r * math.sin(a)), round(c - length * r * math.cos(a))
-
-        hour, minute = at(hours / 12, 0.5), at(mins / 60, 0.72)
-        tip, tail = at(sec / 60, 0.8), at(sec / 60 + 0.5, 0.18)
-        text = "%02d%02d%02d" % (tm.hour, tm.minute, tm.second)
-        date = date_text(tm)
-        key = (hour, minute, tip, text, date)
-        if key == self.last:
+        """Show this time (epoch seconds) at this UTC offset, as the panel would. Sends nothing
+        when the text has not changed since the last frame."""
+        lines = self.look.lines(wall(shown, utc_off))
+        if lines == self.last:
             return
-        self.last = key
-        p, back = self.pens, self.back
-        if date != self.date:                   # rare: about once a day of shown time
-            old, self.date_pix = self.date_pix, _upload(self.overlay.root, date_image(self.tag, date))
-            self.date = date
-            if old is not None:
-                old.free()
-        back.copy_area(p.copy, self.face, 0, 0, self.w, self.h, 0, 0)
-        tx, ty, tw, th = self.lay["date"]
-        back.copy_area(p.copy, self.date_pix, 0, 0, tw, th, tx, ty)
-        back.line(p.hour, c, c, *hour)
-        back.line(p.minute, c, c, *minute)
-        back.line(p.second, *tail, *tip)
-        cap = max(3, round(r * 0.07))
-        back.fill_arc(p.cap, c - cap, c - cap, 2 * cap, 2 * cap, 0, 360 * 64)
-        rects = [self.lay["segments"][i][s] for i, ch in enumerate(text) for s in DIGITS[int(ch)]]
-        back.poly_fill_rectangle(self.lit, rects)
-        self.layer.win.copy_area(p.copy, back, 0, 0, self.w, self.h, 0, 0)
+        self.last = self.lines = lines
+        self._put(self.look.pixels(*lines))
+        self.layer.win.copy_area(self.gc, self.back, 0, 0, self.w, self.h, 0, 0)
 
     def destroy(self) -> None:
         """Safe to call twice, and after the X connection is gone."""
         if self.layer is not None:
             self.layer.destroy()
             self.layer = None
-        for res in (self.lit, self.back, self.face, self.date_pix):
-            try:
-                if res is not None:
-                    res.free()
-            except Exception:
-                pass
-        self.lit = self.back = self.face = self.date_pix = None
-
+        try:
+            if self.back is not None:
+                self.back.free()
+        except Exception:
+            pass
+        self.back = None
 
     def repaint(self) -> None:
-        """Draw the next frame even if nothing moved (a fallback, in case exposed pixels came back
-        without the hands)."""
+        """Draw the next frame even if nothing changed (a fallback, in case exposed pixels came
+        back wrong)."""
         self.last = None
-
-
-def _upload(root, image):
-    """A Pillow RGB image into a new pixmap on the X server (as overlay.picture() does)."""
-    w, h = image.size
-    data = image.convert("RGB").tobytes("raw", "BGRX")
-    pix = root.create_pixmap(w, h, 24)
-    gc = pix.create_gc()
-    rows = max(1, 200_000 // (w * 4))
-    for top in range(0, h, rows):
-        n = min(rows, h - top)
-        pix.put_image(gc, 0, top, w, n, X.ZPixmap, 24, 0, data[top * w * 4:(top + n) * w * 4])
-    gc.free()
-    return pix
-
-
-class Pens:
-    """The graphics contexts every clock shares: the hands, the centre cap, a plain copy."""
-
-    def __init__(self, overlay: Overlay, d: int):
-        self.cmap = overlay.screen.default_colormap
-        self._pixels: Dict[tuple, int] = {}
-        pix = overlay.root.create_pixmap(1, 1, overlay.screen.root_depth)
-        try:
-            def pen(colour, width=0):
-                return pix.create_gc(foreground=self.pixel(colour), line_width=width,
-                                     cap_style=X.CapRound, join_style=X.JoinRound, graphics_exposures=False)
-            self.copy = pix.create_gc(graphics_exposures=False)
-            self.hour = pen(INK, max(4, round(d / 24)))
-            self.minute = pen(INK, max(3, round(d / 36)))
-            self.second = pen(SECOND, max(2, round(d / 64)))
-            self.cap = pen(SECOND)
-        finally:
-            pix.free()
-
-    def pixel(self, colour) -> int:
-        if colour not in self._pixels:
-            self._pixels[colour] = self.cmap.alloc_color(*(v * 257 for v in colour)).pixel
-        return self._pixels[colour]
-
-    def free(self) -> None:
-        for gc in (self.copy, self.hour, self.minute, self.second, self.cap):
-            try:
-                gc.free()
-            except Exception:
-                pass
 
 
 # --- the effect --------------------------------------------------------------------------------
@@ -778,16 +799,14 @@ class ClockSwarm(Effect):
     def __init__(self, overlay: Overlay = OVERLAY, panel: PanelClock = PANEL):
         self.overlay, self.panel = overlay, panel
         self.task: Optional[asyncio.Task] = None
-        self.faces_task: Optional[asyncio.Task] = None
         self.giveback: Optional[asyncio.Task] = None      # the panel clock going back after the drawing died
         self.clocks: List[Clock] = []
-        self.pens: Optional[Pens] = None
+        self.gc = None
         self.swarm: Optional[Swarm] = None
         self.panel_hidden = False
-        self.faces: list = []
         self.spots: List[Tuple[int, int]] = []
-        self.accents: list = []
-        self.d = D_MAX
+        self.look: Optional[Look] = None
+        self.last_look: Optional[Look] = None   # the last look found on the panel, for refires
         self.interval = self.params["interval_s"].default
         self.next_birth = 0.0
         self.frames = 0
@@ -797,17 +816,11 @@ class ClockSwarm(Effect):
             log.exception("could not check for an unclean exit")
         _drop_debug()
 
-    def _free_area(self, sw: int, sh: int) -> Tuple[int, int, int, int]:
-        """The screen minus the panels. The work area (_NET_WORKAREA) leaves out panels that
-        reserve space; every xfce4-panel window (an auto-hidden dock reserves none, and may be
-        parked off screen) also takes a band as thick as itself off the edge it belongs to."""
-        top = bottom = left = right = 0
+    def _top_panel(self, sw: int, sh: int) -> Tuple[int, int, int, int]:
+        """The top xfce4-panel's x, y, width and height (the default panel's place if none)."""
         d, root = self.overlay.d, self.overlay.root
+        best = None
         try:
-            wa = root.get_full_property(d.intern_atom("_NET_WORKAREA"), X.AnyPropertyType)
-            if wa and len(wa.value) >= 4:
-                x, y, w, h = (int(v) for v in wa.value[:4])
-                top, left, bottom, right = max(0, y), max(0, x), max(0, sh - y - h), max(0, sw - x - w)
             clients = root.get_full_property(d.intern_atom("_NET_CLIENT_LIST"), X.AnyPropertyType)
             for wid in (clients.value if clients else []):
                 try:
@@ -819,20 +832,23 @@ class ClockSwarm(Effect):
                     x, y, w, h = -pos.x, -pos.y, g.width, g.height
                 except Exception:
                     continue
-                if w >= h:
-                    if y + h / 2 < sh / 2:
-                        top = max(top, h + max(0, y))
-                    else:
-                        bottom = max(bottom, h + max(0, sh - y - h))
-                elif x + w / 2 < sw / 2:
-                    left = max(left, w + max(0, x))
-                else:
-                    right = max(right, w + max(0, sw - x - w))
+                if w >= h and w >= sw // 3 and 0 <= y and y + h / 2 < sh / 2 and 12 <= h <= 96:
+                    if best is None or y < best[1]:
+                        best = (max(0, x), y, min(w, sw - max(0, x)), h)
         except Exception:
-            log.exception("could not find the panels; using the whole screen")
-        top, bottom = min(top, sh // 4), min(bottom, sh // 4)
-        left, right = min(left, sw // 4), min(right, sw // 4)
-        return (left + EDGE, top + EDGE, sw - left - right - 2 * EDGE, sh - top - bottom - 2 * EDGE)
+            log.exception("could not find the top panel")
+        return best or (0, 0, sw, PANEL_H)
+
+    def _panel_picture(self, geom: Tuple[int, int, int, int]):
+        """What the top panel looks like now, as a Pillow RGB image (None if it cannot be read)."""
+        from PIL import Image
+        x, y, w, h = geom
+        try:
+            reply = self.overlay.root.get_image(x, y, w, h, X.ZPixmap, 0xFFFFFFFF)
+            return Image.frombytes("RGB", (w, h), bytes(reply.data), "raw", "BGRX")
+        except Exception:
+            log.exception("could not read the top panel's pixels")
+            return None
 
     async def start(self, params: Dict[str, int]) -> None:
         await self.stop()
@@ -844,22 +860,33 @@ class ClockSwarm(Effect):
             raise RuntimeError("cannot tell who the desktop user is")
         sw, sh = self.overlay.size()
         if self.overlay.screen.root_depth != 24:
-            # The faces are 24-bit pixmaps (as overlay.picture() needs too). Fail before the panel
+            # The clocks are 24-bit pixmaps (as overlay.picture() needs too). Fail before the panel
             # clock is touched, rather than blank it and then show nothing.
             raise RuntimeError(f"the clock swarm needs a 24-bit screen, not {self.overlay.screen.root_depth}")
         rng = random.Random()
-        d, spots = await asyncio.to_thread(plan, rng, self._free_area(sw, sh), count)
-        accents = rng.sample(ACCENTS, count)
-        faces = await asyncio.to_thread(lambda: [face_image(d, a) for a in accents[:2]])
-        self.faces = faces + [None] * (count - 2)
-        self.spots, self.accents, self.d = spots, accents, d
-        self.faces_task = asyncio.create_task(self._draw_faces(d, accents))
+        # The panel clock's look and place, read before it goes blank. X requests stay on this
+        # thread; xfconf and Pillow go to a worker.
+        geom = self._top_panel(sw, sh)
+        picture = self._panel_picture(geom)
+        try:
+            props = await asyncio.to_thread(self.panel.props, user)
+        except Exception:
+            log.exception("could not read the panel clock's settings")
+            props = {}
+        now = time.time()
+        look = await asyncio.to_thread(read_look, props, picture, geom, now, time.localtime(now).tm_gmtoff,
+                                       self.last_look, _fc_match)
+        if look.detected:
+            self.last_look = look
+        self.look, self.spots = look, column(look, count, sw, sh)
         try:
             self.panel_hidden = await asyncio.to_thread(self.panel.hide, user)
         except Exception:                       # the clocks still run; stop() restores what was saved
             log.exception("could not blank the panel clock")
         try:
-            self.pens = Pens(self.overlay, d)
+            pix = self.overlay.root.create_pixmap(1, 1, 24)
+            self.gc = pix.create_gc(graphics_exposures=False)
+            pix.free()
             self.swarm = Swarm(count, rng)
             now_m = time.monotonic()
             self.swarm.start(now_m, time.time())
@@ -874,17 +901,9 @@ class ClockSwarm(Effect):
             await self.stop()
             raise
 
-    async def _draw_faces(self, d: int, accents) -> None:
-        for i in range(2, len(accents)):
-            try:
-                self.faces[i] = await asyncio.to_thread(face_image, d, accents[i])
-            except Exception:                   # births must not stop: borrow one of the pair's faces
-                log.exception("could not draw clock %d's face; it borrows another", i)
-                self.faces[i] = self.faces[i % 2]
-
     def _add_clock(self, i: int) -> None:
         x, y = self.spots[i]
-        self.clocks.append(Clock(self.overlay, x, y, self.d, self.faces[i], self.accents[i], self.pens))
+        self.clocks.append(Clock(self.overlay, x, y, self.look, self.gc))
 
     def _frame(self, now: float, now_m: float) -> None:
         self.frames += 1
@@ -904,8 +923,7 @@ class ClockSwarm(Effect):
             while True:
                 now_m, now = time.monotonic(), time.time()
                 n, k = len(self.clocks), self.swarm.next_size()
-                born = (k > 0 and now_m >= self.next_birth
-                        and all(self.faces[n + i] is not None for i in range(k)))
+                born = k > 0 and now_m >= self.next_birth
                 if born:
                     for i in range(self.swarm.spawn(now_m)):
                         self._add_clock(n + i)
@@ -940,12 +958,12 @@ class ClockSwarm(Effect):
         off = time.localtime(now).tm_gmtoff
         for i, c in enumerate(self.clocks):
             e = self.swarm.error(i, now_m)
-            clocks.append({"win": c.wid, "x": c.x, "y": c.y, "w": c.w, "h": c.h, "d": c.d,
-                           "accent": "#%02x%02x%02x" % c.accent, "shown": now + e, "error": e,
+            clocks.append({"win": c.wid, "x": c.x, "y": c.y, "w": c.w, "h": c.h,
+                           "shown": now + e, "error": e, "lines": list(self.look.lines(wall(now + e, off))),
                            "rate": self.swarm.rate[i], "age": now_m - self.swarm.born[i],
                            "date": date_text(wall(now + e, off)), "utc_off": off})
         data = {"t": now, "panel_hidden": self.panel_hidden, "interval_s": self.interval,
-                "max_clocks": self.swarm.max, "fps": FPS, "clocks": clocks}
+                "max_clocks": self.swarm.max, "fps": FPS, "look": self.look.to_dict(), "clocks": clocks}
         try:
             tmp = DEBUG_JSON + ".tmp"
             with open(tmp, "w") as fh:
@@ -955,15 +973,13 @@ class ClockSwarm(Effect):
             log.exception("cannot write %s", DEBUG_JSON)
 
     async def stop(self) -> None:
-        for name in ("task", "faces_task"):
-            task = getattr(self, name)
-            setattr(self, name, None)
-            if task:
-                task.cancel()
-                try:
-                    await task
-                except (asyncio.CancelledError, Exception):
-                    pass
+        task, self.task = self.task, None
+        if task:
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
         giveback, self.giveback = self.giveback, None
         if giveback is not None:                # let it finish: cutting it short would leave the note
             try:
@@ -973,10 +989,12 @@ class ClockSwarm(Effect):
         clocks, self.clocks = self.clocks, []
         for clock in clocks:
             clock.destroy()
-        self.faces = []
-        if self.pens is not None:
-            self.pens.free()
-            self.pens = None
+        if self.gc is not None:
+            try:
+                self.gc.free()
+            except Exception:
+                pass
+            self.gc = None
         self.overlay.flush()
         _drop_debug()
         if self.panel.saved is not None:

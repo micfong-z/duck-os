@@ -6,14 +6,16 @@ Every check observes the desktop:
   * the clocks are counted as mapped windows on the X server, against the schedule (a pair at
     once, then a birth every interval_s, one clock then a mirrored pair, up to max_clocks; the
     test asks for 3 s and 5: 2, 3, 5);
-  * each clock's HH:MM:SS is read back off the screen, segment by segment, and must be what the
-    effect says it shows (its debug JSON) and visibly wrong;
+  * the clocks look like the panel clock and sit in one column hanging from where it was: clock 0
+    exactly over the panel clock's place, the rest straight under it, touching. Each clock on
+    screen must be, pixel for pixel, the panel-style picture of what the effect says it shows (its
+    debug JSON), the date over the time; clock 0 is still on top of the panel after a key press;
   * the average of what the clocks show must be the true time within 0.5 s on every sample, even
     with clocks decades and centuries out, and the time in the JSON must be the real time;
   * the dates: one clock stuck at Thu 1 Jan 1970 00:00:00 (on screen too), some clock running
     backwards, the years spanning centuries, every clock's date line drawn on screen and its text
     the date of the time it shows;
-  * the panel clock must be blank on screen and in xfconf while it runs, and every one of its
+  * the panel clock must be blank in xfconf while it runs (on screen clock 0 covers its place), and every one of its
     xfconf properties exactly as before after stop, after STOP ALL (with a customised clock),
     after the panic chord, when the time limit runs out, and after the agent is killed
     mid-effect (the restarted agent repairs it from its note);
@@ -38,11 +40,10 @@ sys.path.insert(0, "/opt/oos/tests")
 sys.path.insert(0, "/opt/oos/agent")
 from e2e import ENV, XK, Rfb, check, keylog_window, operator, results, tap, x  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
-from oos_agent.effects.clocks import DEBUG_JSON, DIGITS, RESTORE_NOTE, births, layout  # noqa: E402
+from oos_agent.effects.clocks import DEBUG_JSON, RESTORE_NOTE, Look, births, wall  # noqa: E402
 
 EFFECT = "time.clock_swarm"
 INTERVAL, COUNT = 3, 5
-SEGMENTS_OF = {"".join(sorted(v)): k for k, v in DIGITS.items()}
 
 
 def xfq(*args):
@@ -123,18 +124,49 @@ def kill_x_client(wid):
         d.close()
 
 
-def decode(img, c):
-    """The clock's HH:MM:SS as seconds of the day, read from the screen; None if unreadable."""
-    lay = layout(c["d"])
-    digits = []
-    for segs in lay["segments"]:
-        lit = "".join(sorted(s for s, (sx, sy, sw, sh) in segs.items()
-                             if max(pixel(img, c["x"] + sx + sw // 2, c["y"] + sy + sh // 2)) > 120))
-        if lit not in SEGMENTS_OF:
-            return None
-        digits.append(SEGMENTS_OF[lit])
-    hh, mm, ss = digits[0] * 10 + digits[1], digits[2] * 10 + digits[3], digits[4] * 10 + digits[5]
-    return hh * 3600 + mm * 60 + ss if hh < 24 and mm < 60 and ss < 60 else None
+def clock_bbox(img):
+    """The dark pixels' box (x0, y0, x1, y1) where the default panel shows its clock, or None."""
+    w = img[0]
+    ink = [(px, py) for px in range(w - 130, w - 40) for py in range(0, 26) if max(pixel(img, px, py)) < 90]
+    if not ink:
+        return None
+    return min(x0 for x0, _ in ink), min(y0 for _, y0 in ink), max(x0 for x0, _ in ink), max(y0 for _, y0 in ink)
+
+
+def tile_on_screen(img, c):
+    return bytes(b for py in range(c["y"], c["y"] + c["h"]) for b in img[2][(py * img[0] + c["x"]) * 3:
+                                                                         (py * img[0] + c["x"] + c["w"]) * 3])
+
+
+def same_picture(got, want):
+    """The same pixels, all but at most 4 (the screen holds exactly the bytes the effect drew; one
+    minute's digit changes 30 or more)."""
+    n = len(want) // 3
+    close = sum(1 for i in range(0, len(want), 3)
+                if abs(got[i] - want[i]) + abs(got[i + 1] - want[i + 1]) + abs(got[i + 2] - want[i + 2]) <= 40)
+    return n and close >= n - 4
+
+
+def matching_lines(img, c, look, t_of, lo, hi):
+    """Which (date, time) the clock shows on screen, out of what it could show between epoch times
+    lo and hi (t_of maps a moment to what the clock shows then); None if no candidate matches."""
+    got = tile_on_screen(img, c)
+    seen = []
+    t = lo
+    while t <= hi + 1e-9:
+        lines = look.lines(wall(t_of(t), c["utc_off"]))
+        if lines not in seen:
+            seen.append(lines)
+            if same_picture(got, look.image(*lines).tobytes()):
+                return lines
+        t += 0.02
+    return None
+
+
+def ink(img, c, upper):
+    """Dark pixels in the top or bottom half of a clock on screen."""
+    rows = range(c["y"], c["y"] + c["h"] // 2) if upper else range(c["y"] + c["h"] // 2, c["y"] + c["h"] - 1)
+    return sum(1 for py in rows for px in range(c["x"], c["x"] + c["w"]) if max(pixel(img, px, py)) < 120)
 
 
 def sod(t):
@@ -150,15 +182,6 @@ def date_of(t, off):
     """The date line a clock showing epoch time t should carry, worked out here independently."""
     dt = datetime(1970, 1, 1) + timedelta(seconds=t + off)
     return f"{WEEKDAYS[dt.weekday()]} {dt.day} {MONTHS[dt.month - 1]} {dt.year}", dt.year
-
-
-def date_ink(img, c):
-    """Cream pixels inside the clock's date tag, on screen. Only the inside counts: the tag's
-    outline and rounded ends are in the clock's accent, which can be near-white (232, 232, 232)."""
-    tx, ty, tw, th = layout(c["d"])["date"]
-    ix, iy = th // 2, 4
-    return sum(1 for px in range(c["x"] + tx + ix, c["x"] + tx + tw - ix, 2)
-               for py in range(c["y"] + ty + iy, c["y"] + ty + th - iy, 2) if min(pixel(img, px, py)) > 190)
 
 
 def circ(a, b):
@@ -256,15 +279,13 @@ async def run_and_watch(op, rfb, keylog, has_panel):
             tapped = tap(rfb, "k")
         time.sleep(0.25)
 
-    for at, (ok_read, matched, wrong, detail, img, stuck, inks) in sorted(reads.items()):
-        check(f"{at:g} s in: every clock's readout is readable on screen", ok_read, detail)
-        check(f"{at:g} s in: each readout is what the effect says it shows", matched, detail)
-        check(f"{at:g} s in: each clock older than 2.5 s is visibly wrong", wrong, detail)
-        check(f"{at:g} s in: the stuck clock reads 00:00:00 on screen", stuck == [0], str(stuck))
-        check(f"{at:g} s in: every clock's date line is drawn", inks and min(inks) > 20, f"cream pixels {inks}")
+    for at, (ok_read, matched, detail, img, stuck, inks, first) in sorted(reads.items()):
+        check(f"{at:g} s in: every clock is drawn, the date over the time", ok_read, f"dark pixels {inks}")
+        check(f"{at:g} s in: each clock on screen is the panel-style picture of what it shows", matched, detail)
+        check(f"{at:g} s in: the stuck clock reads 1970-01-01 00:00 on screen", stuck == [("1970-01-01", "00:00")],
+              str(stuck))
         if has_panel:
-            check(f"{at:g} s in: the panel clock is blank on screen", panel_clock_ink(img) == 0,
-                  f"{panel_clock_ink(img)} dark pixels where it was")
+            check(f"{at:g} s in: the panel clock's place shows clock 0, on top of the panel", first, detail)
     if has_panel:
         check("the effect reports the panel clock blanked, every sample", not seen.panel_not_hidden,
               f"not blanked at {seen.panel_not_hidden[:4]} s")
@@ -283,33 +304,29 @@ def read_screen(rel):
     tb = time.time()
     j2 = read_json()
     if not j1 or not j2 or len(j1["clocks"]) != len(j2["clocks"]):
-        return False, False, False, "a clock was born mid-read", img, [], []
-    readable = matched = wrong = True
+        return False, False, "a clock was born mid-read", img, [], [], False
+    look = Look.from_dict(j1["look"])
+    readable = matched = True
     notes, stuck, inks = [], [], []
-    today = date_of((ta + tb) / 2, time.localtime().tm_gmtoff)[0]
-    for c in j1["clocks"]:
-        got = decode(img, c)
-        inks.append(date_ink(img, c))
+    first = False
+    for i, c in enumerate(j1["clocks"]):
+        up, low = ink(img, c, True), ink(img, c, False)
+        inks.append((up, low))
+        readable = readable and up > 30 and low > 15
+
+        def shown(t, c=c):
+            return c["shown"] + (1 + c["rate"]) * (t - j1["t"])
+        got = matching_lines(img, c, look, shown, ta - 0.35, tb + 0.05)
         if c["rate"] == -1.0:
             stuck.append(got)
         if got is None:
-            readable = matched = False
-            notes.append(f"{c['win']}: unreadable")
-            continue
-
-        def shown(t):
-            return c["shown"] + (1 + c["rate"]) * (t - j1["t"])
-        lo, hi = sorted((shown(ta - 0.35), shown(tb + 0.05)))
-        if (got - sod(lo) + 2) % 86400 > (hi - lo) + 3:
             matched = False
-            notes.append(f"{c['win']}: shows {got} want {sod(lo):.0f}..{sod(hi):.0f}")
-        age = c["age"] + (ta - j1["t"])
-        off = circ(got, sod((ta + tb) / 2))
-        if age >= 2.5 and off < 2 and c["date"] == today:
-            wrong = False
-            notes.append(f"{c['win']}: only {off:.0f} s off")
-        notes.append(f"{off:.0f}s {c['date']}")
-    return readable, matched, wrong, f"{len(j1['clocks'])} clocks; " + " ".join(notes), img, stuck, inks
+            notes.append(f"{c['win']}: not the picture of {c['lines']}")
+            continue
+        if i == 0:
+            first = c["y"] == 0              # clock 0, over the panel, drawn and on top
+        notes.append("/".join(got))
+    return readable, matched, f"{len(j1['clocks'])} clocks; " + " ".join(notes), img, stuck, inks, first
 
 
 def schedule_ok(samples):
@@ -326,12 +343,17 @@ def schedule_ok(samples):
     return not bad, bad
 
 
-def placement_ok(j, panel_bottom):
-    rects = [(c["x"], c["y"], c["w"], c["h"]) for c in j["clocks"]]
-    apart = not any(a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
-                    for i, a in enumerate(rects) for b in rects[i + 1:])
-    clear = all(y >= panel_bottom and x0 >= 0 and x0 + w <= 1280 and y + h <= 720 for x0, y, w, h in rects)
-    return apart and clear, rects
+def placement_ok(j, box):
+    """One column: every clock the same size, clock 0 at the top of the screen covering where the
+    panel clock's text was (box), each next one straight under the one before, touching."""
+    cs = j["clocks"]
+    c0 = cs[0]
+    column = all(c["x"] == c0["x"] and c["w"] == c0["w"] and c["h"] == c0["h"] and c["y"] == c0["y"] + i * c0["h"]
+                 for i, c in enumerate(cs))
+    covers = box is None or (c0["x"] <= box[0] and box[2] < c0["x"] + c0["w"] and c0["y"] <= box[1]
+                             and box[3] < c0["y"] + c0["h"])
+    on = all(0 <= c["x"] and c["x"] + c["w"] <= 1280 and c["y"] + c["h"] <= 720 for c in cs)
+    return column and covers and on and c0["y"] == 0, [(c["x"], c["y"], c["w"], c["h"]) for c in cs]
 
 
 async def run():
@@ -362,6 +384,7 @@ async def run():
         props0 = panel_props()
         img0 = screen()
         ink0 = panel_clock_ink(img0) if has_panel else 0
+        box0 = clock_bbox(img0) if has_panel else None
         if not has_panel:
             print("SKIP  the panel has no clock plugin: panel checks skipped")
         else:
@@ -389,10 +412,11 @@ async def run():
         check("no clock ever gets less wrong", not seen.shrank, str(seen.shrank[:3]))
         last = next((j for _, _, j in reversed(seen.samples) if j), None)
         if last:
-            ok, rects = placement_ok(last, 27)
-            check("clocks overlap neither each other nor the panel", ok, str(rects))
-            c = last["clocks"][0]
-            under = pointer_child(c["x"] + c["w"] // 2, c["y"] + c["d"] // 2, rfb)
+            ok, rects = placement_ok(last, box0)
+            check("one column: clock 0 over the panel clock's place, the rest stacked under it", ok,
+                  f"{rects} panel clock text {box0}")
+            c = last["clocks"][1]                # below the panel: the panel clock has a tooltip
+            under = pointer_child(c["x"] + c["w"] // 2, c["y"] + c["h"] // 2, rfb)
             check("the window under a clock is not the clock (clicks go through)",
                   under not in {k["win"] for k in last["clocks"]}, f"{under}")
             check("panel clock blank in xfconf while running", not has_panel or blank(panel_props()))
@@ -422,6 +446,11 @@ async def run():
         fired = await op.call(t="op.fire", effect=EFFECT, ttl_ms=20000)
         check("fire again", fired == "ok", fired)
         check("custom: the pair is up", wait_for(lambda: len(clock_windows()) == 2, 3))
+        j = read_json()
+        if last and has_panel:
+            got = j and j["clocks"] and (j["clocks"][0]["x"], j["clocks"][0]["y"])
+            check("custom: an analogue panel clock, still clock 0 where the panel clock was",
+                  got == (last["clocks"][0]["x"], last["clocks"][0]["y"]), str(got))
         if has_panel:
             check("custom: the clock is forced digital and blank", wait_for(lambda: blank(panel_props()), 3))
         check("STOP ALL", await op.call(t="op.stop_all") == "ok")
