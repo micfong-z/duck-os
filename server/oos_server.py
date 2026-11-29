@@ -426,6 +426,7 @@ class Room:
             "activation": a["activation"], "effect": a["effect"], "name": self.name_of(a["effect"]),
             "by": self.by.get(a["activation"], "Operator"),
             "remaining_ms": max(0, int(a.get("remaining_ms", 0) - (now - a["seen"]) * 1000)),
+            "paused": bool(a.get("paused")),            # stopped while the rm -rf has the screen
         } for a in self.active]
         snap = {"v": 1, "t": "snapshot",
                 "room": {"agent_online": self.online(), "paused": self.paused, "held": self.held,

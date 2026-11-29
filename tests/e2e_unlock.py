@@ -48,6 +48,13 @@ async def run():
         check("phones don't see the rm -rf yet", LOCKED not in ids(await fresh(phone)) and len(ids(phone.snap)) > 5,
               f"{len(ids(phone.snap))} effects")
         check("the board doesn't list it either", LOCKED not in ids(await fresh(board)))
+        fired = await op.call(t="op.fire", effect="input.key_lag", ttl_ms=1000)
+        snap = await op.until(lambda s: s["active"], 3)
+        check("snapshot active[] entries carry paused (false here)", fired == "ok" and snap is not None
+              and snap["active"][0].get("paused") is False, str(snap and snap["active"]))
+        await op.clear()
+        await op.call(t="op.reset_round")
+        await op.until(lambda s: s["room"].get("trolls") == 0, 3)
         check("a phone cannot buy it yet", await phone.call(t="buy", effect=LOCKED) == "not_available")
 
         missing = [e for e in QUICK if e not in ids(op.snap)]

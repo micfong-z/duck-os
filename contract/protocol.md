@@ -57,6 +57,8 @@ A phone sends an effect id and nothing else. Parameters and durations come from 
 
 Locked trolls: a `snapshot`'s `room.trolls` counts the trolls that have started this round, from anyone (phones, the operator, rounds, penalties). Phones and the board get only the effects whose `unlock_after` is at most `room.trolls`; a phone that buys a locked one gets `not_available`. The operator's menu lists everything, and the operator, rounds and penalties can fire a locked troll. `op.reset_round` sets the count back to 0. Each `menu[]` entry carries its `unlock_after`.
 
+Each `active[]` entry in a `snapshot` carries `paused`: true while a solo effect (`terminal.fake_rm`) has the screen to itself and that troll is stopped until it is over (from the agent's `state`). Its countdown keeps running.
+
 Times in a `snapshot` are relative (`remaining_ms`, `cooldown_ms`), measured when it was built. Clients count down locally from the moment they receive it.
 
 ## Operator (`POST /api/op/login`, then `GET /ws?role=operator`; or a bearer token)
