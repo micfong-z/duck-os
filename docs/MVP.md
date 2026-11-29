@@ -115,7 +115,7 @@ Not checked: no real phone scanned the QR code, and nothing here has run in a vi
 This runs in a container desktop because that needs no hypervisor. It is a development harness, not the demo platform, and the difference matters in four places.
 
 - **The input path is not the real one.** In a virtual machine the keyboard and mouse are kernel devices, and the plan is to grab them and re-emit them through `/dev/uinput`. A container has no such devices: input arrives over VNC. So here the agent runs a small VNC proxy (`rfbproxy.py`) that delays and transforms key and pointer messages. The effects only set fields on a shared `InputState`, so they will work unchanged with a kernel backend, but that backend is not written yet.
-- **No audio.** Docker Desktop's kernel has no sound support.
+- **No sound card.** The desktop's sound plays in the desktop page instead, with the Docker VM's pieces (docs/VM.md "Hearing the VM"): PipeWire plays into a null sink and the page plays that stream once you click into it. So Lip-sync fail and the resync tick work here too, about 120-150 ms behind the desktop.
 - **No screen rotation, mirroring or scaling.** `xrandr` refuses them on a virtual display.
 - **No system clock changes.** The clock belongs to the kernel all containers share.
 
