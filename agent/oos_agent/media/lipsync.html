@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- The lip-sync prop for audio.lag (agent/oos_agent/effects/audio.py, issue #65). Owner: Micfong's
+     seat. Offline: open file:///opt/oos/agent/oos_agent/media/lipsync.html in Firefox on any desktop
+     (the agent tree is copied there). A ball bonks on the floor every 2 s, looping; while audio.lag
+     is on, the bonk comes delay_ms after the ball lands. Firefox blocks sound until the page is
+     clicked once, so the ball starts muted and the page asks for that click. -->
+<html lang="en"><head><meta charset="utf-8"><title>Lip-sync test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1e2a3a; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  video { width: 100vw; height: 100vh; object-fit: contain; }
+  #go { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+        background: rgba(30, 42, 58, 0.6); color: #ffd23f; font: 600 44px sans-serif; cursor: pointer; }
+</style></head>
+<body>
+<video id="v" src="lipsync.webm" loop playsinline></video>
+<div id="go">Click for sound</div>
+<script>
+  const v = document.getElementById("v"), go = document.getElementById("go");
+  const asking = on => { go.style.display = on ? "flex" : "none"; };
+  // Sound if Firefox allows it; otherwise play muted (always allowed) and ask for one click.
+  v.play().then(() => asking(false), () => { v.muted = true; v.play(); asking(true); });
+  document.addEventListener("click", () => { v.muted = false; v.play().then(() => asking(false)); });
+</script>
+</body></html>
