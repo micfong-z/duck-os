@@ -43,7 +43,8 @@ if [ "$vm_state" = running ]; then
   server=ws://host.docker.internal:8080/agent
 else
   backend=qemu
-  guest() { ssh -i "$KEY" -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes ops@127.0.0.1 "$@"; }
+  # IdentitiesOnly: only this key, or a laptop whose ssh-agent has 6+ keys exhausts the guest's tries.
+  guest() { ssh -i "$KEY" -p 2222 -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes ops@127.0.0.1 "$@"; }
   server=ws://10.0.2.2:8080/agent
 fi
 need_guest() {
@@ -64,11 +65,15 @@ case "${1:-}" in
     exit ;;
   stop)
     # Best effort in the guest: this is the way back when the VM has crashed, so it never stops there.
-    told=""
+    told="" reached=""
     if [ "$backend" = docker ]; then
       guest "rm -f /etc/oos/agent.enabled; pkill -TERM -f '$AGENT_RE'; true" && told=1
-    elif [ -f "$KEY" ]; then
-      guest 'sudo systemctl disable --now oos-agent' </dev/null >/dev/null 2>&1 && told=1
+    elif [ -f "$KEY" ] && guest true </dev/null 2>/dev/null; then
+      # Off means the service isn't enabled afterwards, whatever disable said: a guest with no
+      # oos-agent unit at all (after vm/up --fresh) makes it fail, and that agent is off too.
+      reached=1
+      guest 'sudo systemctl disable --now oos-agent >/dev/null 2>&1; ! systemctl is-enabled --quiet oos-agent 2>/dev/null' \
+        </dev/null >/dev/null 2>&1 && told=1
     fi
     record_game ""
     # "up", not "start": after tools/mvp down and up while the VM held the game there is no desktop
@@ -80,6 +85,9 @@ case "${1:-}" in
     fi
     if [ -n "$told" ]; then
       echo "vm: the VM's agent is off and stays off"
+    elif [ -n "$reached" ]; then
+      echo "vm: WARNING: the VM answered, but its agent is still switched on there and can take the game" >&2
+      echo "    back. Switch it off by hand: vm/up --ssh sudo systemctl disable --now oos-agent" >&2
     else
       where="the VM"; [ -n "$vm_state" ] && where="the Docker VM ($CONTAINER is $vm_state)"
       echo "vm: WARNING: couldn't reach $where to switch its agent off. It is still on there and takes" >&2
