@@ -4,7 +4,7 @@
 #   vm/up            boot it (the first run downloads or builds and provisions it, once)
 #   vm/up --fresh    throw the guest away and start again from the clean image
 #   vm/up --ssh      open a shell in the running guest as ops (passwordless sudo)
-#   vm/up --stop     switch it off (Docker backend; for QEMU, close its window)
+#   vm/up --stop     switch it off (the QEMU window's close button doesn't, so Alt+F4 can't)
 #
 # Two backends run the same guest with the same commands (docs/VM.md):
 #   QEMU    Linux with KVM: the guest in a QEMU window. That is the rest of this file.
@@ -31,12 +31,19 @@ KEY=$IMG/id_ed25519
 SSH_PORT=2222
 
 die() { echo "vm: $*" >&2; exit 1; }
-ssh_guest() { ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR ops@127.0.0.1 "$@"; }
+ssh_guest() { ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes ops@127.0.0.1 "$@"; }
 
 case "${1:-}" in
   --ssh) shift; exec ssh -t -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR ops@127.0.0.1 "$@" ;;
   --fresh) rm -f "$DISK" "$SEED" "$IMG/provisioned" ;;
-  --stop) echo "vm: close the QEMU window to switch the guest off"; exit 0 ;;
+  --stop)
+    # The window ignores its close button (and so the volunteer's Alt+F4): shut the guest down from inside.
+    if ssh_guest sudo systemctl poweroff </dev/null 2>/dev/null; then
+      echo "vm: the guest is shutting down; its window closes when it is off"
+    else
+      echo "vm: the guest didn't answer over SSH. Switch it off from its window: Machine > Quit (Ctrl+Alt+Q)"
+    fi
+    exit 0 ;;
   "") ;;
   *) sed -n '2,7p' "$(basename "$0")"; exit 1 ;;        # we are in vm/ now, so not "$0"
 esac
@@ -105,11 +112,15 @@ fi
 
 # The volunteer's devices as the guest kernel sees them: a USB keyboard and a USB tablet
 # (absolute pointer, so the cursor follows the host mouse without grabbing it).
+# The window takes the whole keyboard while the pointer is over it (grab-on-hover), so Alt+Tab,
+# Super and Alt+F4 reach the guest, not the host. Its close button does nothing (window-close=off):
+# vm/up --stop, or Machine > Quit in its menu, switches it off.
 exec qemu-system-x86_64 \
   -name "Out of Sync guest" -enable-kvm -cpu host -smp 4 -m 4096 \
   -drive file="$DISK",if=virtio,format=qcow2 \
   "${seed[@]}" \
-  -device virtio-vga,xres=1280,yres=720 -display gtk,zoom-to-fit=on,show-cursor=off \
+  -device virtio-vga,xres=1280,yres=720 \
+  -display gtk,zoom-to-fit=on,show-cursor=off,grab-on-hover=on,window-close=off \
   -device qemu-xhci -device usb-kbd -device usb-tablet \
   "${audio[@]}" -device intel-hda -device hda-duplex,audiodev=snd0 \
   -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22 \
