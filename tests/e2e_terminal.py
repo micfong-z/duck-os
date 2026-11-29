@@ -127,7 +127,8 @@ async def run():
     try:
         keylog_window()                           # keys typed by the test land here
         drain(idle, 1.0)
-        os.write(busy, b"sleep 60\n")             # the shell now waits on a foreground command
+        os.write(busy, b"sleep 600\n")            # the shell now waits on a foreground command (for the
+                                                  # whole test: three scares outlast 60 s; cleanup kills it)
         drain(busy, 1.0)
         keylog_window()                           # again: a just-started session's terminal can take focus
         home = front_name()

@@ -285,8 +285,10 @@ class Room:
 
     def is_solo(self, effect_id: str) -> bool:
         """A solo effect (the fake rm -rf) has the screen to itself while it plays: the agent pauses
-        every other troll, refuses anything new, and ends the solo effect once its show is over."""
-        return bool(self.manifest.get(effect_id, {}).get("solo", effect_id == FAKE_RM))
+        every other troll, refuses anything new, and ends the solo effect once its show is over.
+        Only the manifest's flag counts: an older agent without it may keep the rm -rf on after its
+        show, and Re-sync and F9 must never wait on that."""
+        return bool(self.manifest.get(effect_id, {}).get("solo"))
 
     def solo_playing(self) -> bool:
         return any(self.is_solo(a["effect"]) for a in self.active)

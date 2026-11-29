@@ -180,6 +180,23 @@ async def resync_skips_paused_and_solo():
     check("Re-sync skips a paused troll, even the oldest", code == "ok" and target == "a_mid", f"{code} {target}")
 
 
+async def older_agent():
+    """An agent from before issue #70 sends no solo flag and keeps the rm -rf on after its show: the
+    server must not treat it as playing, or Re-sync and F9 would answer busy for up to 10 minutes."""
+    room, rt, agent, t = make()
+    for e in room.manifest.values():
+        e.pop("solo", None)
+    await room.fire("x.a", "The OS")
+    await room.fire(NUKE, "Penalty")
+    t["nuke"].done.set()
+    await settle()
+    room.active.append({"activation": "a_idle", "effect": NUKE, "remaining_ms": 500_000,
+                        "seen": time.monotonic(), "paused": False})       # as the older agent would report it
+    age(room)
+    check("older agent: an idle rm -rf does not block F9", await room.request_challenge("The volunteer") == "ok")
+    await rt.stop_all("test")
+
+
 async def f9_during_the_show():
     room, rt, agent, t = make()
     await room.fire("x.a", "The OS")
@@ -296,6 +313,7 @@ async def challenge_after_stop_paths():
 async def main():
     await resync_during_the_show()
     await resync_skips_paused_and_solo()
+    await older_agent()
     await f9_during_the_show()
     await penalty_in_a_round()
     await stop_paths_end_the_show()

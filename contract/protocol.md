@@ -26,7 +26,7 @@ A manifest entry:
 
 An entry may also carry `unlock_after` (optional, default 0): phones only get that effect once this many trolls have run in the room (see Phones). `terminal.fake_rm` has 5.
 
-Every entry carries `solo` (true only for `terminal.fake_rm`; a missing field means false, except for `terminal.fake_rm`): a solo effect has the screen to itself while it plays, and its activation ends by itself once its show is over.
+Every entry carries `solo` (true only for `terminal.fake_rm`; a missing field means false): a solo effect has the screen to itself while it plays, and its activation ends by itself once its show is over.
 
 `ack` error codes: `unknown_effect`, `busy` (a solo effect, `terminal.fake_rm`, is playing: nothing new starts until it is over), `held`, `stale_epoch`, `exclusive_conflict`, `plugin_error`, `unknown_type`, `challenge_running`.
 
