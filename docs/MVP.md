@@ -74,7 +74,7 @@ Five ways, each independent of the ones above it.
 | Path | How | Checked by |
 |---|---|---|
 | Time limit | Every effect ends by itself; the agent counts on the monotonic clock | `tools/mvp test` |
-| Operator STOP ALL | The red button, or `POST /api/op/stop_all`. Everything stops and stays stopped until Resume | `tools/mvp test` |
+| Operator STOP ALL | The red button, or `POST /api/op/stop_all`. Everything stops, the round ends, and nothing starts until Resume (then Start round to carry on) | `tools/mvp test` |
 | Panic chord | Both Shift keys and Esc inside the desktop. The agent reads the chord before any effect touches the keys | `tools/mvp test` |
 | Dead-man | No word from the server for 10 seconds and the agent undoes everything | `tools/mvp test` freezes the server to prove it |
 | `tools/mvp panic` | The HTTP stop, then `oos-reset` inside the container, which stops the agent and resumes any frozen process without involving the server | Run by hand with keyboard lag and stuttering app on: no process left frozen, the next key arrived in 2 ms, the agent restarted and reconnected, and the browser viewer reconnected unaided |
