@@ -20,6 +20,9 @@ html, body { height:100%; overflow:hidden; }
 .pill.ok i { width:20px; height:20px; border-radius:50%; background:var(--mint); }
 .pill.bad { background:var(--coral-soft); box-shadow:0 4px 0 #d9897f; font-weight:700; }
 .pill.note { background:var(--lilac); box-shadow:0 4px 0 #9c8be0; }
+/* live only: the link to the server is not up yet, or dropped. It takes the desktop pill's place, because that pill would be stale */
+.pill.link { background:var(--linen-shade); box-shadow:0 4px 0 var(--linen-edge); }
+.pill.link .ic { color:var(--ink-soft); }
 /* rehearsal: the one state nobody may present in. The biggest chip on the stage, right beside the wordmark */
 .reh { flex:none; display:inline-flex; flex-direction:column; justify-content:center; min-height:84px; padding:8px 26px; border:4px dashed var(--ink); border-radius:18px; background:var(--butter); color:var(--ink); font-size:44px; font-weight:700; line-height:1; letter-spacing:.04em; white-space:nowrap; }
 .reh small { font-size:22px; font-weight:600; line-height:1.1; letter-spacing:0; margin-top:4px; }
@@ -159,6 +162,7 @@ html, body { height:100%; overflow:hidden; }
 .round .l { display:flex; align-items:flex-end; justify-content:space-between; }
 .round .what { font-size:46px; font-weight:700; line-height:1; padding-bottom:16px; }
 .round .in { font-size:112px; font-weight:700; line-height:.9; color:var(--bread); } .round .in span { font-size:.42em; margin-left:.06em; }
+.round .in.still { font-size:60px; padding-bottom:14px; }                              /* "paused": held or offline, no troll comes */
 .round .thread { margin-top:8px; color:var(--linen); }
 .qr { flex:none; padding:18px 18px 14px; text-align:center; border-radius:24px; }
 .qr img { display:block; width:300px; height:300px; margin:0 auto; background:#fff; }
@@ -214,7 +218,7 @@ html, body { height:100%; overflow:hidden; }
         <text x="357" y="89" font-size="100" fill="#ff6b5e" textLength="240" lengthAdjust="spacingAndGlyphs">SYNC</text><text x="349" y="81" font-size="100" fill="#f8b840" stroke="#1a2452" stroke-width="5" paint-order="stroke" textLength="240" lengthAdjust="spacingAndGlyphs">SYNC</text></g></svg>
       <span id="reh1" class="reh" hidden></span>
       <span class="sp"></span>
-      <span id="note1" class="pill note" hidden></span><span id="phones1" class="pill"></span><span id="agent1" class="pill"></span>
+      <span id="note1" class="pill note" hidden></span><span id="phones1" class="pill"></span><span id="agent1" class="pill"></span><span id="link1" class="pill link" hidden></span>
     </div>
     <div class="main">
       <div id="doom" class="doom" hidden></div>
@@ -243,8 +247,8 @@ html, body { height:100%; overflow:hidden; }
         <g transform="rotate(-4 380 320)"><text x="2" y="374" font-size="262" fill="none" stroke="#fff6e4" stroke-width="4.5" stroke-dasharray="17 14" stroke-linecap="round" textLength="640" lengthAdjust="spacingAndGlyphs">SYNC</text>
         <text x="36" y="408" font-size="262" fill="#ff6b5e" textLength="640" lengthAdjust="spacingAndGlyphs">SYNC</text><text x="18" y="390" font-size="262" fill="#f8b840" stroke="#1a2452" stroke-width="10" paint-order="stroke" textLength="640" lengthAdjust="spacingAndGlyphs">SYNC</text></g></svg>
       <p class="tag">Scan the code, spend <b>bread</b>,<br>knock the desktop out of sync.</p>
-      <div class="count patch sewn"><b id="jn" class="num">0</b><span id="jl"></span></div>
-      <div class="pills"><span id="agent2" class="pill"></span><span id="note2" class="pill note" hidden></span><span id="reh2" class="reh" hidden></span></div>
+      <div id="jcount" class="count patch sewn"><b id="jn" class="num">0</b><span id="jl"></span></div>
+      <div class="pills"><span id="agent2" class="pill"></span><span id="link2" class="pill link" hidden></span><span id="note2" class="pill note" hidden></span><span id="reh2" class="reh" hidden></span></div>
       <div class="cast" id="jcast"></div>
     </div>
   </div>
@@ -254,13 +258,19 @@ html, body { height:100%; overflow:hidden; }
 /*@ducks.js*/
 
 // ================= board: data =================
+// Live is the default. Fixture mode (IS_FIXTURE and FIXTURE, from shared.js) only when the URL has ?fixture=<name>:
+// then the board opens no socket and fetches only the fixture JSON and fixtures/qr.svg. It never sends anything in
+// either mode. The old ?desktop=<url> iframe option is gone: the board is a standalone full-screen page.
 const $ = id => document.getElementById(id);
 $("defs").innerHTML = DUCK_DEFS;
-const stage = $("stage");
+const stage = $("stage"), mainEl = document.querySelector(".main");
 let forced = ["join", "live"].includes(QS.get("layout")) ? QS.get("layout") : "";
 // fixture: the recorded state is all there is. live: wall-clock bookkeeping for the 20 s Join switch and the 3 s announcement.
 // lastBusy starts at -Infinity: a board that connects to a quiet room opens on Join at once, not after 20 s of an empty Live.
-const state = { snap:null, age:0, joinUrl:"", live:false, lastBusy:-Infinity, annMax:null, ann:null, seenRows:new Set(), wasHeld:false };
+// link (live only): "connecting" until the first snapshot, "reconnecting" after a drop, "ok" while snapshots arrive.
+// got: when the current snapshot arrived; its times count down from then. annBase: the newest feed n seen on this connection.
+const state = { snap:null, age:0, got:0, joinUrl:"", live:!IS_FIXTURE, link:IS_FIXTURE ? "ok" : "connecting",
+  lastBusy:-Infinity, annBase:null, ann:null, ribbonOut:0, seenRows:new Set(), totals:new Map(), wasHeld:false };
 
 function fit() {
   const s = Math.min(innerWidth / 1920, innerHeight / 1080);
@@ -283,10 +293,36 @@ if (REDUCED) {                                              // no lap of the pon
 }
 $("jcast").innerHTML = ["cursor_lag", "layout_drift", "drunk_cursor", "key_shift"].map((k, i) => duckSvg(k, "big", i + 2)).join("");
 
+// A number from the snapshot, or d when it is missing or not a number. Everything numeric that reaches
+// innerHTML goes through this, so a field from an older or newer server can never become markup.
+const bNum = (v, d = 0) => { const x = Number(v); return v != null && Number.isFinite(x) ? x : d; };
+// Live snapshots may come from an older or newer server: every list defaults to empty, every entry is an
+// object, and every effect has a string name (the menu, feed and names are data, never markup).
+function normSnap(msg) {
+  const objs = v => Array.isArray(v) ? v.filter(x => x && typeof x === "object") : [];
+  const named = x => ({ ...x, name:String(x.name == null ? x.effect || "" : x.name) });
+  return { ...msg, room:msg.room && typeof msg.room === "object" ? msg.room : {}, menu:objs(msg.menu).map(named), active:objs(msg.active).map(named), feed:objs(msg.feed) };
+}
+// The effects a feed line or a challenge can name: the menu, plus anything running that the menu leaves out
+// (the server can hide rm -rf / from the menu until enough trolls have run, but a penalty can still start it).
+function effectsOf(snap) {
+  const list = snap.menu.slice();
+  for (const a of snap.active) if (!list.some(m => m.effect === a.effect)) list.push({ effect:a.effect, name:a.name });
+  return list;
+}
+// The full length of an activation's thread: the menu's duration, or the most it has had left since the board
+// first saw it, whichever is longer (an operator can fire with a longer time; an effect missing from the menu has none).
+function totalFor(a, m) {
+  const seen = Math.max(state.totals.get(a.activation) || 0, bNum(a.remaining_ms));
+  state.totals.set(a.activation, seen);
+  return Math.max(bNum(m && m.duration_ms), seen, 1);
+}
+
 // "Wobbly Otter unleashed KEYBOARD LAG (15 s)": find the effect in a feed line and highlight it.
 function announce(text, menu) {
   let best = null;
   for (const m of menu) for (const [needle, calm] of [[m.name.toUpperCase(), false], [m.name, true]]) {
+    if (!needle) continue;
     const at = text.indexOf(needle);
     if (at >= 0 && (!best || needle.length > best.needle.length)) best = { m, needle, at, calm };
   }
@@ -294,21 +330,31 @@ function announce(text, menu) {
   const nuke = best.m.effect === NUKE;
   return esc(text.slice(0, best.at)) + `<mark class="${nuke ? "nuke" : best.calm ? "calm" : ""}">${esc(nuke ? best.m.name : best.needle)}</mark>` + esc(text.slice(best.at + best.needle.length));
 }
+const isResyncLine = line => /^RESYNC ATTEMPT/i.test(String(line.text));
+// Live: called once for each snapshot as it arrives. A line is new only if its n is above every n seen on this
+// connection, so lines already there when the board connects (or reconnects) are old news and never announced.
+// A line that lands while everything is held, or the resync line while its challenge runs, is used up without
+// being announced, so it can never fly in late once the hold lifts or the challenge ends.
+function noticeNewLines(snap, fresh) {
+  const latest = snap.feed[snap.feed.length - 1], top = latest ? bNum(latest.n) : 0;
+  if (fresh || state.annBase == null || top < state.annBase) { state.annBase = top; return; }    // a new connection, or a restarted server counting from 1 again
+  if (top <= state.annBase) return;
+  state.annBase = top;
+  const ch = snap.room.challenge, quiet = snap.room.held || (ch && ch.state === "running" && isResyncLine(latest));
+  state.ann = quiet ? null : { n:top, at:performance.now() };
+}
 // Which feed line, if any, is the big announcement right now. It holds about 3 s, then joins the feed.
 function currentAnnouncement(snap, age, busy) {
   const latest = snap.feed[snap.feed.length - 1];
   if (!latest) return null;
   const ch = snap.room.challenge;
-  if (ch && ch.state === "running" && /^RESYNC ATTEMPT/i.test(latest.text)) return null;   // never put "tap on the beat" in big type: the beat is late here
-  if (!state.live) return busy && age < 3200 ? latest : null;                               // fixture: the newest line "just arrived"
-  const now = performance.now();
-  if (state.annMax == null) state.annMax = latest.n;                                         // lines that were there on connect are old news
-  if (latest.n > state.annMax) { state.annMax = latest.n; state.ann = { line:latest, at:now }; }
-  return state.ann && now - state.ann.at < 3200 ? state.ann.line : null;
+  if (ch && ch.state === "running" && isResyncLine(latest)) return null;                  // never put "tap on the beat" in big type: the beat is late here
+  if (!state.live) return busy && age < 3200 ? latest : null;                            // fixture: the newest line "just arrived"
+  return state.ann && state.ann.n === bNum(latest.n) && performance.now() - state.ann.at < 3200 ? latest : null;   // live: only while it is still the newest line
 }
 
 // A frozen fixture shows the settled state, so a still never catches an arrival half way. Arrivals play
-// in the live page, with &run=1, and whenever the team presses E.
+// in the live page, with &run=1, and whenever the team presses E in fixture mode.
 const playArrivals = () => state.live || RUN;
 // An arrival plays once: the class comes off again, so nothing replays when the list changes later.
 function arrive(el) { el.classList.add("enter"); setTimeout(() => el.classList.remove("enter"), el.classList.contains("doom") ? 2600 : 1200); }
@@ -318,6 +364,7 @@ function syncChildren(parent, want) {
   want.forEach((el, i) => { if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] || null); });
 }
 const slotEl = document.createElement("div"); slotEl.className = "slot";
+const moreEl = document.createElement("div"); moreEl.className = "slot more";
 const rowEls = new Map();        // activation -> element, so a repaint never restarts a duck
 function rowFor(a, i) {
   let el = rowEls.get(a.activation);
@@ -331,22 +378,45 @@ function rowFor(a, i) {
   rowEls.set(a.activation, el);
   return el;
 }
+// Everything here is written only when it changes: the board idles for hours on a weak laptop.
 function pillsFor(room, phones, agent, note, reh) {
-  const n = room.players;
-  if (phones) phones.innerHTML = icon("phone") + `<span><span class="num">${n}</span> phone${n === 1 ? "" : "s"}</span>`;
-  agent.className = "pill " + (room.agent_online ? "ok" : "bad");
-  agent.innerHTML = room.agent_online ? "<i></i>Desktop online" : icon("monitor") + "DESKTOP OFFLINE";
+  const n = bNum(room.players);
+  if (phones) setHtml(phones, icon("phone") + `<span><span class="num">${n}</span> phone${n === 1 ? "" : "s"}</span>`, "p" + n);
+  const cls = "pill " + (room.agent_online ? "ok" : "bad");
+  if (agent.className !== cls) agent.className = cls;
+  setHtml(agent, room.agent_online ? "<i></i>Desktop online" : icon("monitor") + "DESKTOP OFFLINE", "a" + !!room.agent_online);
   note.hidden = !(room.paused || room.held);
-  note.textContent = room.held ? "Paused for a moment" : "Buying is paused";
+  setText(note, room.held ? "Paused for a moment" : "Buying is paused");
   reh.hidden = !room.test_mode;
-  reh.innerHTML = "REHEARSAL<small>free" + (room.no_expiry ? ", stays on until stopped" : "") + "</small>";
+  setHtml(reh, "REHEARSAL<small>free" + (room.no_expiry ? ", stays on until stopped" : "") + "</small>");
 }
 const setHtml = (el, html, key) => { if (el.dataset.k !== (key == null ? html : key)) { el.innerHTML = html; el.dataset.k = key == null ? html : key; return true; } return false; };
+const setText = (el, text) => { text = String(text); if (el.textContent !== text) el.textContent = text; };
+// Live only: while the link is down the desktop pill would be stale, so the link pill takes its place.
+const LINK_WORD = { connecting:"Connecting...", reconnecting:"Reconnecting..." };
+function paintLink() {
+  const word = LINK_WORD[state.link];
+  for (const [agent, link] of [["agent1", "link1"], ["agent2", "link2"]]) {
+    $(agent).hidden = !!word; $(link).hidden = !word;
+    if (word) setHtml($(link), icon("sync") + word);
+  }
+}
+// Live, before the first snapshot: the Join layout with the code and the address (once /api/info answers), no
+// phone count yet, and "Connecting..." where the desktop pill goes.
+function paintBare() {
+  stage.className = "join";
+  $("jcount").hidden = true;
+  const url = state.joinUrl.replace(/^https?:\/\//, "");
+  if ($("url2").textContent !== url || state.refit) { $("url1").textContent = $("url2").textContent = url; fitText($("url2"), 34); state.refit = false; }
+  paintLink();
+}
+const CH_STATES = ["running", "passed", "failed", "lost"];
 
 // ================= board: render(snapshot, ageMs) =================
 function render(snap, age) {
   state.snap = snap; state.age = age;
-  const room = snap.room, rnd = room.round || {}, ch = room.challenge && room.challenge.state !== "cancelled" ? room.challenge : null, n = snap.active.length;
+  const room = snap.room, rnd = room.round && typeof room.round === "object" ? room.round : {}, n = snap.active.length, effs = effectsOf(snap);
+  const ch = room.challenge && CH_STATES.includes(room.challenge.state) ? room.challenge : null;      // cancelled (or a state this page does not know) shows nothing
 
   // layout: Live as soon as anything runs; Join when nothing has happened for 20 s
   const busy = n > 0 || !!rnd.on || !!ch;
@@ -356,27 +426,30 @@ function render(snap, age) {
 
   // ---- Join
   const url = state.joinUrl.replace(/^https?:\/\//, "");
-  $("url1").textContent = url; $("url2").textContent = url;
-  $("jn").textContent = room.players;
-  $("jl").innerHTML = room.players === 1 ? "phone<br>joined" : room.players ? "phones<br>joined" : "phones yet:<br>be the first";
+  setText($("url1"), url); setText($("url2"), url);
+  const players = bNum(room.players);
+  $("jcount").hidden = false;
+  setText($("jn"), players);
+  setHtml($("jl"), players === 1 ? "phone<br>joined" : players ? "phones<br>joined" : "phones yet:<br>be the first");
   pillsFor(room, null, $("agent2"), $("note2"), $("reh2"));
   pillsFor(room, $("phones1"), $("agent1"), $("note1"), $("reh1"));
+  paintLink();
 
   // ---- Live: doomsday first, when rm -rf / is running
   const nuke = snap.active.find(a => a.effect === NUKE), others = snap.active.filter(a => a.effect !== NUKE);
   const doom = $("doom"), dense = (nuke ? 2 : 0) + (ch ? 2 : 0) + others.length >= 5;
-  document.querySelector(".main").classList.toggle("xd", !!nuke && !!ch && others.length >= 3);
+  mainEl.classList.toggle("xd", !!nuke && !!ch && others.length >= 3);
   doom.hidden = !nuke;
   if (nuke) {
     const fresh = !state.seenRows.has(nuke.activation); state.seenRows.add(nuke.activation);
     if (setHtml(doom, consoleSvg("") + `<div class="dtxt"><div class="plates">${plateSvg("ОПАСНО", "hazard")}${plateSvg("ПЕРИМЕТР")}</div><div class="name">${esc(nuke.name)}</div><div class="by"></div><div class="thread"><i></i></div></div>` +
       `<div class="disp"><small>T MINUS</small><b class="num"></b></div>` + duckCloudSvg(""), nuke.activation) && fresh && playArrivals()) arrive(doom);
     doom.className = "doom unlocked open on" + (dense ? " tight" : "") + (doom.classList.contains("enter") ? " enter" : "");
-    const m = snap.menu.find(x => x.effect === NUKE), left = Math.max(0, nuke.remaining_ms - age), d = doom.querySelector(".disp b");
-    doom.querySelector(".by").innerHTML = "by <b>" + esc(nuke.by) + "</b>";
+    const m = effs.find(x => x.effect === NUKE), left = Math.max(0, bNum(nuke.remaining_ms) - age), d = doom.querySelector(".disp b");
+    setHtml(doom.querySelector(".by"), "by <b>" + esc(nuke.by) + "</b>");
     if (isEndless(nuke)) { d.className = "endless"; setHtml(d, icon("loop") + "until stopped", "e"); }
     else { d.className = "num"; d.dataset.k = ""; d.innerHTML = `${secs(left)}<span>s</span>`; }
-    doom.querySelector(".thread").style.setProperty("--frac", isEndless(nuke) ? 1 : clamp01(left / ((m && m.duration_ms) || nuke.remaining_ms || 1)));
+    doom.querySelector(".thread").style.setProperty("--frac", isEndless(nuke) ? 1 : clamp01(left / totalFor(nuke, m)));
   }
 
   // held or offline
@@ -396,16 +469,18 @@ function render(snap, age) {
   const chal = $("chal");
   chal.hidden = !ch;
   if (ch) {
-    const target = snap.menu.find(m => m.name === ch.target), tduck = duckFor(target ? target.effect : "", "big", 2);
-    const score = `<div class="score"><b class="num">${ch.score}</b><span>score, needed <span class="num">${ch.need}</span></span><small id="chagain"></small></div>`;
-    const wait = ch.ready_in_ms - age > 0 ? secs(ch.ready_in_ms - age) : 0;
+    const target = effs.find(m => m.name === ch.target), tduck = duckFor(target ? target.effect : "", "big", 2);
+    const beats = Math.max(0, Math.min(32, Math.round(bNum(ch.beats)))), ival = Math.max(1, bNum(ch.interval_ms, 600)), need = bNum(ch.need);
+    const off = ch.mean_abs_ms == null ? null : bNum(ch.mean_abs_ms);
+    const score = `<div class="score"><b class="num">${bNum(ch.score)}</b><span>score, needed <span class="num">${need}</span></span><small id="chagain"></small></div>`;
+    const wait = bNum(ch.ready_in_ms) - age > 0 ? secs(bNum(ch.ready_in_ms) - age) : 0;
     chal.className = "chal patch " + ch.state;
     // Built once per challenge state and then updated in place, so the ducks on it are never restarted.
     if (ch.state === "running") {
-      const t = age - ch.first_beat_in_ms, beat = t < 0 ? -1 : Math.floor(t / ch.interval_ms);        // decorative: off by the network delay
+      const t = age - bNum(ch.first_beat_in_ms), beat = t < 0 ? -1 : Math.floor(t / ival);        // decorative: off by the network delay
       setHtml(chal, tduck + `<div><div class="eyebrow">The volunteer is fighting back against</div><div class="title">${esc(ch.target)}</div>` +
-        `<div class="sub"><span><span class="nw"><b class="num">${ch.beats}</b> beats at <span class="num">${ch.bpm}</span> bpm,</span> <span class="nw">needs <b class="num">${ch.need}</b><span id="chstart"></span></span></span></div></div>` +
-        `<div class="beatbox"><div id="beatcap" class="beatcap num"></div><div class="beats" style="--beat:${Math.max(400, ch.interval_ms)}ms">${`<div class="beat" data-s="egg">${eggSvg()}</div>`.repeat(ch.beats)}</div></div>`, ch.id + ch.state);
+        `<div class="sub"><span><span class="nw"><b class="num">${beats}</b> beats at <span class="num">${bNum(ch.bpm)}</span> bpm,</span> <span class="nw">needs <b class="num">${need}</b><span id="chstart"></span></span></span></div></div>` +
+        `<div class="beatbox"><div id="beatcap" class="beatcap num"></div><div class="beats" style="--beat:${Math.max(400, ival)}ms">${`<div class="beat" data-s="egg">${eggSvg()}</div>`.repeat(beats)}</div></div>`, ch.id + ch.state);
       // The row is a metronome, never a score. An egg is a beat to come, the one hopping duckling is the
       // beat being played, and a beat that has gone by is a dull empty shell, hit or missed alike. Each
       // cell is redrawn only when its look changes, so the hop is never restarted.
@@ -415,14 +490,17 @@ function render(snap, age) {
         el.dataset.s = s; el.className = "beat" + (s === "egg" ? "" : " " + s);
         el.innerHTML = s === "now" ? duckSvg("duckling", "", i) : s === "gone" ? shellSvg() : eggSvg();
       });
-      setHtml($("beatcap"), beat < 0 ? `<b>${ch.beats}</b> beats to come` : beat < ch.beats ? `beat <b>${beat + 1}</b> of ${ch.beats}` : "waiting for the result");
-      setHtml($("chstart"), t < 0 ? `, starts in <b class="num">${secs(-t)}\u00a0s</b>` : "");
-    } else if (ch.state === "passed") {
-      setHtml(chal, duckSvg("happy", "big", 2) + `<div><div class="eyebrow">Resync attempt on ${esc(ch.target)}</div><div class="title">RESYNCED</div>` +
-        `<div class="sub"><span>It is gone. Off by only <b class="num">${ch.mean_abs_ms} ms</b> on average.</span></div></div>` + score, ch.id + ch.state);
-    } else if (ch.state === "failed") {
-      setHtml(chal, duckFor(target ? target.effect : "", "big", 2, { eye:"dizzy" }) + `<div><div class="eyebrow">Resync attempt on ${esc(ch.target)}</div><div class="title">OUT OF SYNC</div>` +
-        `<div class="sub"><span>Off by <b class="num">${ch.mean_abs_ms} ms</b></span>` + (ch.penalty ? `<span class="pen">${nukeIcon()}PENALTY: <em>${esc(ch.penalty)}</em></span>` : "") + "</div></div>" + score, ch.id + ch.state);
+      setHtml($("beatcap"), beat < 0 ? `<b>${beats}</b> beats to come` : beat < beats ? `beat <b>${beat + 1}</b> of ${beats}` : "waiting for the result");
+      setHtml($("chstart"), t < 0 ? `, starts in <b class="num">${secs(-t)} s</b>` : "");
+    } else if (ch.state === "passed" || ch.state === "failed") {
+      // The shell is built once per result, so its duck is never restarted. The line under the title has its own
+      // key: the server names the penalty only after it has already sent "failed", once the penalty has started.
+      const pass = ch.state === "passed";
+      setHtml(chal, (pass ? duckSvg("happy", "big", 2) : duckFor(target ? target.effect : "", "big", 2, { eye:"dizzy" })) +
+        `<div><div class="eyebrow">Resync attempt on ${esc(ch.target)}</div><div class="title">${pass ? "RESYNCED" : "OUT OF SYNC"}</div><div class="sub"></div></div>` + score, ch.id + ch.state);
+      setHtml(chal.querySelector(".sub"), pass ? `<span>It is gone.${off == null ? "" : ` Off by only <b class="num">${off} ms</b> on average.`}</span>`
+        : (off == null ? "" : `<span>Off by <b class="num">${off} ms</b></span>`) + (ch.penalty ? `<span class="pen">${nukeIcon()}PENALTY: <em>${esc(ch.penalty)}</em></span>` : ""));
+      const sc = chal.querySelector(".score > b"); if (sc) setText(sc, bNum(ch.score));       // the score too, should it change
     } else {
       setHtml(chal, duckSvg("generic", "big", 2) + `<div><div class="eyebrow">Resync attempt on ${esc(ch.target)}</div><div class="title">Result lost</div>` +
         `<div class="sub"><span>The result never arrived. The volunteer can press F9 to try again<span id="chagain"></span>.</span></div></div>`, ch.id + ch.state);
@@ -434,20 +512,33 @@ function render(snap, age) {
   // the latest event, carried in by a flying duck; it holds about 3 s, then joins the feed
   const ribbon = $("ribbon"), ann = room.held ? null : currentAnnouncement(snap, age, busy);
   if (ann) {
-    const text = feedText(ann.text, snap.menu);
-    const isNuke = /RM -RF/i.test(text) && snap.menu.some(m => m.effect === NUKE && text.toUpperCase().includes(m.name.toUpperCase()));
-    if (setHtml(ribbon, `<span class="tag">Just now</span><div class="ban">${isNuke ? nukeIcon() : ""}<div class="ann${text.length > 40 && !dense ? " long" : ""}">${announce(text, snap.menu)}</div></div><i class="cord"></i>${duckSvg("carrier", "fly", 4)}`, "a" + ann.n + dense)) ribbon.className = playArrivals() ? "ribbon in" : "ribbon";
+    const text = feedText(ann.text, effs);
+    const isNuke = /RM -RF/i.test(text) && effs.some(m => m.effect === NUKE && text.toUpperCase().includes(m.name.toUpperCase()));
+    const isNew = ribbon.dataset.n !== String(ann.n);
+    clearTimeout(state.ribbonOut);                              // a new line during the fly-off: the old timer must not hide it
+    if (setHtml(ribbon, `<span class="tag">Just now</span><div class="ban">${isNuke ? nukeIcon() : ""}<div class="ann${text.length > 40 && !dense ? " long" : ""}">${announce(text, effs)}</div></div><i class="cord"></i>${duckSvg("carrier", "fly", 4)}`, "a" + ann.n + dense)) {
+      ribbon.dataset.n = ann.n;
+      ribbon.className = isNew && playArrivals() ? "ribbon in" : ribbon.classList.contains("in") ? "ribbon in" : "ribbon";
+    }
     ribbon.hidden = false;
-  } else if (!ribbon.hidden) {
-    if (state.live && !REDUCED && !ribbon.classList.contains("out")) { ribbon.className = "ribbon out"; setTimeout(() => { ribbon.hidden = true; ribbon.dataset.k = ""; }, 700); }
-    else if (!ribbon.classList.contains("out")) { ribbon.hidden = true; ribbon.dataset.k = ""; }
+  } else if (!ribbon.hidden && !ribbon.classList.contains("out")) {
+    const gone = () => { ribbon.hidden = true; ribbon.className = "ribbon"; ribbon.dataset.k = ribbon.dataset.n = ""; };
+    if (state.live && !REDUCED) { ribbon.className = "ribbon out"; state.ribbonOut = setTimeout(() => { if (ribbon.classList.contains("out")) gone(); }, 700); }
+    else gone();
   }
 
   // running now
+  // the cap in force: room.cap if the server sends it; else max at once, except in a round, which lifts the cap by an amount the snapshot does not say
+  const capKnown = bNum(room.cap) > 0, cap = capKnown ? bNum(room.cap) : Math.max(1, bNum(room.max_concurrent, 3));
   $("running").hidden = room.held;
-  $("count").textContent = `${n} of ${room.max_concurrent}`;
+  setText($("count"), rnd.on && !capKnown ? String(n) : `${n} of ${cap}`);
   const rows = $("rows");
   rows.hidden = room.held;
+  // Hours of purchases never pile up: forget every activation that is no longer running.
+  const running = new Set(snap.active.map(a => a.activation));
+  for (const id of state.seenRows) if (!running.has(id)) state.seenRows.delete(id);
+  for (const id of state.totals.keys()) if (!running.has(id)) state.totals.delete(id);
+  for (const id of rowEls.keys()) if (!running.has(id)) rowEls.delete(id);
   if (!others.length && !nuke) {
     // Offline never says "in sync": the desktop is simply not there. Paused says what is paused (buying), so it cannot be taken for the held state.
     const head = !room.agent_online ? "Waiting for the desktop" : "Everything is in sync";
@@ -455,41 +546,56 @@ function render(snap, age) {
     setHtml(rows, `<div class="empty"><b>${head}</b><span>${sub}</span>` +
       `<div class="parade">${PARADE.slice(0, 4).map((d, i) => duckSvg(d, "big", i)).join("")}</div></div>`, "empty" + room.agent_online + room.paused);
   } else {
-    const want = others.map((a, i) => {
-      const el = rowFor(a, i), m = snap.menu.find(x => x.effect === a.effect), left = Math.max(0, a.remaining_ms - age);
-      el.querySelector(".by").innerHTML = "by <b>" + esc(a.by) + "</b>";
+    // A long round can run more effects than rows fit (up to 8): then the newest ones are shown and one line counts the rest.
+    let shown = others;
+    if (!room.held) {
+      const xd = mainEl.classList.contains("xd"), rowMin = xd ? 86 : 96, gap = xd ? 8 : 12, h = rows.clientHeight;
+      if (h && others.length > Math.floor((h + gap) / (rowMin + gap))) shown = others.slice(-Math.max(1, Math.floor((h - 74) / (rowMin + gap))));
+    }
+    const want = shown.map((a, i) => {
+      const el = rowFor(a, i), m = effs.find(x => x.effect === a.effect), left = Math.max(0, bNum(a.remaining_ms) - age);
+      setHtml(el.querySelector(".by"), "by <b>" + esc(a.by) + "</b>");
       const time = el.querySelector(".time"), th = el.querySelector(".thread");
       el.classList.toggle("forever", isEndless(a));
       if (isEndless(a)) { time.className = "time endless"; setHtml(time, icon("loop") + "<div>until<br>stopped</div>", "e"); th.style.setProperty("--frac", 1); }
-      else { time.className = "time num"; time.dataset.k = ""; time.innerHTML = `${secs(left)}<span>s</span>`; th.style.setProperty("--frac", clamp01(left / ((m && m.duration_ms) || a.remaining_ms || 1))); }
+      else if (left <= 0 && state.link !== "ok") { time.className = "time endless"; setHtml(time, icon("sync") + "<div>waiting<br>for link</div>", "w"); th.style.setProperty("--frac", 0); }   // stale: the last snapshot is all there is
+      else { time.className = "time num"; time.dataset.k = ""; time.innerHTML = `${secs(left)}<span>s</span>`; th.style.setProperty("--frac", clamp01(left / totalFor(a, m))); }
       return el;
     });
-    const free = room.max_concurrent - n;
-    if (free > 0 && !room.paused && room.agent_online && !dense && others.length + (nuke ? 2 : 0) + (ch ? 1 : 0) < 4) {       // an open slot is an invitation
+    for (const a of others) state.seenRows.add(a.activation);   // a row hidden under "N more running" is not new when it scrolls into view later
+    const free = cap - n;
+    if (shown.length < others.length) {
+      setHtml(moreEl, icon("foot") + `<span><b class="num">${others.length - shown.length}</b> more running</span>`);
+      want.push(moreEl);
+    } else if (free > 0 && (!rnd.on || capKnown) && !room.paused && room.agent_online && !dense && others.length + (nuke ? 2 : 0) + (ch ? 1 : 0) < 4) {       // an open slot is an invitation
       setHtml(slotEl, icon("foot") + `<span><b class="num">${free}</b> free slot${free === 1 ? "" : "s"}: scan the code and pick a duck</span>`);
       want.push(slotEl);
     }
-    const key = others.map(a => a.activation).join(",") + "|" + want.length;
+    const key = shown.map(a => a.activation).join(",") + "|" + want.map(el => el === slotEl ? "s" : el === moreEl ? "m" : "r").join("");
     if (rows.dataset.k !== key) { syncChildren(rows, want); rows.dataset.k = key; }
-    for (const [id] of rowEls) if (!others.some(a => a.activation === id)) rowEls.delete(id);
   }
 
   // the round
   const round = $("round");
   round.hidden = !rnd.on;
   if (rnd.on) {
-    const left = Math.max(0, (rnd.next_troll_ms || 0) - age);
-    round.innerHTML = `<div class="eyebrow">Round on: a troll every <span class="num">${rnd.step_s} s</span></div><div class="l"><div class="what">Next troll in</div>` +
-      `<div class="in num">${rnd.next_troll_ms == null ? "?" : secs(left)}<span>s</span></div></div><div class="thread" style="--frac:${clamp01(left / (rnd.step_s * 1000))}"><i></i></div>`;
+    const step = Math.max(1, bNum(rnd.step_s, 30)), known = rnd.next_troll_ms != null, left = Math.max(0, bNum(rnd.next_troll_ms) - age);
+    setHtml(round, `<div class="eyebrow">Round on: a troll every <span class="num">${step} s</span></div><div class="l"><div class="what">Next troll in</div>` +
+      `<div class="in num"></div></div><div class="thread"><i></i></div>`, "r" + step);
+    const still = room.held || !room.agent_online;                 // held or offline: the server sends no troll, whatever next_troll_ms says
+    setHtml(round.querySelector(".what"), still ? "Next troll" : "Next troll in");
+    const inEl = round.querySelector(".in"); inEl.classList.toggle("still", still);
+    setHtml(inEl, still ? "paused" : `${known ? secs(left) : "?"}<span>s</span>`);
+    round.querySelector(".thread").style.setProperty("--frac", still ? 1 : known ? clamp01(left / (step * 1000)) : 1);
   }
 
   // the feed: newest first; the line being announced joins it afterwards. Only the lines that fit are kept.
   const lines = snap.feed.slice().reverse().slice(ann ? 1 : 0, 8), feed = $("feed");
-  if (setHtml(feed, lines.length ? lines.map(f => `<li>${icon("foot")}<span>${esc(feedText(f.text, snap.menu))}</span></li>`).join("") : '<li class="none">Nothing yet.</li>', lines.map(f => f.n).join(",") + "|" + !!ann + stage.className + rnd.on) || state.refit)
+  if (setHtml(feed, lines.length ? lines.map(f => `<li>${icon("foot")}<span>${esc(feedText(f.text, effs))}</span></li>`).join("") : '<li class="none">Nothing yet.</li>', lines.map(f => f.n).join(",") + "|" + !!ann + stage.className + rnd.on) || state.refit)
     while (feed.children.length > 1 && feed.scrollHeight > feed.clientHeight + 1) feed.lastChild.remove();
 
   // one-line text that must never leave its card, whatever font the browser falls back to
-  const fk = [stage.className, n, ch && ch.state, ch && ch.target, rnd.on, room.test_mode, dense, !!ann && ann.n, state.fontsReady, snap.active.map(a => a.activation + isEndless(a)).join()].join("|");
+  const fk = [stage.className, n, ch && ch.state, ch && ch.target, rnd.on, room.test_mode, dense, !!ann && ann.n, state.fontsReady, state.joinUrl, snap.active.map(a => a.activation + isEndless(a)).join()].join("|");
   if (state.fitKey !== fk || state.refit) {
     state.fitKey = fk; state.refit = false;
     for (const el of document.querySelectorAll(".row .name")) fitText(el, 28);
@@ -500,28 +606,112 @@ function render(snap, age) {
   }
 }
 
+// Live: render the last snapshot with its times counted down from when it arrived. A render that throws keeps the
+// last good frame and logs at most every 10 s, so a bad field never stacks error bars on the projector.
+let renderErrAt = -Infinity;
+function liveTick() {
+  if (!state.snap) { paintBare(); return; }
+  try { render(state.snap, performance.now() - state.got); }
+  catch (e) { if (performance.now() - renderErrAt > 10000) { renderErrAt = performance.now(); console.error("board: render failed", e); } }
+}
+const repaint = () => { if (state.live) liveTick(); else if (state.snap) render(state.snap, state.age); };
+
 // ================= board: interaction (the team only; the room cannot touch it) =================
-// J forces Join, L forces Live, A returns to automatic. E replays the arrivals (handy in fixture mode).
+// J forces Join, L forces Live, A returns to automatic. In fixture mode E replays the arrivals.
 addEventListener("keydown", ev => {
-  const k = ev.key.toLowerCase();
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;            // Cmd+L, Ctrl+A and friends belong to the browser
+  const k = String(ev.key || "").toLowerCase();
   if (k === "j") forced = "join"; else if (k === "l") forced = "live"; else if (k === "a") forced = "";
-  else if (k === "e") {
+  else if (k === "e" && !state.live) {
     for (const el of document.querySelectorAll(".row, .doom:not([hidden])")) { el.classList.remove("enter"); void el.offsetWidth; arrive(el); }
     const r = $("ribbon"); r.classList.remove("in"); void r.offsetWidth; r.classList.add("in");
     return;
   }
   else return;
-  if (state.snap) { state.refit = true; render(state.snap, state.age); }
+  state.refit = true; repaint();
 });
 
 // ================= board: driver =================
-// Fixture mode is the only mode in this design build. A live page would read GET /api/info (join_url) and
-// GET /qr.svg, open /ws?role=board, set state.live = true, and call
-// render(snapshot, performance.now() - receivedAt) four times a second. The board sends nothing.
-if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { state.fontsReady = true; state.refit = true; if (state.snap) render(state.snap, state.age); });
-$("qr1").src = $("qr2").src = FIXTURE_BASE + "qr.svg";
-loadFixture(FIXTURE).then(fx => { state.joinUrl = fx.join_url || ""; fixtureClock(age => render(fx.snapshot, age)); })
-  .catch(() => { stage.className = "live"; $("rows").innerHTML = `<div class="empty"><b>Fixture not found</b><span>${esc(FIXTURE)}</span></div>`; });
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { state.fontsReady = true; state.refit = true; repaint(); });
+
+if (IS_FIXTURE) {
+  // Fixture mode: one recorded state with a frozen clock (&t=, &run=1). No socket; nothing is ever sent.
+  $("qr1").src = $("qr2").src = FIXTURE_BASE + "qr.svg";
+  loadFixture(FIXTURE).then(fx => { state.joinUrl = fx.join_url || ""; const snap = normSnap(fx.snapshot || {}); fixtureClock(age => render(snap, age)); })
+    .catch(() => { stage.className = "live"; $("rows").innerHTML = `<div class="empty"><b>Fixture not found</b><span>${esc(FIXTURE)}</span></div>`; });
+} else (() => {
+  // Live: GET /api/info for the join address, /qr.svg for the code, and the read-only socket /ws?role=board.
+  // The server sends a snapshot on every change (at most four a second) and at least every 2 s or so when
+  // nothing changes; the board renders four times a second from the last one. It reconnects forever, after
+  // 0.5, 1, 2 and 4 s and then every 5 s, and treats 10 s of silence as a dead link.
+  const qrs = [$("qr1"), $("qr2")];
+  let sock = null, tries = 0, retryTimer = 0, infoTimer = 0, lastMsg = 0, connections = 0, qrLoads = 0;
+  const loadQr = all => {                  // the code again if its load failed, or (all) because the address changed; never one still loading
+    const src = "/qr.svg" + (qrLoads++ ? "?r=" + qrLoads : "");
+    for (const img of qrs) if (all || img.dataset.bad) img.src = src;
+  };
+  const loadInfo = () => {
+    clearTimeout(infoTimer); infoTimer = 0;
+    fetch("/api/info", { cache:"no-store" }).then(r => r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))).then(info => {
+      const url = String((info && info.join_url) || "");
+      if (!url || url === state.joinUrl) return;
+      const had = state.joinUrl; state.joinUrl = url; state.refit = true;
+      if (had) loadQr(true);              // a server that came back with another address: a new code too
+      repaint();
+    }).catch(() => { infoTimer = setTimeout(loadInfo, 5000); });
+  };
+  const schedule = () => {
+    if (retryTimer) return;
+    retryTimer = setTimeout(() => { retryTimer = 0; connect(); }, Math.min(5000, 500 * 2 ** tries++));
+  };
+  const forget = ws => { ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null; try { ws.close(); } catch (e) { /* already closed */ } };
+  const lost = ws => {
+    if (ws !== sock) return;
+    forget(ws); sock = null;
+    if (state.snap) state.link = "reconnecting";
+    repaint(); schedule();
+  };
+  function connect() {
+    clearTimeout(retryTimer); retryTimer = 0;
+    if (sock) forget(sock);
+    lastMsg = performance.now();
+    let ws, fresh = true;
+    try { ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?role=board"); }
+    catch (e) { sock = null; schedule(); return; }
+    sock = ws;
+    ws.onmessage = ev => {
+      if (ws !== sock) return;
+      lastMsg = performance.now();
+      let msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (!msg || typeof msg !== "object" || msg.t !== "snapshot") return;
+      const snap = normSnap(msg);
+      if (!state.snap) for (const a of snap.active) state.seenRows.add(a.activation);   // what already ran when the board opened does not leap in
+      noticeNewLines(snap, fresh);
+      if (fresh) {
+        fresh = false; tries = 0; connections++; state.link = "ok";
+        if (connections > 1) loadInfo();      // a reconnect: the server may have come back with another address (a failed first load retries on its own)
+        loadQr(false);
+      }
+      state.snap = snap; state.got = performance.now();
+      liveTick();
+    };
+    ws.onclose = ws.onerror = () => lost(ws);
+  }
+  const now = () => { if (!sock) connect(); };     // back from sleep or offline: try at once instead of waiting out the backoff
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") now(); });
+  addEventListener("online", now);
+  setInterval(() => { if (sock && performance.now() - lastMsg > 10000) lost(sock); }, 2000);
+  setInterval(liveTick, 250);
+  for (const img of qrs) {                 // while the server is unreachable the cloth stays plain white: no broken-image glyph on the QR
+    img.onload = () => { img.style.visibility = ""; delete img.dataset.bad; };
+    img.onerror = () => { img.style.visibility = "hidden"; img.dataset.bad = "1"; };
+    img.src = "/qr.svg";
+  }
+  qrLoads = 1;
+  paintBare();
+  loadInfo();
+  connect();
+})();
 </script>
 </body>
 </html>

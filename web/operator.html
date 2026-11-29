@@ -112,6 +112,7 @@ svg.dk { display:block; overflow:visible; flex:none; }
 .dk .a-orbit { transform-box:fill-box; transform-origin:50% 50%; animation:a-spin 4.2s linear var(--clk) infinite; }
 .dk .a-spin { transform-box:fill-box; transform-origin:50% 50%; animation:a-spin 3.4s linear var(--clk) infinite reverse; }
 @keyframes a-spin { to { transform:rotate(360deg); } }
+.dk .a-wheel { transform-box:fill-box; transform-origin:50% 50%; animation:a-spin 7s linear var(--clk) infinite; }   /* the colour wheel turns: every colour swaps round */
 .dk .a-wob { animation:a-wob 2.2s ease-in-out var(--clk) infinite alternate; }
 @keyframes a-wob { 0% { transform:translate(-4px, 3px) rotate(-10deg); } 50% { transform:translate(3px, -3px) rotate(8deg); } 100% { transform:translate(-1px, 5px) rotate(-4deg); } }
 .dk .a-swag { transform-box:fill-box; transform-origin:50% 0%; animation:a-tilt 2.1s ease-in-out var(--clk) infinite alternate; }
@@ -219,7 +220,10 @@ html { background:var(--denim-deep); }
 .card { padding:12px 12px 12px; border-radius:16px; }
 .card h2 { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:8px; font-size:14px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--ink-soft); }
 .card h2 small { font-size:13.5px; font-weight:600; letter-spacing:0; text-transform:none; }
-.list { display:grid; }
+.list { display:grid; align-content:start; }
+/* Running now keeps room for max-at-once rows (68 px each), so an effect that starts or ends never moves the
+   show controls below it. A round can run more than that; then the list grows, and the click guard covers it. */
+#active { min-height:calc(var(--rows, 3) * 68px); }
 .it { display:grid; grid-template-columns:auto minmax(0, 1fr) auto; gap:10px; align-items:center; padding:7px 0; border-top:2px dashed var(--thread); }
 .it:first-child { border-top:0; }
 .it .dk, .it .nki { width:46px; height:46px; } .it .nki { padding:5px; }
@@ -234,6 +238,7 @@ html { background:var(--denim-deep); }
 
 .ctl { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:9px; }
 .ctl .wide { grid-column:1 / -1; }
+.ctl > .btn:not(.wide), .ctl > .info { min-height:70px; }           /* room for a two-line small line, so a state change does not move the rows below */
 .info { display:flex; align-items:center; min-height:52px; padding:6px 12px; border-radius:13px; background:var(--linen-shade); font-size:15px; line-height:1.25; color:var(--ink); }
 .info b { font-weight:700; } .info.pass { background:var(--mint); } .info.fail { background:var(--coral-soft); }
 .field span { display:block; margin:2px 0 5px; font-size:15px; font-weight:600; color:var(--ink); }
@@ -250,11 +255,26 @@ html { background:var(--denim-deep); }
 .login h1 { font-size:26px; font-weight:700; line-height:1.1; } .login p { font-size:15.5px; color:var(--ink-soft); }
 .login input { min-height:52px; padding:0 14px; border:2px solid var(--thread); border-radius:13px; background:#fff; color:var(--ink); font-size:18px; }
 .login .err { padding:9px 12px; border-radius:12px; background:var(--coral-soft); color:var(--ink); font-size:15.5px; font-weight:600; }
+.login.again { margin:12px auto 2px; }                                /* logging in again, under the pinned STOP ALL */
+
+/* ================= operator: the live link and the server's answers ================= */
+.boot { margin:24vh auto 0; text-align:center; font-size:19px; font-weight:600; color:var(--peri); }
+/* the link is down: shaded, the phone's words ("Connecting to the room...", "Reconnecting...") */
+.statebar.link { background:var(--linen-shade); color:var(--ink); box-shadow:none; } .statebar.link span { color:var(--ink); }
+.statebar.link .btn.quiet { color:var(--ink-soft); border-color:var(--ink-soft); }
+.pill.link { background:var(--linen-shade); border:2px dashed var(--ink-soft); font-weight:700; }
+/* an answer sits in the slot of the control that was tapped: the button's small line, the row's meta
+   line, the field label, the state bar. Coral is a refusal, mint is done; the red stays STOP ALL's own. */
+.ans { display:inline-block; max-width:100%; padding:0 6px; border-radius:6px; font-weight:700; color:var(--ink); }
+.ans.no { background:var(--coral-soft); } .ans.ok { background:var(--mint); } .ans.wait { padding:0; font-weight:600; color:inherit; }
+.field .ans { margin-left:6px; font-size:14px; }
+#stop small .no { display:inline-block; padding:1px 8px; border-radius:6px; background:var(--linen); color:var(--red-deep); font-weight:700; }
 </style>
 </head>
 <body>
 <div id="defs"></div>
 <div id="app">
+  <p id="boot" class="boot" role="status" hidden>Connecting to the room...</p>
   <form id="login" class="login patch sewn" hidden>
     <span id="ldk"></span>
     <h1>Out of Sync<br>operator panel</h1>
@@ -264,10 +284,10 @@ html { background:var(--denim-deep); }
     <button class="btn bread">Open panel</button>
   </form>
   <div id="panel" hidden>
-    <div class="stopbar"><button id="stop" type="button">STOP ALL<small>stops everything now and holds the room</small></button></div>
+    <div class="stopbar"><button id="stop" type="button">STOP ALL<small id="stopsub" role="status">stops everything now and holds the room</small></button></div>
     <div class="top2">
       <div id="health" class="health"></div>
-      <div id="statebar" class="statebar"></div>
+      <div id="statebar" class="statebar"><div class="s"><b id="sbt"></b><span id="sbs" role="status"></span></div><button id="sbb" class="btn" type="button"></button></div>
     </div>
     <div class="cols">
       <div class="col">
@@ -276,11 +296,11 @@ html { background:var(--denim-deep); }
           <div class="ctl">
             <button id="escalate" class="btn mint" type="button"></button>
             <div id="roundinfo" class="info"></div>
-            <div class="field wide"><span>New troll every <b id="stepv" class="num"></b></span><div id="step" class="seg"></div></div>
+            <div class="field wide"><span>New troll every <b id="stepv" class="num"></b><em id="stepans" role="status"></em></span><div id="step" class="seg"></div></div>
             <button id="challenge" class="btn" type="button"></button>
             <div id="chinfo" class="info"></div>
             <button id="pause" class="btn soft wide" type="button"></button>
-            <div class="field wide"><span>Max at once: <b id="maxv" class="num"></b></span><div id="max" class="seg"></div></div>
+            <div class="field wide"><span>Max at once: <b id="maxv" class="num"></b><em id="maxans" role="status"></em></span><div id="max" class="seg"></div></div>
             <button id="test" class="btn temp wide" type="button"></button>
             <button id="newround" class="btn reset wide" type="button">New round<small>resets every wallet and every cooldown</small></button>
           </div>
@@ -311,9 +331,10 @@ const SHORT = {
   "input.mouse_mirror":"Left is right", "input.stale_click":"Clicks land late", "input.drunk_cursor":"Pointer wobbles about",
   "input.layout_drift":"Keyboard turns Dvorak", "input.backspace_betrayal":"Backspace retypes", "window.drift":"Window floats off",
   "display.freeze":"Screen freezes", "display.cursor_lag":"Arrow trails behind", "display.cursor_mirror":"Arrow on the wrong side",
-  "app.stutter":"App keeps freezing", "terminal.fake_rm":"Deletes everything (not really)"
+  "app.stutter":"App keeps freezing", "display.color_swap":"Colours go wrong", "terminal.fake_rm":"Deletes everything (not really)"
 };
-const shortCopy = m => SHORT[m.effect] || String(m.description || "").split(/\s+/).slice(0, 5).join(" ").replace(/[.,;:]+$/, "");
+const ownKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);    // a lookup that a key like "constructor" cannot fool
+const shortCopy = m => (ownKey(SHORT, m.effect) && SHORT[m.effect]) || String(m.description || "").split(/\s+/).slice(0, 5).join(" ").replace(/[.,;:]+$/, "");
 
 // Every feed line goes through this before it is shown: the board feed and announcement, the phone
 // feed and the operator log. The server's "RESYNC ATTEMPT on DRIFTING WINDOW: tap Space on the beat!"
@@ -324,20 +345,22 @@ function feedText(text, menu) {
   let t = String(text);
   if (/^RESYNC ATTEMPT/i.test(t)) {
     t = t.split(":")[0].trim();
-    const m = (menu || []).find(x => t.toUpperCase().endsWith(" ON " + x.name.toUpperCase()));
+    const m = (menu || []).find(x => x && x.name && t.toUpperCase().endsWith(" ON " + String(x.name).toUpperCase()));
     const target = m ? m.name : t.replace(/^RESYNC ATTEMPT( ON )?/i, "").toLowerCase().replace(/^./, c => c.toUpperCase());
     t = "Resync attempt" + (target ? " on " + target : "");
   }
   return t.replace(/(\d) (m?s)\b/g, "$1 $2").replace(/\buntil stopped\b/g, "until stopped");
 }
 
-// Fixture mode: ?fixture=<name> (default idle) renders one recorded state with a frozen clock.
+// LIVE IS THE DEFAULT. Fixture mode only when the URL has ?fixture=<name> (an empty name means idle):
+// the page then renders one recorded state with a frozen clock, opens no socket and sends nothing.
 // &t=<ms> advances that clock (countdowns and every animation loop), &run=1 lets it tick so the
-// motion can be watched. Nothing is ever sent in fixture mode.
+// motion can be watched. Live pages ignore both.
 const QS = new URLSearchParams(location.search);
-const FIXTURE = QS.get("fixture") || "idle";
-const CLOCK_MS = Number(QS.get("t")) || 0;
-const RUN = QS.get("run") === "1";
+const IS_FIXTURE = QS.has("fixture");                              // the one "is this fixture mode" flag every page reads
+const FIXTURE = IS_FIXTURE ? (QS.get("fixture") || "idle") : "";   // the fixture's name, or "" when live
+const CLOCK_MS = IS_FIXTURE ? Number(QS.get("t")) || 0 : 0;
+const RUN = IS_FIXTURE && QS.get("run") === "1";
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 document.documentElement.style.setProperty("--clk", (-CLOCK_MS) + "ms");
 const FIXTURE_BASE = "fixtures/";               // relative to the page, as the structure spec says
@@ -352,20 +375,22 @@ function fixtureClock(step) {
   step(CLOCK_MS);
   if (RUN) setInterval(() => step(CLOCK_MS + performance.now() - t0), 250);
 }
-// Fixture mode has no console to hand: show script errors on the page.
-addEventListener("error", ev => {
+// Fixture mode has no console to hand: show script errors on the page. Never live, where a harmless
+// error must not paint a white bar over an audience phone's header.
+if (IS_FIXTURE) addEventListener("error", ev => {
   const d = document.createElement("pre");
   d.style.cssText = "position:fixed;left:0;right:0;top:0;z-index:999;margin:0;padding:8px;background:#fff;color:#b00020;font:12px/1.3 monospace;white-space:pre-wrap";
   d.textContent = "Script error: " + ev.message + " (" + (ev.filename || "").split("/").pop() + ":" + ev.lineno + ")";
   document.body.appendChild(d);
 });
 
-// ---- SCREENSHOT AID: delete this function and its call when wiring the live page ----
+// ---- SCREENSHOT AID: fixture mode only ----
 // Headless Chrome cannot open a window narrower than 500 px: a 390, 320 or 430 px screenshot is a
 // crop of a 500 px layout. The page lays itself out from the width of #app (container queries), so
-// for stills only (headless at exactly 500 px, or an explicit &w=<px>) that width is pinned here.
-// No frame, no extra request. A real phone never takes this path.
+// for fixture stills only (headless at exactly 500 px, or an explicit &w=<px>) that width is pinned here.
+// No frame, no extra request. A live page never takes this path: it returns at once without IS_FIXTURE.
 function pinPageWidth(pick) {
+  if (!IS_FIXTURE) return;
   const asked = Number(QS.get("w")) || 0;
   const headless = /HeadlessChrome/.test(navigator.userAgent) && innerWidth === 500;
   if (asked || headless) document.documentElement.style.setProperty("--page-w", (asked || pick(innerHeight)) + "px");
@@ -435,6 +460,13 @@ const tile = (x, y, rot, ch, cls) => `<g class="${cls || ""}"><g transform="tran
   `<text y="3.6" text-anchor="middle" font-weight="700" font-size="11.5" fill="${OL}">${ch}</text></g></g>`;
 const star = (x, y, s, fill) => `<path transform="translate(${x} ${y}) scale(${s || 1})" d="${STAR_D}" fill="${fill || "#ffd23f"}" ${sk(1.2)}/>`;
 const zed = (x, y, s, i) => `<g class="a-zz" style="--i:${i}"><path transform="translate(${x} ${y}) scale(${s})" d="M0 0h7l-7 8h7" fill="none" ${sk(2.4)}/></g>`;
+// A colour wheel of six slices with a cream hub, in absolute units so its fill box is the wheel itself.
+function wheelSvg(cx, cy, r) {
+  const cols = ["#ff5a47", "#ffd23f", "#5fd38a", "#5fc8f0", "#6a7cf5", "#e25cbf"];
+  const pt = deg => (cx + r * Math.cos(deg * Math.PI / 180)).toFixed(2) + " " + (cy + r * Math.sin(deg * Math.PI / 180)).toFixed(2);
+  return cols.map((c, i) => `<path d="M${cx} ${cy}L${pt(i * 60 - 90)}A${r} ${r} 0 0 1 ${pt(i * 60 - 30)}Z" fill="${c}"/>`).join("") +
+    `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" ${sk()}/><circle cx="${cx}" cy="${cy}" r="3.2" fill="#fff6e4" ${sk(1.5)}/>`;
+}
 
 // ---------- the eyes ----------
 function eyeSvg(cx, cy, rx, ry, o) {
@@ -599,6 +631,15 @@ const DK = {
     front:`<g class="a-hic"><g transform="translate(13 12) rotate(-12)"><path d="M0 -19L5 -10L14 -15L12 -5L21 -1L12 4L15 13L5 10L0 19L-5 10L-15 13L-12 4L-21 -1L-12 -5L-14 -15L-5 -10Z" fill="#ffd23f" ${sk(2)}/>` +
       `<text y="4" text-anchor="middle" font-weight="700" font-size="11" fill="#d1332b">HIC!</text></g></g>` },
 
+  // A duck in all the wrong colours (magenta head, sky body, a green bill, its orange gone to its chest,
+  // violet feet, yellow cheeks), holding up a colour wheel that slowly turns: every colour swaps round
+  colour_swap: { body:"#63c3f0", wing:"#3b9fd6", head:"#e25cbf", bill:"#4cc982", feet:"#8b6cf0", cheek:"#ffe36b", tint:"#ffefb5", gaze:[1.5, -0.7], fit:"translate(-1 5) scale(.93)",
+    bm:`<path d="${CHEST_D}" fill="#ffab2e"/><path d="M64.5 64C68 78 67 94 62 108" fill="none" stroke="#fff" stroke-width="2.6" opacity=".7"/>`,
+    hm:`<ellipse cx="56" cy="30" rx="10" ry="5" fill="#f9b3e3" opacity=".75" transform="rotate(-25 56 30)"/>`,
+    front:`<path d="M104 46V98" fill="none" ${sk(6.2)}/><path d="M104 46V98" fill="none" stroke="#c9a06a" stroke-width="3" stroke-linecap="round"/>` +
+      `<g class="a-wheel">${wheelSvg(104, 30, 14)}</g>` +
+      `<path d="M86.1 23.5A19 19 0 0 1 97.5 12.1M94.8 16.3L97.5 12.1L92.7 10.6M121.9 36.5A19 19 0 0 1 110.5 47.9M113.2 43.7L110.5 47.9L115.3 49.4" fill="none" ${sk(1.9)}/>` },
+
   // Any effect the page has no duck for yet
   generic: { body:"#fff0c4", wing:"#f6dfa0", bill:"#ffab2e", feet:"#ff9a2e", tint:"#e6e2d6",
     front:`<g transform="translate(101 17) rotate(10)"><circle r="13.500" fill="#fff6e4" ${sk()}/><text y="6.500" text-anchor="middle" font-weight="700" font-size="19" fill="${OL}">?</text></g>` },
@@ -634,7 +675,8 @@ const SPECIES_OF = {
   "input.key_lag":"key_lag", "input.key_shift":"key_shift", "input.mouse_lag":"mouse_lag", "input.mouse_mirror":"mouse_mirror",
   "input.stale_click":"stale_click", "input.drunk_cursor":"drunk_cursor", "input.layout_drift":"layout_drift",
   "input.backspace_betrayal":"backspace_betrayal", "window.drift":"window_drift", "display.freeze":"freeze",
-  "display.cursor_lag":"cursor_lag", "display.cursor_mirror":"cursor_mirror", "app.stutter":"stutter"
+  "display.cursor_lag":"cursor_lag", "display.cursor_mirror":"cursor_mirror", "app.stutter":"stutter",
+  "display.color_swap":"colour_swap"
 };
 
 // One duck, as the inner SVG of a 120 x 120 box. o.mood "sleep" closes the eyes and drops the props.
@@ -825,140 +867,488 @@ function duckCloudSvg(cls) {
 }
 
 
-// ================= operator: data =================
+// ================= operator =================
+// Its own scope: shared.js is inlined above in the same script, so no name declared here may clash
+// with one it declares now or later.
+(() => {
 const $ = id => document.getElementById(id);
 $("defs").innerHTML = DUCK_DEFS;
+
+// LIVE IS THE DEFAULT. Fixture mode only when the URL has ?fixture=<name> (empty: idle): shared.js's
+// IS_FIXTURE and FIXTURE, the one flag every page reads.
+const OPQ = QS;
+const FX = IS_FIXTURE ? FIXTURE : null;
+const LIVE = !IS_FIXTURE;
+
 let state = { snap:null, age:0 };
+// Everything that is not in the snapshot and that render reads: the link, and the server's last answer
+// per control (key: "stop", "state", "escalate", "challenge", "pause", "test", "newround", "step",
+// "max", "m:<effect>" for a Fire row, "a:<activation>" for a Stop row).
+// chReadyAt: when the challenge has recharged (performance.now() time), remembered from the last challenge
+// the snapshot showed, because the server drops room.challenge 6 s after a result but recharges for 20 s.
+const ui = { link:LIVE ? "connecting" : "ok", fails:0, flaps:0, nextAt:0, stopRefused:false, ans:new Map(), chReadyAt:0 };
 
-// The one place a message leaves the page. Fixture mode sends nothing and records it instead.
-// The live page keeps every one of these: POST /api/op/login, POST /api/op/stop_all (plain HTTP, so it
-// works when the socket is down), and over the socket op.resume, op.pause {on}, op.reset_round,
-// op.test_mode {on}, op.config {max_concurrent}, op.config {round_step_s}, op.round {on} (Start round
-// sends op.reset_round first), op.challenge, op.fire {effect}, op.disable {activation}.
+// ================= operator: messages =================
+// Exactly what the old page sent, and nothing else:
+//   POST /api/op/login {token}                   the login form
+//   POST /api/op/stop_all                        STOP ALL, plain HTTP, so it works while the socket is down
+//   GET  /ws?role=operator                       the socket; the HttpOnly cookie is the only credential
+//   over the socket, as {v:1, cid, t, ...}:      op.resume, op.pause {on}, op.reset_round, op.test_mode {on},
+//     op.config {max_concurrent}, op.config {round_step_s}, op.round {on} (Start round sends op.reset_round
+//     first, then op.round on), op.challenge, op.fire {effect}, op.disable {activation}
+// The server answers each socket message with {t:"result", cid, ok, code}. Fixture mode sends nothing and
+// records what it would have sent in window.__sent.
 const SENT = window.__sent = [];
-function send(msg) { SENT.push(msg); }
-function stopAll() { SENT.push({ http:"POST /api/op/stop_all" }); }      // live: fetch("/api/op/stop_all", { method:"POST" }), no confirmation
+let ws = null, snap = null, got = 0, cidN = 0, connAt = 0, lastMsg = 0, retryT = 0, panelShown = false, afterLogin = false;
+const pending = new Map();          // cid -> { key, t, on, quiet }
 
+const ANS_MS = { ok:1800, no:7000, wait:8000 };
+function setAns(key, kind, text, ms) {
+  const life = ms || ANS_MS[kind];
+  ui.ans.set(key, { kind, text, until:performance.now() + life });
+  redraw();
+  setTimeout(redraw, life + 30);
+}
+function ans(key) {
+  const a = ui.ans.get(key);
+  if (a && performance.now() > a.until) { ui.ans.delete(key); return null; }
+  return a || null;
+}
+const ansHtml = a => `<span class="ans ${a.kind}">${esc(a.text)}</span>`;
+
+// Plain words for every result code the operator can get back. An unknown code is shown as it came.
+const WHY = {
+  agent_offline:"the desktop is offline", agent_timeout:"the desktop did not answer in time", held:"everything is held: resume first",
+  already_active:"it is already running", busy:"no free slot (max at once)", exclusive_conflict:"something in the same group is running",
+  not_available:"not available right now", cooldown:"the challenge is recharging", challenge_running:"a challenge is already running",
+  nothing_to_fix:"nothing is running to resync", test_mode_not_allowed:"the desktop will not lift its time limits",
+  bad_params:"the server refused that value", unknown_type:"this server does not know that control",
+  stale_epoch:"a STOP ALL came in between: try again", plugin_error:"the effect failed on the desktop",
+  unknown_effect:"the desktop does not have that effect", rate_limited:"too many taps: wait a moment",
+  paused:"the audience is paused", insufficient_credits:"not enough credits", agent_error:"the desktop refused"
+};
+const hasKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);     // "constructor" is not a code
+const why = code => (code != null && code !== "None" && code !== "" && hasKey(WHY, code) && WHY[code]) ||
+  (code != null && code !== "None" && code !== "" ? String(code).replace(/_/g, " ") : "refused, no reason given");
+
+// The one place a socket message leaves the page. Never queued: a Fire that lands after a reconnect is
+// worse than one that says it was not sent.
+function send(msg, key, quiet) {
+  if (!LIVE) { SENT.push(msg); if (!quiet) setAns(key, "ok", "recorded (fixture: nothing sent)"); return true; }
+  if (!ws || ws.readyState !== 1 || ui.link !== "ok") { setAns(key, "no", "not sent: the panel is reconnecting"); return false; }
+  const cid = `op-${++cidN}-${Math.random().toString(36).slice(2, 8)}`;
+  pending.set(cid, { key, t:msg.t, on:msg.on, quiet:!!quiet });
+  ws.send(JSON.stringify({ v:1, cid, ...msg }));
+  if (!quiet) setAns(key, "wait", "sent");
+  return true;
+}
+function onResult(msg) {
+  const p = pending.get(msg.cid);
+  if (!p) return;
+  pending.delete(msg.cid);
+  if (p.stop) return stopAnswered(p.stop, msg);
+  if (msg.ok && p.t === "op.reset_round") ui.chReadyAt = 0;                 // the reset clears the challenge's recharge too
+  if (msg.ok) { if (!p.quiet) setAns(p.key, "ok", "done"); return; }
+  // op.test_mode {on:true} switches free purchases on even when it answers no: only the time limits stayed
+  if (p.t === "op.test_mode" && p.on) setAns(p.key, "no", "free is on, but time limits stay: " + why(msg.code));
+  else setAns(p.key, "no", "not done: " + why(msg.code));
+}
+
+// STOP ALL: one plain POST per tap, whatever the socket is doing. Never disabled, debounced or cut short:
+// the server waits up to 3 s for the desktop before it answers. The answer goes in the button's own line.
+// If the POST is refused (401: the login cookie has run out, after 4 h or a server restart) or cannot be
+// sent, and the socket is open, the same tap also sends op.stop_all over it (contract/protocol.md): the
+// socket was let in when it connected and the server does not check the cookie again. The line says which
+// path worked.
+let stopN = 0;
+async function stopAll() {
+  if (!LIVE) { SENT.push({ http:"POST /api/op/stop_all" }); setAns("stop", "ok", "recorded (fixture: nothing sent)"); return; }
+  const n = ++stopN;
+  setAns("stop", "wait", "sending...", 60000);
+  let kind = "no", text, status = 0;
+  try {
+    const r = await fetch("/api/op/stop_all", { method:"POST" });
+    status = r.status;
+    if (r.ok) { kind = "ok"; text = "accepted: the room is held"; ui.stopRefused = false; }     // the server holds; Running now shows the rest
+    else if (r.status === 401) text = "REFUSED: not logged in. Log in below, then tap again";
+    else text = `FAILED: the server answered ${r.status}. Tap again`;
+  } catch (e) { text = "NOT SENT: cannot reach the server. Tap again"; }
+  if (kind !== "ok" && stopOverSocket(n, status)) return;
+  if (status === 401) { ui.stopRefused = true; showLogin(true, ""); }
+  if (n === stopN) setAns("stop", kind, text, kind === "ok" ? 4000 : 20000);
+}
+function stopOverSocket(n, status) {
+  if (!ws || ws.readyState !== 1) return false;
+  const cid = `op-${++cidN}-${Math.random().toString(36).slice(2, 8)}`;
+  try { ws.send(JSON.stringify({ v:1, cid, t:"op.stop_all" })); } catch (e) { return false; }
+  pending.set(cid, { key:"stop", t:"op.stop_all", quiet:true, stop:{ n, status } });
+  if (n === stopN) setAns("stop", "wait", (status === 401 ? "HTTP refused (login ran out)" : "HTTP failed") + ": sending over the live link...", 60000);
+  return true;
+}
+function stopAnswered(st, msg) {                     // the answer to op.stop_all over the socket
+  const lost = st.status === 401;
+  if (lost) { ui.stopRefused = true; showLogin(true, ""); }      // the HTTP path needs the login back before the socket next drops
+  const kind = msg.ok ? "ok" : "no";
+  const text = msg.ok ? "accepted over the live link: the room is held" + (lost ? ". Your login ran out: log in again below" : "")
+    : "REFUSED over both paths: " + why(msg.code) + ". Tap again";
+  if (st.n === stopN) setAns("stop", kind, text, msg.ok && !lost ? 4000 : 20000);
+}
+
+// ================= operator: the panel =================
 const STEPS = [10, 20, 30, 45, 60], MAXES = [1, 2, 3, 4, 5];
 $("step").innerHTML = STEPS.map(v => `<button type="button" data-v="${v}">${v}</button>`).join("");
 $("max").innerHTML = MAXES.map(v => `<button type="button" data-v="${v}">${v}</button>`).join("");
 const pips = tier => { const t = Math.max(1, Math.min(3, tier | 0)); return `<span class="pips t${t}" role="img" aria-label="tier ${t} of 3"><i></i><i></i><i></i></span>`; };
-const rows = new Map();          // keyed rows: built once, updated in place
+const rows = new Map();          // keyed rows: built once, updated in place, dropped when gone
 function row(key, effect, name, onclick) {
   let el = rows.get(key);
-  if (el) return el;
-  el = document.createElement("div");
-  el.className = "it" + (effect === NUKE ? " nuke" : "");
-  el.innerHTML = (effect === NUKE ? nukeIcon() : duckFor(effect, "", rows.size)) + `<div><b>${esc(name)}</b><div class="m"></div></div><button class="btn" type="button"></button>`;
-  el.querySelector("button").onclick = onclick;
-  rows.set(key, el);
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "it" + (effect === NUKE ? " nuke" : "");
+    el.innerHTML = (effect === NUKE ? nukeIcon() : duckFor(effect, "", rows.size)) + `<div><b>${esc(name)}</b><div class="m"></div></div><button class="btn" type="button"></button>`;
+    el.querySelector("button").onclick = onclick;
+    rows.set(key, el);
+  }
+  const b = el.querySelector("b");
+  if (b.textContent !== String(name)) b.textContent = String(name);
   return el;
 }
 const setHtml = (el, html) => { if (el.dataset.k !== html) { el.innerHTML = html; el.dataset.k = html; } };
 
+// ================= operator: the click guard =================
+// A control that has just changed what it does (Retry now becoming Resume, Pause audience becoming Open
+// audience, Start round becoming End round) or has just moved (a row came or went above it, the state bar
+// grew) is not trusted with the click that lands on it: that click is dropped, and the control's own answer
+// slot says so. The next tap works. STOP ALL is never guarded.
+const FLIP_GUARD_MS = 800, MOVE_GUARD_MS = 600;
+function meaning(el, m) {                     // what the control does now; a change starts the flip guard
+  if (el._m === undefined) { el._m = m; return; }
+  if (el._m !== m) { el._m = m; el._flipAt = performance.now(); }
+}
+const GUARDED = ".statebar button, .cols button";
+// Layout position from the offset chain: neither scrolling nor a transform changes it, so a button held down
+// (.btn:active moves it 2 px) is never taken for a control that moved.
+const spot = el => { let t = 0, l = 0; for (let e = el; e; e = e.offsetParent) { t += e.offsetTop; l += e.offsetLeft; } return t + "," + l; };
+function moved(el, now) {                     // notes a move; true while the last one is recent
+  if (!el.isConnected || !el.getClientRects().length) return false;
+  const p = spot(el);
+  if (el._at !== undefined && el._at !== p) el._movedAt = now;
+  el._at = p;
+  return now - (el._movedAt || -Infinity) < MOVE_GUARD_MS;
+}
+function notePositions() { const now = performance.now(); for (const el of $("panel").querySelectorAll(GUARDED)) moved(el, now); }
+const ansKey = b => b.dataset.ans || (b.closest("#step") ? "step" : b.closest("#max") ? "max" : b.id === "sbb" ? "state" : b.id);
+$("panel").addEventListener("pointerdown", ev => { const b = ev.target.closest(GUARDED); if (b) b._downM = b._m; }, true);
+$("panel").addEventListener("click", ev => {
+  const b = ev.target.closest(GUARDED);
+  if (!b || b.disabled) return;
+  const now = performance.now(), down = b._downM; b._downM = undefined;
+  if (b.id === "sbb" && (b._m === "retry" || b._m === "relogin")) return;      // harmless whatever it was a moment ago: never dropped
+  const flipped = (down !== undefined && down !== b._m) || now - (b._flipAt || -Infinity) < FLIP_GUARD_MS;
+  const shifted = moved(b, now);
+  if (!flipped && !shifted) return;
+  ev.stopImmediatePropagation(); ev.preventDefault();
+  setAns(ansKey(b), "no", flipped ? "not sent: it had just changed. Look, then tap again" : "not sent: the panel moved as you tapped. Tap again", 4000);
+}, true);
+const list = v => Array.isArray(v) ? v.filter(x => x && typeof x === "object") : [];
+
 // ================= operator: render(snapshot, ageMs) =================
+// Reads the snapshot and ui, nothing else. room.round, room.challenge and room.trolls are optional.
 function render(snap, age) {
   state.snap = snap; state.age = age;
-  const room = snap.room, rnd = room.round || {}, ch = room.challenge, n = snap.active.length;
-  const blocked = room.held ? "held: resume first" : !room.agent_online ? "desktop offline" : "";
+  const now = performance.now();
+  const room = snap.room || {}, rnd = room.round || {}, ch = room.challenge || null;
+  const menu = list(snap.menu), active = list(snap.active), feed = list(snap.feed);
+  const n = active.length, maxc = Number(room.max_concurrent) || 0, players = Number(room.players) || 0;
+  const down = ui.link !== "ok";
+  const blocked = down ? "reconnecting" : room.held ? "held: resume first" : !room.agent_online ? "desktop offline" : "";
 
-  // health, then the room state. Held is loud, with Resume right next to it.
-  setHtml($("health"), (room.agent_online ? '<span class="pill ok"><i></i>Desktop online</span>' : `<span class="pill bad">${icon("monitor")}DESKTOP OFFLINE</span>`) +
-    `<span class="pill">${icon("phone")}<span><span class="num">${room.players}</span> phone${room.players === 1 ? "" : "s"}</span></span>` +
+  // STOP ALL's own line says what the last tap got back
+  const sa = ans("stop");
+  setHtml($("stopsub"), sa ? (sa.kind === "no" ? ansHtml(sa) : esc(sa.text)) : "stops everything now and holds the room");
+
+  // health, then the room state. Held is loud, with Resume right next to it. A dropped link replaces both
+  // the desktop pill and the state: what the last snapshot said is no longer known.
+  setHtml($("health"), (down ? '<span class="pill link">Reconnecting</span>'
+      : room.agent_online ? '<span class="pill ok"><i></i>Desktop online</span>' : `<span class="pill bad">${icon("monitor")}DESKTOP OFFLINE</span>`) +
+    `<span class="pill">${icon("phone")}<span><span class="num">${players}</span> phone${players === 1 ? "" : "s"}</span></span>` +
     (rnd.on ? '<span class="pill round">Round on</span>' : "") + (room.test_mode ? '<span class="pill test">TEST MODE</span>' : ""));
-  const sb = $("statebar");
-  sb.className = "statebar" + (room.held ? " held" : !room.agent_online ? " offline" : room.paused ? " paused" : "");
-  const title = room.held ? "HELD: everything is stopped" : !room.agent_online ? "Waiting for the desktop" : room.paused ? "Audience paused" : "Live";
-  const sub = room.held ? "Nothing can start until you resume." : !room.agent_online ? "The agent in the desktop is not connected. Nothing to do here but wait."
-    : room.paused ? "No new purchases. Running effects finish on their own." : "The audience can buy. STOP ALL holds the room until Resume.";
-  // The button beside the state is the one that undoes it. Held: a loud Resume (op.resume). Paused and not
-  // held: Open audience (op.pause off), because Resume would not reopen the audience. Otherwise a quiet Resume.
-  const reopen = room.paused && !room.held && room.agent_online;
-  setHtml(sb, `<div class="s"><b>${title}</b><span>${sub}</span></div>` + (reopen ? '<button id="reopen" class="btn mint" type="button">Open audience<small>let phones buy again</small></button>'
-    : `<button id="resume" class="btn${room.held ? "" : " quiet"}" type="button">Resume${room.held ? "" : "<small>nothing is held</small>"}</button>`));
+  const sb = $("statebar"), sbb = $("sbb"), as = ans("state");
+  sb.className = "statebar" + (down ? " link" : room.held ? " held" : !room.agent_online ? " offline" : room.paused ? " paused" : "");
+  let title, sub, act, btn;
+  if (down) {
+    // the link: the phone's words, shaded. The button beside it is the one that undoes it.
+    const quiet = LIVE ? (got ? now - got : 0) : 12000 + age;
+    title = ui.link === "connecting" ? "Connecting to the room..." : "Reconnecting...";
+    // STOP ALL needs no socket, but it does need the login: once that looks lost, say so instead
+    sub = (quiet ? `No update for ${secs(quiet)} s. ` : "") + (ui.stopRefused ? "STOP ALL was refused: log in again."
+      : ui.fails >= 4 ? "If the server restarted, STOP ALL needs you to log in again." : "STOP ALL still works without this link.");
+    if (ui.fails >= 4) { act = "relogin"; btn = "Log in again<small>if the server restarted</small>"; }
+    else { act = "retry"; btn = `Retry now<small>${ui.nextAt > now ? "next try in " + secs(ui.nextAt - now) + " s" : "trying..."}</small>`; }
+  } else {
+    title = room.held ? "HELD: everything is stopped" : !room.agent_online ? "Waiting for the desktop" : room.paused ? "Audience paused" : "Live";
+    sub = room.held ? "Nothing can start until you resume." : !room.agent_online ? "The agent in the desktop is not connected. Nothing to do here but wait."
+      : room.paused ? "No new purchases. Running effects finish on their own." : "The audience can buy. STOP ALL holds the room until Resume.";
+    // Held: a loud Resume (op.resume). Paused and not held: Open audience (op.pause off), because Resume
+    // would not reopen the audience. Otherwise a quiet Resume.
+    if (room.paused && !room.held && room.agent_online) { act = "reopen"; btn = "Open audience<small>let phones buy again</small>"; }
+    else { act = "resume"; btn = "Resume" + (room.held ? "" : "<small>nothing is held</small>"); }
+  }
+  setHtml($("sbt"), esc(title));
+  setHtml($("sbs"), as && !down ? ansHtml(as) : esc(sub));
+  sbb.dataset.act = act; meaning(sbb, act);          // at once: a click must never meet the new act unguarded
+  sbb.className = "btn" + (act === "reopen" ? " mint" : act === "relogin" || (act === "resume" && room.held && !down) ? "" : " quiet");
+  setHtml(sbb, btn);
 
-  // running now
-  $("runcount").textContent = `${n} of ${room.max_concurrent}`;
-  const act = snap.active.map(a => {
-    const el = row("a:" + a.activation, a.effect, a.name, () => send({ t:"op.disable", activation:a.activation }));
-    const m = snap.menu.find(x => x.effect === a.effect), left = Math.max(0, a.remaining_ms - age);
-    el.querySelector(".m").innerHTML = `<span>by ${esc(a.by)}</span><span class="hot num">${isEndless(a) ? "until stopped" : secs(left) + " s left"}</span>`;
+  // running now, out of the cap in force: room.cap if the server sends it, else max at once. A round lifts the
+  // cap by an amount the snapshot does not say, so then the count stands alone (as on the board).
+  const capN = Number(room.cap) > 0 ? Number(room.cap) : 0;
+  const rc = capN ? `${n} of ${capN}` : rnd.on ? `${n} running, the round raises the cap` : `${n} of ${maxc || "?"}`;
+  if ($("runcount").textContent !== rc) $("runcount").textContent = rc;
+  const reserve = String(Math.max(1, Math.min(5, maxc || 3)));            // room for max-at-once rows, so Show controls stay put
+  if ($("active").style.getPropertyValue("--rows") !== reserve) $("active").style.setProperty("--rows", reserve);
+  const keep = new Set();
+  const actEls = active.map(a => {
+    const key = "a:" + a.activation + "|" + a.effect, ak = "a:" + a.activation;
+    keep.add(key);
+    const el = row(key, a.effect, a.name || a.effect, () => send({ t:"op.disable", activation:a.activation }, ak));
+    el.querySelector("button").dataset.ans = ak;
+    const m = menu.find(x => x.effect === a.effect), left = Math.max(0, (Number(a.remaining_ms) || 0) - age), an = ans(ak);
+    setHtml(el.querySelector(".m"), `<span>by ${esc(a.by == null ? "?" : a.by)}</span><span class="hot num">${isEndless(a) ? "until stopped" : secs(left) + " s left"}</span>` + (an ? ansHtml(an) : ""));
     let th = el.querySelector(".thread");
     if (!th) { th = document.createElement("div"); th.className = "thread"; th.innerHTML = "<i></i>"; el.children[1].appendChild(th); }
-    th.style.setProperty("--frac", isEndless(a) ? 1 : clamp01(left / ((m && m.duration_ms) || a.remaining_ms || 1)));
+    th.style.setProperty("--frac", isEndless(a) ? 1 : clamp01(left / ((m && Number(m.duration_ms)) || Number(a.remaining_ms) || 1)));
     const b = el.querySelector("button"); b.className = "btn stopone"; b.textContent = "Stop";
     return el;
   });
-  const ak = snap.active.map(a => a.activation).join(",") || "none";
-  if ($("active").dataset.k !== ak) { if (act.length) $("active").replaceChildren(...act); else $("active").innerHTML = '<div class="none">Nothing running.</div>'; $("active").dataset.k = ak; }
+  const actK = active.map(a => a.activation + "|" + a.effect).join(",") || "none";
+  if ($("active").dataset.k !== actK) { if (actEls.length) $("active").replaceChildren(...actEls); else $("active").innerHTML = '<div class="none">Nothing running.</div>'; $("active").dataset.k = actK; }
 
   // show controls. Start round and Resync challenge stay available, but say so when they cannot do anything.
-  setHtml($("escalate"), rnd.on ? "End round<small>stops every troll</small>" : `Start round<small>${blocked || "escalating trolls"}</small>`);
+  const small = (key, text) => { const a = ans(key); return `<small>${a ? ansHtml(a) : text}</small>`; };
+  setHtml($("escalate"), rnd.on ? "End round" + small("escalate", "stops every troll") : "Start round" + small("escalate", blocked || `resets wallets, then a troll every ${Number(rnd.step_s) || 30} s`));
   $("escalate").className = "btn " + (rnd.on ? "stopone" : blocked ? "quiet" : "mint");
-  setHtml($("roundinfo"), rnd.on ? `<span>Next troll in <b class="num">${rnd.next_troll_ms == null ? "?" : secs(rnd.next_troll_ms - age) + " s"}</b></span>` : "<span>No round running</span>");
-  const step = rnd.step_s || 30;
+  // held or offline: the server sends no troll, whatever next_troll_ms says
+  setHtml($("roundinfo"), !rnd.on ? "<span>No round running</span>" : room.held || !room.agent_online ? "<span>Next troll: <b>paused</b> while " + (room.held ? "held" : "offline") + "</span>"
+    : `<span>Next troll in <b class="num">${rnd.next_troll_ms == null ? "?" : secs(rnd.next_troll_ms - age) + " s"}</b></span>`);
+  const step = Number(rnd.step_s) || 30, an1 = ans("step"), an2 = ans("max");
   $("stepv").textContent = step + " s";
+  setHtml($("stepans"), an1 ? ansHtml(an1) : "");
   for (const b of $("step").children) b.className = Number(b.dataset.v) === step ? "sel" : "";
-  $("maxv").textContent = room.max_concurrent;
-  for (const b of $("max").children) b.className = Number(b.dataset.v) === room.max_concurrent ? "sel" : "";
-  const chRun = ch && ch.state === "running", chWait = ch && ch.ready_in_ms - age > 0 ? "ready in " + secs(ch.ready_in_ms - age) + " s" : "";
-  setHtml($("challenge"), `Resync challenge<small>${blocked || (chRun ? "one is running" : chWait || "same as the volunteer pressing F9")}</small>`);
+  $("maxv").textContent = maxc || "?";
+  setHtml($("maxans"), an2 ? ansHtml(an2) : "");
+  for (const b of $("max").children) b.className = Number(b.dataset.v) === maxc ? "sel" : "";
+  if (ch && typeof ch.ready_in_ms === "number") ui.chReadyAt = now - age + ch.ready_in_ms;
+  const chRun = ch && ch.state === "running", chWait = !chRun && ui.chReadyAt - now > 0 ? "ready in " + secs(ui.chReadyAt - now) + " s" : "";
+  setHtml($("challenge"), "Resync challenge" + small("challenge", blocked || (chRun ? "one is running" : chWait || "same as the volunteer pressing F9")));
   $("challenge").className = "btn" + (blocked || chRun || chWait ? " quiet" : "");
   const ci = $("chinfo");
   ci.className = "info" + (ch && ch.state === "passed" ? " pass" : ch && ch.state === "failed" ? " fail" : "");
-  setHtml(ci, !ch ? "<span>No challenge</span>" : chRun ? `<span><b>Running</b> on ${esc(ch.target)}</span>`
+  setHtml(ci, !ch ? "<span>No challenge</span>" : chRun ? `<span><b>Running</b> on ${esc(ch.target == null ? "?" : ch.target)}</span>`
     : `<span><b>${ch.state === "passed" ? "Passed" : ch.state === "failed" ? "Failed" : ch.state === "lost" ? "Lost" : esc(ch.state)}</b>` +
-      (ch.score != null ? ` <span class="num">${ch.score}/${ch.beats}</span>, needed <span class="num">${ch.need}</span>` : "") + (ch.penalty ? `, penalty: <b>${esc(ch.penalty)}</b>` : "") + "</span>");
-  setHtml($("pause"), room.paused ? "Open audience<small>let phones buy again</small>" : "Pause audience<small>no new purchases</small>");
+      (ch.score != null ? ` <span class="num">${esc(ch.score)}/${esc(ch.beats)}</span>, needed <span class="num">${esc(ch.need)}</span>` : "") + (ch.penalty ? `, penalty: <b>${esc(ch.penalty)}</b>` : "") + "</span>");
+  setHtml($("pause"), room.paused ? "Open audience" + small("pause", "let phones buy again") : "Pause audience" + small("pause", "no new purchases"));
   $("pause").className = "btn wide " + (room.paused ? "mint" : "soft");
   $("test").className = "btn temp wide" + (room.test_mode ? " on" : "");
-  setHtml($("test"), !room.test_mode ? "Test mode: off<small>temporary: free, for rehearsal only</small>"
-    : room.no_expiry ? "Test mode: ON<small>free, effects stay on until stopped. Turn off before the show.</small>" : "Test mode: ON<small>free, time limits kept. Turn off before the show.</small>");
+  setHtml($("test"), !room.test_mode ? "Test mode: off" + small("test", "temporary: free, for rehearsal only")
+    : room.no_expiry ? "Test mode: ON" + small("test", "free, effects stay on until stopped. Turn off before the show.") : "Test mode: ON" + small("test", "free, time limits kept. Turn off before the show."));
+  setHtml($("newround"), "New round" + small("newround", "resets every wallet and every cooldown"));
 
-  // fire an effect: every effect, one Fire each. The button says why when it cannot fire.
-  const items = snap.menu.map(m => {
-    const el = row("m:" + m.effect, m.effect, m.name, () => send({ t:"op.fire", effect:m.effect }));
-    const cool = m.cooldown_ms - age;
-    el.querySelector(".m").innerHTML = `${pips(m.tier)}<span>tier ${m.tier}</span><span>${esc(m.category)}</span><span class="num">${Math.round(m.duration_ms / 1000)} s</span>` +
-      (cool > 0 ? `<span class="cool num">cooling ${secs(cool)} s</span>` : "");
-    const b = el.querySelector("button"), running = m.active || snap.active.some(a => a.effect === m.effect);
-    b.className = "btn bread"; b.disabled = running || room.held || !room.agent_online;
-    b.textContent = running ? "running" : room.held ? "held" : !room.agent_online ? "offline" : "Fire";
+  // fire an effect: every effect in the snapshot's menu (never a fixed list), one Fire each. The button says
+  // why when it cannot fire.
+  const items = menu.map(m => {
+    const key = "m:" + m.effect;
+    keep.add(key);
+    const el = row(key, m.effect, m.name || m.effect, () => send({ t:"op.fire", effect:m.effect }, key));
+    el.querySelector("button").dataset.ans = key;
+    const cool = (Number(m.cooldown_ms) || 0) - age, dur = Math.round((Number(m.duration_ms) || 0) / 1000), an = ans(key);
+    setHtml(el.querySelector(".m"), `${pips(m.tier)}<span>tier ${esc(m.tier == null ? "?" : m.tier)}</span>` + (m.category ? `<span>${esc(m.category)}</span>` : "") +
+      (dur ? `<span class="num">${dur} s</span>` : "") + (cool > 0 ? `<span class="cool num">cooling ${secs(cool)} s</span>` : "") + (an ? ansHtml(an) : ""));
+    const b = el.querySelector("button"), running = m.active || active.some(a => a.effect === m.effect);
+    b.className = "btn bread"; b.disabled = down || running || room.held || !room.agent_online;
+    b.textContent = down ? "no link" : running ? "running" : room.held ? "held" : !room.agent_online ? "offline" : "Fire";   // link down: the rest is stale
     return el;
   });
-  const mk = snap.menu.map(m => m.effect).join(",");
+  const mk = menu.map(m => m.effect).join(",");
   if ($("menu").dataset.k !== mk) { $("menu").replaceChildren(...items); $("menu").dataset.k = mk; }
+  for (const k of rows.keys()) if (!keep.has(k)) rows.delete(k);
 
   // log
-  const lines = snap.feed.slice().reverse();
-  setHtml($("log"), lines.length ? lines.map(f => `<li>${esc(feedText(f.text, snap.menu))}</li>`).join("") : "<li>Nothing yet.</li>");
+  const lines = feed.slice().reverse();
+  setHtml($("log"), lines.length ? lines.map(f => `<li>${esc(feedText(f.text == null ? "" : f.text, menu))}</li>`).join("") : "<li>Nothing yet.</li>");
+
+  // for the click guard: what the controls that flip do now, and where every control sits
+  meaning($("pause"), !!room.paused); meaning($("test"), !!room.test_mode); meaning($("escalate"), !!rnd.on);
+  notePositions();
+}
+
+let lastErr = "";
+function redraw() {
+  if (!state.snap) return;
+  if (!LIVE) { render(state.snap, state.age); return; }
+  try { render(snap, performance.now() - got); }
+  catch (e) { const k = String(e && e.stack || e); if (k !== lastErr) { lastErr = k; console.error("operator render failed", e); } }
 }
 
 // ================= operator: interaction (every tap sends at once; there is no animation to wait for) =================
+const room = () => (state.snap && state.snap.room) || {};
 $("stop").onclick = stopAll;
-$("statebar").onclick = ev => { if (ev.target.closest("#resume")) send({ t:"op.resume" }); else if (ev.target.closest("#reopen")) send({ t:"op.pause", on:false }); };
-$("step").onclick = ev => { const v = ev.target.dataset.v; if (v) send({ t:"op.config", round_step_s:Number(v) }); };
-$("max").onclick = ev => { const v = ev.target.dataset.v; if (v) send({ t:"op.config", max_concurrent:Number(v) }); };
-$("pause").onclick = () => send({ t:"op.pause", on:!(state.snap && state.snap.room.paused) });
-$("newround").onclick = () => send({ t:"op.reset_round" });
-$("test").onclick = () => send({ t:"op.test_mode", on:!(state.snap && state.snap.room.test_mode) });
-$("challenge").onclick = () => send({ t:"op.challenge" });
-$("escalate").onclick = () => {
-  const on = !(state.snap && state.snap.room.round && state.snap.room.round.on);
-  if (on) send({ t:"op.reset_round" });
-  send({ t:"op.round", on });
+$("sbb").onclick = () => {
+  const act = $("sbb").dataset.act;
+  if (act === "resume") send({ t:"op.resume" }, "state");
+  else if (act === "reopen") send({ t:"op.pause", on:false }, "state");
+  else if (act === "retry") { if (LIVE) connect(); }
+  else if (act === "relogin") showLogin(true, "");
 };
-// login: one field and one button. A wrong token says so. (Fixture: nothing is posted.)
+const segVal = ev => { const b = ev.target.closest("button[data-v]"); return b ? Number(b.dataset.v) : null; };
+$("step").onclick = ev => { const v = segVal(ev); if (v != null) send({ t:"op.config", round_step_s:v }, "step"); };
+$("max").onclick = ev => { const v = segVal(ev); if (v != null) send({ t:"op.config", max_concurrent:v }, "max"); };
+$("pause").onclick = () => send({ t:"op.pause", on:!room().paused }, "pause");
+$("newround").onclick = () => send({ t:"op.reset_round" }, "newround");
+$("test").onclick = () => send({ t:"op.test_mode", on:!room().test_mode }, "test");
+$("challenge").onclick = () => send({ t:"op.challenge" }, "challenge");
+$("escalate").onclick = () => {
+  const on = !(room().round && room().round.on);
+  // Start round: both frames or neither (the reset's own "ok" is not shown, only a refusal)
+  if (on) { if (send({ t:"op.reset_round" }, "escalate", true)) send({ t:"op.round", on:true }, "escalate"); }
+  else send({ t:"op.round", on:false }, "escalate");
+};
+
+// ================= operator: login =================
+// One field and one button. A wrong token says so. The cookie is HttpOnly, so the page cannot see it:
+// a valid one is found out by opening the socket, and the form only shows when that fails.
+const LOGIN = { h1:$("login").querySelector("h1").innerHTML, p:$("login").querySelector("p").textContent };
 $("ldk").innerHTML = duckSvg("general", "", 1);
-$("login").onsubmit = ev => { ev.preventDefault(); $("token").value = ""; $("err").hidden = false; };
+function showErr(text) { $("err").hidden = !text; if (text) $("err").textContent = text; }
+function showLogin(again, err) {
+  const f = $("login");
+  $("boot").hidden = true;
+  if (again && panelShown) {
+    // logging in again from the panel: under the pinned STOP ALL, the panel stays
+    if (!f.classList.contains("again")) { f.classList.add("again"); $("panel").insertBefore(f, $("panel").children[1]); }
+    f.querySelector("h1").textContent = "Log in again";
+    f.querySelector("p").textContent = "The panel may have lost its login: it lasts 4 hours, and a server restart ends it. STOP ALL needs it too.";
+    f.hidden = false; showErr(err);
+    scrollTo(0, 0); $("token").focus();
+    return;
+  }
+  f.querySelector("h1").innerHTML = LOGIN.h1; f.querySelector("p").textContent = LOGIN.p;
+  f.hidden = false; showErr(err);
+}
+let loggingIn = false;
+$("login").onsubmit = async ev => {
+  ev.preventDefault();
+  if (!LIVE) { $("token").value = ""; showErr("Wrong token. Try again."); return; }      // fixture: nothing is posted
+  if (loggingIn) return;
+  const token = $("token").value, btn = $("login").querySelector("button");
+  if (!token) { showErr("Type the operator token first."); $("token").focus(); return; }
+  loggingIn = true; btn.disabled = true;
+  let r = null;
+  try { r = await fetch("/api/op/login", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ token }) }); }
+  catch (e) { r = null; }
+  loggingIn = false; btn.disabled = false;
+  if (!r) { showErr("Cannot reach the server. Check the connection and try again."); return; }
+  $("token").value = "";
+  if (r.status === 401) { showErr("Wrong token. Try again."); return; }
+  if (!r.ok) { showErr(`The server answered ${r.status}. Try again.`); return; }
+  showErr(""); $("login").hidden = true; afterLogin = true; ui.fails = 0;
+  if (!panelShown) { $("boot").textContent = "Connecting to the room..."; $("boot").hidden = false; }
+  if (!(ws && ws.readyState === 1)) connect();
+};
+
+// ================= operator: the socket =================
+// One socket at a time. Reconnects forever with backoff (0.5, 1, 2, 4, then 5 s), at once when the tab
+// becomes visible or the network comes back. A socket that goes quiet for 9 s is replaced (an idle room
+// still sends a snapshot every 2.25 s at most), and so is one still opening after 10 s.
+const WS_URL = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?role=operator";
+function detach(s) { s.onopen = s.onmessage = s.onclose = s.onerror = null; try { s.close(); } catch (e) { /* already gone */ } }
+function connect() {
+  if (!LIVE) return;
+  clearTimeout(retryT); retryT = 0; ui.nextAt = 0;
+  if (ws) { detach(ws); ws = null; }
+  let s;
+  try { s = new WebSocket(WS_URL); } catch (e) { dropped(null); return; }
+  ws = s; connAt = performance.now(); s.opened = false; s.gotSnap = false;
+  s.onopen = () => {
+    if (ws !== s) return;
+    s.opened = true; s.openedAt = lastMsg = performance.now(); ui.fails = 0; ui.stopRefused = false;
+    // the server checked the cookie to let this socket in, so any "log in again" form can go
+    if (panelShown && $("login").classList.contains("again")) { $("login").hidden = true; showErr(""); }
+  };
+  s.onmessage = ev => {
+    if (ws !== s) return;
+    lastMsg = performance.now();
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    if (!msg || typeof msg !== "object") return;
+    if (msg.t === "snapshot") { s.gotSnap = true; onSnapshot(msg); }
+    else if (msg.t === "result") onResult(msg);
+  };
+  s.onclose = () => { if (ws !== s) return; ws = null; dropped(s); };
+}
+function onSnapshot(msg) {
+  snap = msg; got = performance.now(); state.snap = msg;
+  ui.link = "ok"; afterLogin = false;
+  if (!panelShown) { panelShown = true; $("boot").hidden = true; $("login").hidden = true; $("panel").hidden = false; }
+  redraw();
+}
+// s: the socket that ended (null if it could not even be made). Only one that got in, delivered a snapshot
+// and lasted 3 s earns the quick retry. One that opens and closes at once climbs the ladder on its own
+// count, so a server that drops every socket is not hammered, nor taken for a lost login.
+function dropped(s) {
+  const opened = !!(s && s.opened), healthy = opened && s.gotSnap && performance.now() - s.openedAt > 3000;
+  for (const p of pending.values()) {
+    if (p.stop) { if (p.stop.n === stopN) setAns("stop", "no", "NOT CONFIRMED: HTTP was refused and the link dropped. Tap again", 20000); }
+    else if (!p.quiet) setAns(p.key, "no", "no answer: the link dropped");
+  }
+  pending.clear();
+  if (!panelShown && !opened) {
+    // never got in: no valid login (or no server). The old page showed the form here too.
+    showLogin(false, afterLogin ? "Logged in, but the panel could not connect. Try again." : "");
+    afterLogin = false;
+    return;
+  }
+  if (!opened) ui.fails++; else if (healthy) ui.flaps = 0; else ui.flaps++;
+  ui.link = panelShown ? "down" : "connecting";
+  const n = opened ? ui.flaps : ui.fails;
+  const delay = healthy ? 400 : Math.min(5000, 500 * 2 ** Math.min(n - 1, 4) * (0.8 + Math.random() * 0.4));
+  ui.nextAt = performance.now() + delay;
+  clearTimeout(retryT); retryT = setTimeout(connect, delay);
+  if (!panelShown) { $("boot").textContent = "Reconnecting..."; $("boot").hidden = false; }
+  redraw();
+}
+function tick() {
+  const now = performance.now();
+  if (ws && ws.readyState === 0 && now - connAt > 10000) { const s = ws; ws = null; detach(s); dropped(s); }          // stuck opening
+  else if (ws && ws.readyState === 1 && now - lastMsg > 9000) { const s = ws; ws = null; detach(s); dropped(s); }     // gone quiet
+  redraw();
+}
+const reconnectNow = () => { if (panelShown && ui.link !== "ok" && !(ws && ws.readyState === 0)) connect(); };
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reconnectNow(); });
+addEventListener("online", reconnectNow);
 
 // ================= operator: driver =================
-// Fixture mode is the only mode in this design build: the panel, or the login form when fixture=login.
-// A live page would call render(snapshot, performance.now() - receivedAt) four times a second.
-pinPageWidth(() => 430);                           // screenshot aid, see shared.js
-if (FIXTURE === "login") $("login").hidden = false;
-else loadFixture(FIXTURE).then(fx => { $("panel").hidden = false; fixtureClock(age => render(fx.snapshot, age)); })
-  .catch(() => { $("login").hidden = false; $("err").hidden = false; $("err").textContent = "Fixture not found: " + FIXTURE; });
+if (LIVE) {
+  $("boot").hidden = false;
+  connect();
+  setInterval(tick, 250);
+} else {
+  // Fixture mode: the panel, or the login form when fixture=login. &link=reconnecting (or relogin) previews
+  // a dropped link, &answer=<code> a refusal on the first Fire row. Nothing is ever sent.
+  if (typeof pinPageWidth === "function") pinPageWidth(() => 430);                // screenshot aid, see shared.js
+  const link = OPQ.get("link"), answer = OPQ.get("answer");
+  if (FX === "login") showLogin(false, "");
+  else if (link === "connecting") $("boot").hidden = false;
+  else loadFixture(FX).then(fx => {
+    panelShown = true; $("panel").hidden = false;
+    if (link === "reconnecting" || link === "relogin") { ui.link = "down"; ui.fails = link === "relogin" ? 4 : 1; ui.nextAt = performance.now() + 2000; }
+    const first = list(fx.snapshot.menu)[0];
+    if (answer && first) ui.ans.set("m:" + first.effect, { kind:"no", text:"not done: " + why(answer), until:Infinity });
+    fixtureClock(age => render(fx.snapshot, age));
+  }, () => showLogin(false, "Fixture not found: " + FX))
+    .catch(e => setTimeout(() => { throw e; }));                               // a render error reaches shared.js's error bar
+}
+})();
 </script>
 </body>
 </html>

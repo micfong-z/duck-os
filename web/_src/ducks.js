@@ -24,6 +24,13 @@ const tile = (x, y, rot, ch, cls) => `<g class="${cls || ""}"><g transform="tran
   `<text y="3.6" text-anchor="middle" font-weight="700" font-size="11.5" fill="${OL}">${ch}</text></g></g>`;
 const star = (x, y, s, fill) => `<path transform="translate(${x} ${y}) scale(${s || 1})" d="${STAR_D}" fill="${fill || "#ffd23f"}" ${sk(1.2)}/>`;
 const zed = (x, y, s, i) => `<g class="a-zz" style="--i:${i}"><path transform="translate(${x} ${y}) scale(${s})" d="M0 0h7l-7 8h7" fill="none" ${sk(2.4)}/></g>`;
+// A colour wheel of six slices with a cream hub, in absolute units so its fill box is the wheel itself.
+function wheelSvg(cx, cy, r) {
+  const cols = ["#ff5a47", "#ffd23f", "#5fd38a", "#5fc8f0", "#6a7cf5", "#e25cbf"];
+  const pt = deg => (cx + r * Math.cos(deg * Math.PI / 180)).toFixed(2) + " " + (cy + r * Math.sin(deg * Math.PI / 180)).toFixed(2);
+  return cols.map((c, i) => `<path d="M${cx} ${cy}L${pt(i * 60 - 90)}A${r} ${r} 0 0 1 ${pt(i * 60 - 30)}Z" fill="${c}"/>`).join("") +
+    `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" ${sk()}/><circle cx="${cx}" cy="${cy}" r="3.2" fill="#fff6e4" ${sk(1.5)}/>`;
+}
 
 // ---------- the eyes ----------
 function eyeSvg(cx, cy, rx, ry, o) {
@@ -188,6 +195,15 @@ const DK = {
     front:`<g class="a-hic"><g transform="translate(13 12) rotate(-12)"><path d="M0 -19L5 -10L14 -15L12 -5L21 -1L12 4L15 13L5 10L0 19L-5 10L-15 13L-12 4L-21 -1L-12 -5L-14 -15L-5 -10Z" fill="#ffd23f" ${sk(2)}/>` +
       `<text y="4" text-anchor="middle" font-weight="700" font-size="11" fill="#d1332b">HIC!</text></g></g>` },
 
+  // A duck in all the wrong colours (magenta head, sky body, a green bill, its orange gone to its chest,
+  // violet feet, yellow cheeks), holding up a colour wheel that slowly turns: every colour swaps round
+  colour_swap: { body:"#63c3f0", wing:"#3b9fd6", head:"#e25cbf", bill:"#4cc982", feet:"#8b6cf0", cheek:"#ffe36b", tint:"#ffefb5", gaze:[1.5, -0.7], fit:"translate(-1 5) scale(.93)",
+    bm:`<path d="${CHEST_D}" fill="#ffab2e"/><path d="M64.5 64C68 78 67 94 62 108" fill="none" stroke="#fff" stroke-width="2.6" opacity=".7"/>`,
+    hm:`<ellipse cx="56" cy="30" rx="10" ry="5" fill="#f9b3e3" opacity=".75" transform="rotate(-25 56 30)"/>`,
+    front:`<path d="M104 46V98" fill="none" ${sk(6.2)}/><path d="M104 46V98" fill="none" stroke="#c9a06a" stroke-width="3" stroke-linecap="round"/>` +
+      `<g class="a-wheel">${wheelSvg(104, 30, 14)}</g>` +
+      `<path d="M86.1 23.5A19 19 0 0 1 97.5 12.1M94.8 16.3L97.5 12.1L92.7 10.6M121.9 36.5A19 19 0 0 1 110.5 47.9M113.2 43.7L110.5 47.9L115.3 49.4" fill="none" ${sk(1.9)}/>` },
+
   // Any effect the page has no duck for yet
   generic: { body:"#fff0c4", wing:"#f6dfa0", bill:"#ffab2e", feet:"#ff9a2e", tint:"#e6e2d6",
     front:`<g transform="translate(101 17) rotate(10)"><circle r="13.500" fill="#fff6e4" ${sk()}/><text y="6.500" text-anchor="middle" font-weight="700" font-size="19" fill="${OL}">?</text></g>` },
@@ -223,7 +239,8 @@ const SPECIES_OF = {
   "input.key_lag":"key_lag", "input.key_shift":"key_shift", "input.mouse_lag":"mouse_lag", "input.mouse_mirror":"mouse_mirror",
   "input.stale_click":"stale_click", "input.drunk_cursor":"drunk_cursor", "input.layout_drift":"layout_drift",
   "input.backspace_betrayal":"backspace_betrayal", "window.drift":"window_drift", "display.freeze":"freeze",
-  "display.cursor_lag":"cursor_lag", "display.cursor_mirror":"cursor_mirror", "app.stutter":"stutter"
+  "display.cursor_lag":"cursor_lag", "display.cursor_mirror":"cursor_mirror", "app.stutter":"stutter",
+  "display.color_swap":"colour_swap"
 };
 
 // One duck, as the inner SVG of a 120 x 120 box. o.mood "sleep" closes the eyes and drops the props.
