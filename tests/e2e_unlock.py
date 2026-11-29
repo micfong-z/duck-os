@@ -53,9 +53,11 @@ async def run():
         check("after a new round the troll count is 0", snap is not None, str((op.snap or {}).get("room", {}).get("trolls")))
         entry = next((m for m in (snap or op.snap)["menu"] if m["effect"] == LOCKED), {})
         check("the operator still sees the rm -rf, with unlock_after 5", entry.get("unlock_after") == 5, str(entry))
-        check("phones don't see the rm -rf yet", LOCKED not in ids(await fresh(phone)) and len(ids(phone.snap)) > 5,
-              f"{len(ids(phone.snap))} effects")
-        check("the board doesn't list it either", LOCKED not in ids(await fresh(board)))
+        # Their sockets may still hold snapshots from before the setting: wait for one that has it.
+        at5 = lambda s: s["room"].get("unlock_after") == 5 and s["room"].get("trolls") == 0   # noqa: E731
+        check("phones don't see the rm -rf yet", LOCKED not in ids(await phone.until(at5, 3) or phone.snap)
+              and len(ids(phone.snap)) > 5, f"{len(ids(phone.snap))} effects")
+        check("the board doesn't list it either", LOCKED not in ids(await board.until(at5, 3) or board.snap))
         fired = await op.call(t="op.fire", effect="input.key_lag", ttl_ms=1000)
         snap = await op.until(lambda s: s["active"], 3)
         check("snapshot active[] entries carry paused (false here)", fired == "ok" and snap is not None
